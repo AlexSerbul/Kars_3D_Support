@@ -1,0 +1,73 @@
+const gap=(a,b)=>Math.max(0,Math.hypot(a.x-b.x,a.z-b.z)-a.radius-b.radius)
+export function distance(a,b){
+ const vertical=Math.max(0,a.y-b.y-b.height,b.y-a.y-a.height)
+ return Math.hypot(gap(a,b),vertical)+5
+}
+export function pathLength(path){
+ return path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p.x-path[i].x,p.y-path[i].y,p.z-path[i].z),0)
+}
+export function pointDistance(body,p){
+ return distance(body,{...p,radius:0,height:0})-5
+}
+export function reaches(a,b,reach,tolerance=0){
+ return distance(a,b)<=reach+tolerance+1e-6
+}
+export function center(p){return {x:p.x,y:p.y+p.height/2,z:p.z}}
+export function intersects(a,b,body){
+ const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z
+ let lo=0,hi=1
+ if(Math.abs(dy)<1e-9){
+  if(a.y<body.y||a.y>body.y+body.height)return false
+ }else{
+  const t=(body.y-a.y)/dy,u=t+body.height/dy
+  lo=Math.max(0,Math.min(t,u))
+  hi=Math.min(1,Math.max(t,u))
+  if(lo>hi)return false
+ }
+ const length=dx*dx+dz*dz
+ const t=length?Math.min(hi,Math.max(lo,((body.x-a.x)*dx+(body.z-a.z)*dz)/length)):lo
+ return Math.hypot(a.x+t*dx-body.x,a.z+t*dz-body.z)<=body.radius+1e-6
+}
+export function flankGeometry(a,b,foe,angle=120){
+ const p=center(a),q=center(b),f=center(foe)
+ const u=[p.x-f.x,p.y-f.y,p.z-f.z],v=[q.x-f.x,q.y-f.y,q.z-f.z]
+ const product=Math.hypot(...u)*Math.hypot(...v)
+ return product>0&&u.reduce((n,x,i)=>n+x*v[i],0)/product<=Math.cos(angle*Math.PI/180)+1e-9&&intersects(p,q,foe)
+}
+
+export function samples(body){
+ const count=Math.max(1,Math.ceil(25*(2*body.radius)**2*body.height/125))
+ const points=[]
+ for(let i=0;i<count;i++){
+  const angle=i*Math.PI*(3-Math.sqrt(5))
+  const radius=body.radius*Math.sqrt((i+.5)/count)
+  const y=body.y+body.height*((i*Math.SQRT2+.5)%1)
+  points.push({x:body.x+radius*Math.cos(angle),y,z:body.z+radius*Math.sin(angle)})
+ }
+ return points
+}
+export function inArea({kind,origin,aim,length,width=5},point){
+ const x=point.x-origin.x,y=point.y-origin.y,z=point.z-origin.z
+ const distance2=x*x+y*y+z*z
+ if(kind==='burst'||kind==='emanation')return distance2<=length*length
+ const u=aim.x-origin.x,v=aim.y-origin.y,w=aim.z-origin.z
+ const magnitude=Math.hypot(u,v,w)
+ if(!magnitude)return false
+ const axial=(x*u+y*v+z*w)/magnitude
+ if(axial<0||axial>length)return false
+ if(kind==='cone')return distance2<=length*length&&distance2<=2*axial*axial+1e-8
+ return kind==='line'&&distance2-axial*axial<=width*width/4+1e-8
+}
+export function affected(area,points,clear,threshold=.25){
+ let required=Math.ceil(points.length*threshold)
+ for(let i=0;i<points.length&&required<=points.length-i;i++){
+  const p=points[i]
+  if(inArea(area,p)&&clear(area.origin,p)&&--required<=0)return true
+ }
+ return false
+}
+export function placement(caster,origin,range,clear){
+ const distance=pointDistance(caster,origin)
+ const blocked=!samples(caster).some(p=>clear(p,origin))
+ return {distance,blocked,valid:distance<=range&&!blocked}
+}

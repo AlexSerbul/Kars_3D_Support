@@ -1,0 +1,63 @@
+export const id='kars-3d-support',version=1
+export const slots=Object.freeze(['wood','plaster','glass','metal','fabric','light'])
+const assets=new Map()
+export function registerAssets(pack,entries){
+ if(!/^[a-z0-9-]+$/.test(pack))throw Error('Invalid package identifier')
+ for(const [key,path] of Object.entries(entries)){
+  if(!/^[a-z0-9-]+$/.test(key)||!/^([\w-]+\/)*[\w-]+\.(glb|webp)$/.test(path))throw Error('Invalid packaged asset')
+  assets.set(pack+':'+key,'modules/'+pack+'/'+path)
+ }
+}
+export function resolveAsset(key){return assets.get(key)??null}
+const number=n=>Number.isFinite(n)&&Math.abs(n)<100000
+const point=p=>p&&number(p.x)&&number(p.y)&&number(p.z)
+export function validate(s){
+ const errors=[]
+ if(s?.version!==version)return ['Unsupported scene version']
+ if(!Number.isSafeInteger(s.revision)||s.revision<1)errors.push('Invalid revision')
+ if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
+ const ids=new Set()
+ const unique=o=>typeof o?.id==='string'&&o.id.length>0&&!ids.has(o.id)&&ids.add(o.id)
+ if(!Array.isArray(s.objects)||s.objects.length>4096)return ['Invalid object list']
+ for(const o of s.objects){
+  if(!unique(o)||!number(o.y)||!Array.isArray(o.points)||!o.points.every(p=>number(p?.x)&&number(p?.y))||
+     !['Floor','Foundation','FloorCut','Stairs','Wall','Gable','Patch','Flat','Shed'].includes(o.kind))errors.push('Invalid object '+o?.id)
+  if(o?.kind==='Stairs'&&(!o.stairs?.steps?.length||o.stairs.steps.length!==o.stairs.stops?.length||!o.stairs.stops.every(point)))errors.push('Invalid stair stops')
+  if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)))errors.push('Invalid wall')
+ }
+ for(const o of s.objects)if(o?.kind==='FloorCut'&&!s.objects.some(f=>f?.kind==='Floor'&&f.id===o.floorOwner))errors.push('Orphan opening')
+ if(!Array.isArray(s.fixtures)||s.fixtures.length>8192)errors.push('Invalid fixtures')
+ if(!Array.isArray(s.doors)||!s.doors.every(d=>unique(d)&&point(d.hinge)&&point(d.closed)&&point(d.swung)&&typeof d.open==='boolean'))errors.push('Invalid door')
+ return errors
+}
+export function snapshot(scene){
+ const data=scene.getFlag(id,'scene')
+ if(!data)return null
+ const errors=validate(data)
+ if(errors.length)throw Error(errors.join(', '))
+ return structuredClone(data)
+}
+export async function publish(scene,data,expected){
+ if(!game.user.isGM||game.users.activeGM?.id!==game.user.id)throw Error('Only the active GM may publish')
+ const prior=snapshot(scene)
+ if((prior?.revision??0)!==expected)throw Error('Scene changed. Reload before publishing.')
+ const next=structuredClone({...data,revision:expected+1})
+ const issues=validate(next)
+ if(issues.length)throw Error(issues.join(', '))
+ await scene.setFlag(id,'scene',next)
+ return next.revision
+}
+export function coordinates(rect,grid,origin){
+ const scale=grid.size/grid.distance,cx=rect.x+rect.width/2,cy=rect.y+rect.height/2
+ return {
+  fromBoard:(x,y,elevation)=>({x:origin.x+(x-cx)/scale,y:elevation,z:origin.z+(cy-y)/scale}),
+  toBoard:p=>({x:cx+(p.x-origin.x)*scale,y:cy-(p.z-origin.z)*scale,elevation:p.y})
+ }
+}
+export function landing(){
+ const rect=(x,z)=>[[-x,-z],[x,-z],[x,z],[-x,z]].map(([x,y])=>({x,y}))
+ return {version,revision:1,origin:{x:0,z:0},doors:[],fixtures:[],objects:[
+  {kind:'Floor',id:'floor',points:rect(22,17),y:0},
+  {kind:'Wall',id:'north',points:[{x:-22,y:17},{x:22,y:17}],rise:9,y:0,openings:[-13,0,13].map(x=>({distance:22+x,width:5,height:8,window:true,arch:true}))}
+ ]}
+}

@@ -1,0 +1,534 @@
+import {makeRoof} from './roofs.js'
+import {railRuns} from './rails.js'
+import * as T from './three.module.js'
+import {OrbitControls} from './orbit.js'
+const V=T.Vector3, renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'})
+const canvas=renderer.domElement
+document.querySelector('#kars3d').append(canvas)
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(34,1,.2,900),controls=new OrbitControls(cam,canvas)
+controls.maxPolarAngle=1.47;controls.minDistance=14;controls.maxDistance=255;controls.mouseButtons={LEFT:T.MOUSE.ROTATE,MIDDLE:T.MOUSE.DOLLY,RIGHT:T.MOUSE.PAN}
+// OrbitControls has no damping. A static scene needs no frame loop.
+let pending=false,last=-Infinity
+export function frames(){return renderer.info.render.frame}
+export function invalidate(){
+  if(pending||document.hidden)return
+  pending=true
+  requestAnimationFrame(draw)
+}
+function draw(time){
+  if(document.hidden){pending=false;return}
+  const interval=1000/30; if(time-last<interval-.35){requestAnimationFrame(draw);return}
+  last=time-last>interval*1.65?time:last+interval
+  render()
+  pending=false
+}
+controls.addEventListener('change',invalidate)
+document.addEventListener('visibilitychange',invalidate)
+canvas.addEventListener('webglcontextrestored',invalidate)
+let full=false;export function toggleScale(){full=!full;resize();return full}
+function resize(){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setPixelRatio(full?1:Math.min(1,Math.sqrt(2073600/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);invalidate()}
+resize();addEventListener('resize',resize)
+scene.background=new T.Color(0x12212a)
+scene.add(new T.HemisphereLight(0xfff4e4,0x9593ad,1.45))
+renderer.shadowMap.enabled=true
+renderer.shadowMap.type=T.PCFShadowMap
+renderer.shadowMap.autoUpdate=false
+function dirtyShadows(){renderer.shadowMap.needsUpdate=true}
+let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=true
+sun.shadow.mapSize.set(2048,2048)
+sun.shadow.bias=-.00018
+sun.shadow.normalBias=.055
+sun.shadow.radius=2
+scene.add(sun,sun.target)
+function lightBounds(map){
+ const bounds=new T.Box3()
+ for(const o of map.objects)for(const p of o.points){
+   bounds.expandByPoint(new V(p.x,o.y,-p.y))
+   bounds.expandByPoint(new V(p.x,o.y+(o.rise||0),-p.y))
+ }
+ const t=map.terrain
+ if(t){
+   bounds.expandByPoint(new V(t.west,0,-t.south))
+   bounds.expandByPoint(new V(t.west+t.w,0,-t.south-t.h))
+ }
+ if(bounds.isEmpty())bounds.expandByPoint(new V())
+ const r=Math.max(35,bounds.getSize(new V()).length()/2+6)
+ bounds.getCenter(sun.target.position)
+ sun.position.copy(sun.target.position).addScaledVector(new V(-.48,1,.38).normalize(),2*r)
+ Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r,near:.1,far:4*r})
+ sun.shadow.camera.updateProjectionMatrix()
+ dirtyShadows()
+}
+const levels=[new T.Group(),new T.Group(),new T.Group()]
+scene.add(...levels)
+// Keep architecture in the shadow pass. A cutaway writes neither color nor depth.
+// Match each caster's sidedness so refreshing the light map cannot shift a shadow.
+const masks=new Map(),original=new WeakMap()
+function mask(mat){
+ if(!masks.has(mat.side))masks.set(mat.side,new T.MeshBasicMaterial({side:mat.side,colorWrite:false,depthWrite:false}))
+ return masks.get(mat.side)
+}
+function cutaway(root,hide){
+ root.traverse(m=>{
+   if(!m.isMesh)return
+   if(hide&&!original.has(m)){
+     original.set(m,m.material)
+     m.material=Array.isArray(m.material)?m.material.map(mask):mask(m.material)
+   }else if(!hide&&original.has(m)){
+     m.material=original.get(m)
+     original.delete(m)
+   }
+ })
+ root.userData.cutaway=hide
+}
+let hasRoof=false
+function roof(show){
+ cutaway(levels[2],!show)
+
+ invalidate()
+}
+export function toggleRoof(){if(hasRoof)roof(levels[2].userData.cutaway)}
+export function toggleFloor(){floor(levels[1].userData.cutaway)}
+const cube=new T.BoxGeometry()
+const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
+shapes.quad.rotateX(-Math.PI/2)
+let batches=new Map(),level=0
+function emit(type,color,x,y,z,w,h,d,r=0){
+ const k=level+'_'+type+'_'+color
+ if(!batches.has(k))batches.set(k,{level,type,color,transforms:[]})
+ const m=new T.Matrix4()
+ if(typeof r==='number')m.makeRotationY(r)
+ else m.makeRotationFromQuaternion(r)
+ m.scale(new V(w,h,d)).setPosition(x,y,z)
+ batches.get(k).transforms.push(m)
+}
+function flush(){
+ for(let {level,type,color,transforms} of batches.values()){
+ const mat=type==='quad'?glows[color]:new T.MeshStandardMaterial({color,roughness:.87})
+ if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
+ if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
+ let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
+ b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
+ transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
+ batches.clear()
+}
+const box=(...a)=>emit('box',...a),cyl=(...a)=>emit('cyl',...a)
+function gradient(color,add){
+ let c=document.createElement('canvas');c.width=c.height=128
+ const a=c.getContext('2d'),g=a.createRadialGradient(64,64,0,64,64,64)
+ g.addColorStop(0,color);g.addColorStop(1,'transparent');a.fillStyle=g;a.fillRect(0,0,128,128)
+ let tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace
+ return new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,blending:add?T.AdditiveBlending:T.NormalBlending})
+}
+const glows={shade:gradient('#170b0bee',false)}
+function disc(x,y,z,w,d=w,type='shade'){emit('quad',type,x,y+.04,z,w,1,d)}
+const surfaces=[],treads=[]
+function slab(o,holes,cuts=[]){
+ function surface(points){
+   const s=new T.Shape(points.map(p=>new T.Vector2(p.x,p.y)))
+   if(points===o.points)for(const cut of cuts)s.holes.push(new T.Path(cut.map(p=>new T.Vector2(p.x,p.y))))
+   const depth=o.kind==="Foundation"&&o.depth>0?o.depth:.5
+   const geo=new T.ExtrudeGeometry(s,{depth,bevelEnabled:false})
+   geo.rotateX(-Math.PI/2);geo.translate(0,o.y-depth,0)
+   const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color:0x9b6b4c}))
+   mesh.castShadow=mesh.receiveShadow=true
+   levels[level].add(mesh)
+   mesh.userData.y=o.y
+   surfaces.push(mesh)
+ }
+ const poly=o.points
+ const orthogonal=[poly,...cuts].every(poly=>poly.every((p,i)=>{const q=poly[(i+1)%poly.length];return p.x===q.x||p.y===q.y}))
+ if(!orthogonal||!holes.length&&!cuts.length)surface(poly)
+ if(!orthogonal)return
+ // Split at opening edges as well as board joints. Openings can reach the slab rim.
+ const rows=new Set([poly,...cuts].flat().map(p=>p.y))
+ const lo=Math.min(...rows),hi=Math.max(...rows)
+ for(let j=lo;j<hi;j+=1.25)rows.add(j)
+ for(const h of holes)for(const j of [h.south,h.north])if(j>lo&&j<hi)rows.add(j)
+ const stations=[...rows].sort((a,b)=>a-b)
+ for(let k=1;k<stations.length;k++){
+   const a=stations[k-1],b=stations[k],z=(a+b)/2
+   const edges=poly.filter((p,i)=>(p.y>z)!==(poly[(i+1)%poly.length].y>z)).map(p=>p.x).sort((a,b)=>a-b)
+   let spans=[]
+   for(let i=0;i<edges.length;i+=2)spans.push([edges[i],edges[i+1]])
+   for(const cut of cuts){
+     const xs=cut.filter((p,i)=>(p.y>z)!==(cut[(i+1)%cut.length].y>z)).map(p=>p.x).sort((a,b)=>a-b)
+     for(let i=1;i<xs.length;i+=2)
+       spans=spans.flatMap(([l,r])=>[[l,Math.min(xs[i-1],r)],[Math.max(l,xs[i]),r]]).filter(([l,r])=>r>l)
+   }
+   for(const h of holes)if(z>h.south&&z<h.north)
+     spans=spans.flatMap(([l,r])=>[[l,Math.min(h.west,r)],[Math.max(l,h.east),r]]).filter(([l,r])=>r>l)
+   for(const [l,r] of spans){
+     if(holes.length||cuts.length)surface([{x:l,y:a},{x:r,y:a},{x:r,y:b},{x:l,y:b}])
+     for(let x=l;x<r;){
+       const w=Math.min(r-x,6+Math.abs((a*4+x)%13))
+       if(w>.045&&b-a>.037)box([0xb4835a,0xab7953,0x966848,0xa67450][Math.abs(Math.floor(x+a*4))%4],x+w/2,o.y,-z,w-.045,.035,b-a-.037)
+       x+=w
+     }
+   }
+ }
+}
+function segment(p,q,len=0){
+ const dx=q.x-p.x,d=q.y-p.y,L=Math.hypot(dx,d),r=Math.atan2(d,dx)
+ return {L,r,line:(color,t,h,w,b,offset=0,side=0,type='box')=>emit(type,color,p.x+dx*t/L+Math.sin(r)*side,len+h/2+offset,-p.y-d*t/L+Math.cos(r)*side,w,h,b,r)}
+}
+function crown(width,height,arch,u){
+ return height-(arch?Math.min(width/2,height*.4)*(1-Math.sqrt(Math.max(0,1-u*u))):0)
+}
+function wall(o,qa){
+ let at=0
+ o.points.forEach((p,i)=>{
+ const q=o.points[i+1]||(o.closed&&o.points[0]);if(!q)return
+ const {L,line,r}=segment(p,q,o.y);if(!L)return
+ const H=Math.max(1,o.rise??10)
+ let last=0
+ function run(a,b){
+ if(b<=a)return
+ // Overlap the half-foot wall ends at right-angle corners, leaving jambs flush.
+ const joins=(before,after)=>before&&after&&Math.abs((q.x-p.x)*(after.y-before.y)-(q.y-p.y)*(after.x-before.x))>.0001
+ const prev=o.points[i-1]??(o.closed?o.points.at(-1):null)
+ const next=o.points[i+2]??(o.closed?o.points[(i+2)%o.points.length]:null)
+ if(a===0&&joins(prev,p))a-=.5
+ if(b===L&&joins(q,next))b+=.5
+ let mid=(a+b)/2,w=b-a
+ line(qa?0x897e70:0xd6bb90,mid,H,w,1)
+ line(0x462b24,mid,.42,w,1.02,H-.42)
+ line(0x65402c,mid,.5,w,1.02)
+ const post=Math.min(.55,w)
+ for(let j=a+post/2;j<=b-post/2;j+=7)line(0x563427,j,H,post,1.08)
+ if(w>post)line(0x563427,b-post/2,H,post,1.08)
+ }
+ for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
+ const t=op.distance-at;run(last,t-op.width/2);last=t+op.width/2
+ const sill=op.window?Math.min(3,H):0
+ const head=Math.min(H,sill+(op.height??(op.window?4:8)))
+ const plaster=qa?0x897e70:0xd6bb90
+ const half=op.width/2,height=head-sill
+ const crownAt=u=>sill+crown(op.width,height,op.arch,u)
+ const trim=0x65402c
+ for(const sign of [-1,1])line(trim,t+sign*half,crownAt(sign)-sill,.19,1.12,sill)
+ if(!op.arch){
+   if(head<H)line(plaster,t,H-head,op.width,1,head)
+   for(let j=0;j<24;j++){
+     const u=-half*Math.cos(j*Math.PI/24),v=-half*Math.cos((j+1)*Math.PI/24)
+     line(trim,t+(u+v)/2,.18,v-u+.012,1.12,head-.09)
+     if(op.window)line(trim,t+(u+v)/2,.18,v-u,1.12,sill-.09)
+   }
+ }else{
+   const shape=new T.Shape()
+   shape.moveTo(-half,H)
+   const orientation=new T.Quaternion().setFromAxisAngle(new V(0,1,0),r)
+   let lastX=-half,lastY=crownAt(-1)
+   shape.lineTo(lastX,lastY)
+   for(let i=1;i<=24;i++){
+     const u=-Math.cos(Math.PI*i/24),x=half*u,y=crownAt(u)
+     shape.lineTo(x,y)
+     const mid=t+(x+lastX)/2
+     const rotation=orientation.clone().multiply(new T.Quaternion().setFromAxisAngle(new V(0,0,1),Math.atan2(y-lastY,x-lastX)))
+     box(trim,p.x+mid*Math.cos(r),o.y+(y+lastY)/2,-p.y-mid*Math.sin(r),Math.hypot(x-lastX,y-lastY)+.012,.18,1.12,rotation)
+     lastX=x;lastY=y
+   }
+   shape.lineTo(half,H)
+   const g=new T.ExtrudeGeometry(shape,{depth:1,bevelEnabled:false})
+   g.translate(0,0,-.5)
+   const arch=new T.Mesh(g,new T.MeshStandardMaterial({color:plaster}))
+   arch.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
+   arch.rotation.y=r
+   arch.castShadow=arch.receiveShadow=arch.userData.arch=true
+   levels[level].add(arch)
+ }
+ if(op.window){
+   line(qa?0x897e70:0xd6bb90,t,sill,op.width,1)
+   if(head>sill)line(0x8cbfc1,t,head-sill,op.width,.32,sill,0,'glass')
+
+ }
+ }
+ run(last,L);at+=L
+ })
+}
+// Wall fixtures use the saved mount origin. Cutaways hide the fitting but
+// retain its illumination in the same manner as architectural shadows.
+const lamps=new T.Group()
+scene.add(lamps)
+function prop(f){
+ const {center,scale:s,heading:r}=f.mount
+ const x=center.x,z=-center.z,y=center.y
+ // Workshop positive Z points toward Three negative Z, including local offsets.
+ function part(c,a,b,localZ,w,h,l){const d=-localZ;box(c,x+s*(a*Math.cos(r)+d*Math.sin(r)),y+b*s,z+s*(d*Math.cos(r)-a*Math.sin(r)),s*w,s*h,s*l,r)}
+ const dark=0x482920,oak=0x875034,gold=0xe5ac52
+ if(f.asset==='Torch'){
+   part(dark,0,0,.08,.46,.72,.16)
+   part(dark,0,0,.35,.18,.19,.55)
+   part(dark,0,.3,.58,.18,1.55,.18)
+   part(gold,0,1.1,.58,.42,.5,.42)
+   const lamp=new T.PointLight(new T.Color(1,.48,.14),42,40,2)
+   lamp.position.set(x-.58*s*Math.sin(r),y+1.37*s,z-.58*s*Math.cos(r))
+   lamps.add(lamp)
+   const p=lamp.position
+   emit('ember',0xffc75c,p.x,p.y+.16*s,p.z,.24*s,.36*s,.24*s,r)
+   return
+ }
+ if(f.asset==='Railing')return
+ disc(x,y,z,8*s,7*s)
+ if(f.asset==='Table'||f.asset==='Chair'){
+   const table=f.asset==='Table',w=table?5:1.8,d=table?3:1.8,h=table?3:1.65
+   part(oak,0,h-.12,0,w,.24,d)
+   for(const i of [-1,1])for(const j of [-1,1])part(dark,i*(w/2-.2),(h-.24)/2,j*(d/2-.2),.24,h-.24,.24)
+   if(!table){
+     for(const side of [-1,1])part(dark,side*.7,2.45,-.7,.2,1.7,.2)
+     part(oak,0,3.16,-.7,w,.68,.22)
+   }
+ }else if(f.asset==='Bed'){
+   part(dark,0,.55,0,4,1.1,7)
+   part(0x35535b,0,1.38,0,3.82,.55,6.8)
+   part(oak,0,1.25,-3.4,4,2.5,.2)
+   part(0xf5ddbb,0,1.81,-2.45,3,.32,1.25)
+ }else if(f.asset==='Chest'){
+   part(oak,0,.74,0,2.9,1.48,1.7)
+   part(0xa46437,0,1.74,0,3,.52,1.8)
+   for(const i of [-1,1])part(dark,i,1,0,.18,2.04,1.84)
+   part(gold,0,1.45,.89,.38,.48,.14)
+ }else if(f.asset==='Shelf'){
+   for(const i of [-1,1])part(dark,i*1.9,3,0,.2,6,1.4)
+   part(dark,0,3,-.63,3.6,6,.14)
+   for(let i=0;i<5;i++)part(oak,0,.1+i*1.45,0,3.6,.2,1.4)
+ }
+}
+let home,focus,ground
+let upperY=Infinity
+let landscapeGrid
+export function refreshDraft(map,retain=true){
+  const up=!levels[1].userData.cutaway,showRoof=!levels[2].userData.cutaway
+  for(const group of levels){
+    cutaway(group,false)
+    for(const child of [...group.children]){
+      if(child.isInstancedMesh){
+        child.dispose()
+        if(!Object.values(glows).includes(child.material))child.material.dispose()
+      }else if(child.userData.roofFaces){
+        child.geometry.dispose()
+        child.material.forEach(m=>m.dispose())
+      }else if(child.userData.arch||surfaces.includes(child)){
+        child.geometry.dispose()
+        child.material.dispose()
+      }else continue
+      group.remove(child)
+    }
+  }
+  for(const leaf of leaves.values()){leaf.removeFromParent();leaf.geometry.dispose()}
+  leaves.clear()
+  for(const level of levels)level.clear()
+  surfaces.length=0
+  treads.length=0
+  if(landscapeGrid){
+    landscapeGrid.removeFromParent()
+    landscapeGrid.geometry.dispose()
+    landscapeGrid.material.dispose()
+    landscapeGrid=null
+  }
+  build(map,false,retain)
+  floor(retain&&up)
+  if(hasRoof)roof(showRoof)
+}
+export function build(a,qa,retainCamera=false){
+ upperY=Math.min(...a.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
+ lamps.clear()
+ lightBounds(a)
+ ground=a.terrain
+ home=!ground?[3,1,0]:a.native?[ground.west+ground.w/2,0,-ground.south-ground.h/2]:qa?[50,0,-50]:[73,1,-60];focus=qa?[26,66,77]:[8,23,34]
+ if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[8,31,41]}
+ level=0
+ if(ground){
+ box(0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
+ if(qa){
+ const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
+ const v=g.attributes.position;for(let i=0;i<v.count;i++)v.setY(i,t.heights[(t.h-Math.floor(i/(t.w+1)))*(t.w+1)+i%(t.w+1)])
+ g.computeVertexNormals();g.translate(t.w/2+t.west,0,-t.h/2-t.south);scene.add(new T.Mesh(g,new T.MeshStandardMaterial({color:0x597367})))
+
+ }
+ if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
+ }
+ for(let o of a.objects){level=o.y>5?1:0
+ if(['Floor','Foundation'].includes(o.kind))slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
+ if(o.kind==='Wall')wall(o,qa||a.native)
+ if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1;box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth)
+   treads.push({stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
+ else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
+ }
+ const supports=new Map(a.objects.map(o=>[o.id,o]))
+ for(let f of a.fixtures){
+   if(f.rail){
+     for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
+       level=base>5?1:0
+       const u=new V(p.x,p.y,-p.z),v=new V(q.x,q.y,-q.z)
+       const mid=u.clone().lerp(v,.5),length=u.distanceTo(v)
+       if(length<.001)continue
+       const axis=v.sub(u).normalize(),ref=Math.abs(axis.y)>.99?new V(0,0,1):new V(0,1,0)
+       const lateral=ref.cross(axis).normalize()
+       const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(axis,lateral,axis.clone().cross(lateral)))
+       box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation)
+     }
+   }else if(f.mount){
+     const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
+     level=base>5?1:0
+     prop(f)
+   }
+ }
+ const cover=makeRoof(a.objects)
+ if(cover)levels[2].add(cover)
+ hasRoof=!!cover
+ roof(false)
+ flush();floor(false);if(!retainCamera)reset()
+}
+export function upstairs(y){return y>=upperY-.0005}
+function updateLevel(p){p.visible=!levels[1].userData.cutaway||!upstairs(p.position.y)}
+export function floor(up){
+ invalidate()
+
+ cutaway(levels[1],!up)
+ for(const pawn of pawns.values())updateLevel(pawn)
+}
+export function reset(){controls.target.set(...home);cam.position.copy(controls.target).add(new V(...focus));controls.update()}
+// The tabletop cylinder is narrower than its gameplay space. Never use
+// miniature dimensions for navigation, distance, adjacency or melee reach.
+export function miniDiameter(t){return (t.diameter||5)*3/5}
+const pawns=new Map()
+const teamColors=['#22d5f4','#f3cf69','#ff594b']
+export function teamColor(team){return teamColors[team]??'#ffffff'}
+let showTeams=false,teamHover
+function colorBase(pawn){
+ const {id,team}=pawn.userData
+ const tint=showTeams||teamHover===id?teamColor(team):'#8d7756'
+ pawn.children[1].material.color.set(tint)
+}
+export function teamBases(all,id){
+ if(showTeams===all&&teamHover===id)return
+ showTeams=all;teamHover=id
+ for(const p of pawns.values())colorBase(p)
+ invalidate()
+ }
+export function sync(list,selected){
+ invalidate()
+ for(let [id,p] of pawns)if(!list.has(id)){dirtyShadows();scene.remove(p);pawns.delete(id)}
+ for(let [id,t] of list){
+ let p=pawns.get(id)
+ if(p&&(p.userData.height!==t.height||p.userData.diameter!==t.diameter||p.userData.team!==t.team)){
+   p.removeFromParent();p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
+   p=null
+ }
+ if(!p){
+ p=new T.Group();Object.assign(p.userData,{height:t.height,diameter:t.diameter});const d=miniDiameter(t),h=t.height||5
+ for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,[0x1f92ad,0x8871bb,0xc8483c][t.team]]]){
+ let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
+ let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xfff5d9}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
+ scene.add(p);pawns.set(id,p)}
+ if(p.userData.team!==t.team||!p.userData.ready){
+   p.userData.id=id
+   p.userData.team=t.team
+   colorBase(p)
+ }
+ if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready)dirtyShadows()
+ p.userData.ready=true
+ p.position.set(t.point.x,t.point.y,-t.point.z);updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
+ }}
+let highlighted
+export function highlight(id){
+ if(id===highlighted)return
+ for(const token of [highlighted,id]){
+   const body=pawns.get(token)?.children[2]
+   if(body)body.material.emissive.set(token===id?0x716037:0)
+ }
+ highlighted=id
+ invalidate()
+}
+export function point(id){
+  const pawn=pawns.get(id)
+  const mesh=pawn??leaves.get(id)
+  if(!mesh||!mesh.visible||!mesh.parent.visible||mesh.parent.userData.cutaway)return null
+  const q=mesh.position.clone()
+  if(pawn)q.y+=4
+  return project(q.x,q.y,-q.z)
+}
+export function project(x,y,z){
+  const q=new V(x,y,-z).project(cam)
+  return [(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]
+}
+export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam);return ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>h.object.userData.id)?.object.userData.id}
+export function center(id){if(!pawns.has(id))return;let v=pawns.get(id).position;cam.position.copy(v).add(new V(14,29,35));controls.target.copy(v);controls.update()}
+const overlays=new Set()
+export function onOverlay(draw){overlays.add(draw)}
+export function render(){controls.update();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
+
+export function walkPoint(e,y){return groundPoint(e,y,true)}
+export function groundPoint(e,y,walking=false){
+  const ray=new T.Raycaster()
+  ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+  const surface=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway),false).find(h=>h.face.normal.y>.99)
+  if(walking){
+    const hit=new V()
+    let distance=surface?.distance??Infinity,step
+    for(const tread of treads){
+      if(levels[tread.level].userData.cutaway||!ray.ray.intersectBox(tread.bounds,hit))continue
+      const d=hit.distanceTo(ray.ray.origin)
+      if(d<distance){distance=d;step=tread.stop}
+    }
+    if(step)return step
+  }
+  if(surface)return {x:surface.point.x,y:surface.object.userData.y,z:-surface.point.z}
+  const p=ray.ray.intersectPlane(new T.Plane(new V(0,1,0),0),new V())
+  return ground&&p&&p.x>=ground.west&&p.x<=ground.west+ground.w&&-p.z>=ground.south&&-p.z<=ground.south+ground.h?{x:p.x,y:0,z:-p.z}:null
+}
+
+const leaves=new Map()
+const wood=new T.MeshStandardMaterial({color:0x783f28})
+const brass=new T.MeshStandardMaterial({color:0xe9b551})
+// Normalized geometry lets a moving leaf keep its hinge transform and picking mesh.
+function doorGeometry(state,width,height){
+ const count=state.arch?24:1,verts=[]
+ const cube=shapes.box.toNonIndexed(),attr=cube.attributes.position
+ for(let i=0;i<count;i++){
+   const t=(i+.5)/count
+   const h=crown(state.double?width*2:width,height,state.arch,1-t*(state.double?1:2))-.1
+   const size=count===1?1-.09/width:1/count
+   for(let j=0;j<attr.count;j++)verts.push(t-.5+attr.getX(j)*size,(attr.getY(j)+.5)*h/height-.5,attr.getZ(j))
+ }
+ cube.dispose()
+ const g=new T.BufferGeometry()
+ g.setAttribute('position',new T.Float32BufferAttribute(verts,3))
+ g.computeVertexNormals()
+ return g
+}
+export function doors(states){
+  invalidate()
+  for(const state of states){
+    const {id,hinge:a,tip:b}=state
+    const height=state.height??8,width=Math.hypot(a.x-b.x,a.z-b.z)
+    let leaf=leaves.get(id)
+    if(!leaf){
+      leaf=new T.Mesh(doorGeometry(state,width,height),wood)
+      leaf.castShadow=leaf.receiveShadow=true
+      const band=new T.Mesh(shapes.box,brass)
+      band.scale.set(.22/width,.23/height,.48/.18)
+      band.position.set(.5-.38/width,Math.min(3,height/2)/height-.5,0)
+      leaf.add(band)
+      levels[a.y>5?1:0].add(leaf)
+      if(leaf.parent.userData.cutaway)cutaway(leaf,true)
+      leaves.set(id,leaf)
+    }
+    if(leaf.userData.state?.open!==state.open)dirtyShadows()
+    leaf.userData.state=state
+    leaf.position.set((a.x+b.x)/2,a.y+height/2,-(a.z+b.z)/2)
+    leaf.scale.set(width,height,.18)
+    leaf.rotation.y=Math.atan2(b.z-a.z,b.x-a.x)
+  }
+}
+export function pickDoor(e){
+  const ray=new T.Raycaster()
+  ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+  const hits=ray.intersectObjects([...leaves.values()].filter(m=>!m.parent.userData.cutaway),false)
+  return hits[0]?.object.userData.state
+}
+
+
+// The construction plane is an editor aid only. It never becomes a walkable surface.
+export {canvas as surface, scene as space, cam as camera, controls as orbit, pawns}
