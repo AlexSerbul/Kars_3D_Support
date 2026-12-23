@@ -1,5 +1,6 @@
 import * as recipe from './scene.mjs'
 import * as spatial from './spatial.mjs'
+import {paint} from './ring.mjs'
 let map,loaded,walk
 function basis(){return recipe.coordinates(canvas.dimensions.sceneRect,canvas.grid,map.origin)}
 function body(t){
@@ -34,7 +35,14 @@ function redraw(){
  for(const [id,el] of labels){
    const p=v.point(id)
    el.hidden=!p||!(alt||id===hover?.id||id===pinned)
-   if(p){el.style.left=p[0]+'px';el.style.top=(p[1]-42)+'px'}
+   if(!el.hidden){
+    const pawn=v.pawns.get(id),q=pawn.position
+    const bottom=v.project(q.x,q.y,-q.z)
+    const r=Math.max(48,Math.abs(bottom[1]-p[1])*.92+20)
+    el.style.setProperty('--r',r+'px')
+    el.style.left=p[0]+'px';el.style.top=(p[1]*.6+bottom[1]*.4)+'px'
+    el.style.zIndex=id===hover?.id?3:id===pinned?2:1
+   }
  }
 }
 function refresh(){
@@ -55,15 +63,8 @@ function sync(){
   }
   const el=labels.get(id),isTarget=game.user.targets.has(t)
   el.classList.toggle('selected',sel.has(id));el.classList.toggle('targeted',isTarget)
-  const hp=t.actor.system.attributes?.hp
-  const pct=hp?.max?Math.max(0,Math.min(100,100*hp.value/hp.max)):0
-  const value=t.isOwner?pct:Math.round(pct/20)*20
-  el.style.setProperty('--health',value+'%')
-  el.style.setProperty('--temp',(hp?.max?Math.min(100,100*(hp.temp||0)/hp.max):0)+'%')
-  el.style.setProperty('--hue',value*1.15)
-  const range=a&&a!==t?spatial.distance(body(a),body(t)).toFixed(1)+' ft':''
-  el.textContent=[t.isOwner&&hp?hp.value+'/'+hp.max:'',range].filter(Boolean).join('  ')
-  el.classList.toggle('pinned',id===pinned)
+  if(id===pinned&&!t.isOwner)pinned=null
+  if(id===pinned||id===hover?.id||alt)paint(el,t,a,body,id===pinned)
  }
  for(const [id,el] of labels)if(!list.has(id)){el.remove();labels.delete(id)}
  v.sync(list,sel)
@@ -73,12 +74,44 @@ function sync(){
   ring.material.color.set(targeted?0xff7149:0xffeeb0)
  }
  walk?.update()
+ v.turn(game.combat?.started?game.combat.combatant?.token?.id:null)
  v.teamBases(alt||!!game.combat?.started,hover?.id)
  redraw()
 }
+function linked(){
+ return canvas.scene?.levels?.size>1&&!!map?.nativeLevels
+}
+function levelAt(y){
+ if(!linked())return canvas.level.id
+ return canvas.scene.levels.sorted.filter(l=>l.elevation.bottom<=y+.0005).at(-1)?.id??canvas.level.id
+}
+let switching=false
+async function viewFloor(direction){
+ if(switching||walk.active())return
+ if(!linked()){
+  if(direction)v.floor(direction>0)
+  else v.toggleFloor()
+  refresh();return
+ }
+ const levels=Array.from(canvas.scene.availableLevels)
+ const i=levels.indexOf(canvas.level)
+ const next=levels[direction?i+direction:(i+1)%levels.length]
+ if(!next||next===canvas.level)return
+ switching=true
+ try{
+  const ids=controlled().map(t=>t.id)
+  await canvas.scene.view({level:next.id,controlledTokens:ids,targetedTokens:[...game.user.targets].filter(allowed).map(t=>t.id)})
+  // Foundry initially selects only tokens based on the viewed level.
+  for(const id of ids){
+   const t=canvas.tokens.get(id)
+   if(allowed(t)&&t.isOwner&&!t.controlled)t.control({releaseOthers:false})
+  }
+  refresh()
+ }finally{switching=false}
+}
 function focus(){
  const t=selected()??canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner)
- if(t){v.floor(v.upstairs(t.document.elevation));v.center(t.id)}
+ if(t){if(!linked())v.floor(v.upstairs(t.document.elevation));v.center(t.id)}
 }
 function openSheet(t){
  if(!allowed(t)||t.document.isSecret||!t.actor.testUserPermission(game.user,'LIMITED'))return
@@ -99,7 +132,7 @@ async function mount(){
  board.after(root)
 
  v=await import('./view.js')
- walk=(await import('./walk.mjs')).walking({root,v,selected,allowed,body,basis})
+ walk=(await import('./walk.mjs')).walking({root,v,selected,allowed,body,basis,levelAt})
  v.surface.addEventListener('dragover',e=>{if(visible)e.preventDefault()})
  v.surface.addEventListener('drop',async e=>{
   if(!visible||!sceneOK())return
@@ -109,6 +142,7 @@ async function mount(){
   if(data.type!=='Actor')return
   const dest=v.walkPoint(e,0)
   if(!dest)return ui.notifications.warn('Drop the actor on a floor, stair or the ground.')
+  if(levelAt(dest.y)!==canvas.level.id)return ui.notifications.warn('View the destination floor with Up or Down before dropping.')
   Object.assign(data,basis().toBoard(dest))
   try{
    if(Hooks.call('dropCanvasData',canvas,data,e)===false)return
@@ -128,6 +162,7 @@ async function mount(){
   if(!down||Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)>5)return
   down=null
   const t=pick(e)
+  if(pinned&&pinned!==t?.id){pinned=null;refresh()}
   if(walk.click(e,t))return
   if(e.button===2&&allowed(t)&&t.isOwner)pinned=pinned===t.id?null:t.id
   else{
@@ -168,18 +203,19 @@ async function start(){
     loaded=key
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
+  if(linked())v.floor(v.upstairs(canvas.level.elevation.bottom))
   visible=true;root.hidden=false
   
   sync()
   if(!wasLoaded){
     const own=canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner&&t.actor.type==='character')
-    if(own){v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
+    if(own){if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
   }
   v.invalidate()
  }catch(e){stop();console.error('KARS',e);ui.notifications.error('Kars 3D failed to load. Native board restored.')}
 }
 function stop(){
- visible=false;hover=pinned=null;alt=false;walk?.cancel()
+ v?.turn(null);visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
 Hooks.once('init',()=>{
@@ -198,7 +234,19 @@ Hooks.once('init',()=>{
   }})
  bind('Switch between 3D and 2D','Digit3',()=>game.settings.set(id,'enabled',!game.settings.get(id,'enabled')))
  bind('Center on miniature','KeyF',focus)
- bind('Toggle upper floor','KeyU',()=>{v.toggleFloor();refresh()})
+ bind('Toggle upper floor','KeyU',()=>viewFloor(0))
+ for(const [key,direction] of [['ArrowUp',1],['ArrowDown',-1]]){
+  game.keybindings.register(id,key,{
+   name:direction>0?'View floor above':'View floor below',
+   editable:[{key}],precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
+   onDown:ctx=>{
+    if(!visible&&!switching)return false
+    if(!ctx.repeat&&visible)viewFloor(direction)
+    return true
+   },
+   onUp:()=>visible||switching
+  })
+ }
  bind('Toggle roof','KeyR',()=>v.toggleRoof())
  bind('Toggle balanced resolution','KeyB',()=>v.toggleScale())
 })
@@ -208,7 +256,7 @@ Hooks.once('ready',()=>{if(!supported())return
 })
 Hooks.on('canvasReady',()=>{if(game.ready&&sceneOK())start()})
 Hooks.on('canvasTearDown',()=>{stop()})
-for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem'])Hooks.on(name,refresh)
+for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
 Hooks.on('updateScene',(scene,changes)=>{
  if(scene.id!==canvas.scene?.id||!changes.flags?.[recipe.id])return

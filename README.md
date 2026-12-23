@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Development build 0.1.1 for Foundry VTT 14.371 and Pathfinder Second Edition 8.7.2. Use a disposable world for this first multiplayer and actor-drop test. Other versions have not been verified. The runtime checks this exact pair. This build does not complete the M1 tavern walkthrough.
+Development build 0.1.2 for Foundry VTT 14.371 and Pathfinder Second Edition 8.7.2. Use a disposable world for this first multiplayer and actor-drop test. Other versions have not been verified. The runtime checks this exact pair. This build does not complete the M1 tavern walkthrough.
 
 ## Install
 
@@ -12,9 +12,9 @@ Development build 0.1.1 for Foundry VTT 14.371 and Pathfinder Second Edition 8.7
 
 ## Play
 
-Drag to orbit, right-drag to pan, wheel to zoom. Click to select. Hover and use T to target. Right-click an owned miniature to pin its ring. With a single owned token selected, try right-clicking the ground outside combat or choose Stride or Step and left-click. Ctrl-click adds waypoints. Right-click undoes a pin. Escape clears planning. Movement is experimental. Use a GM to review movement and operate doors.
+Drag to orbit, right-drag to pan, wheel to zoom. Click to select. Hover and use T to target. Hold Alt to inspect visible rings. Right-click an owned miniature to pin its ring. Click the HP bar and enter -6 for damage, +6 for healing or =20 for a direct edit. During combat, click the pinned diamonds or reaction arrow to spend or restore them manually. With a single owned token selected, try right-clicking the ground outside combat or choose Stride or Step and left-click. Ctrl-click adds waypoints. Right-click undoes a pin. Escape clears planning. Movement is experimental. Use a GM to review movement and operate doors.
 
-In Foundry keybindings look for Kars 3D Support. Ctrl+Shift+3 switches to the native canvas. Ctrl+Shift+F centers, Ctrl+Shift+U toggles the upper floor, Ctrl+Shift+R toggles the roof and Ctrl+Shift+B switches resolution. Rebind browser-reserved shortcuts as needed. The 2D fallback restores native token handling. The 3D geometry has no separate 2D background.
+In Foundry keybindings look for Kars 3D Support. On the 3D board, Up and Down change the viewed floor for your client. They take priority over native arrow movement here. Use the two-level JSON for native Ground floor and Balcony support. Drop actors on the floor you are viewing. Switch to the balcony from the stairs before planning the final ascent. Ctrl+Shift+3 switches to the native canvas. Ctrl+Shift+F centers, Ctrl+Shift+U toggles the upper floor, Ctrl+Shift+R toggles the roof and Ctrl+Shift+B switches resolution. Rebind browser-reserved shortcuts as needed. The 2D fallback restores native token handling. The 3D geometry has no separate 2D background.
 
 ## Limits and rollback
 

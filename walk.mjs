@@ -3,7 +3,7 @@ import {geometry,actions,length,pointGap} from './navigation.mjs'
 import {pathLength} from './spatial.mjs'
 import {publish,id} from './scene.mjs'
 
-export function walking({root,v,selected,allowed,body,basis}){
+export function walking({root,v,selected,allowed,body,basis,levelAt}){
  const marks=new T.Group()
  v.space.add(marks)
  const lineMat=new T.LineBasicMaterial({color:0x66f6e1,depthTest:false,transparent:true})
@@ -107,7 +107,7 @@ export function walking({root,v,selected,allowed,body,basis}){
     if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM)break
     const path=action.path.slice(1).map(p=>{
      const q=transform.toBoard(p)
-     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,snapped:false,checkpoint:true}
+     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),snapped:false,checkpoint:true}
     })
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()

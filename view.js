@@ -19,8 +19,10 @@ function draw(time){
   if(document.hidden){pending=false;return}
   const interval=1000/30; if(time-last<interval-.35){requestAnimationFrame(draw);return}
   last=time-last>interval*1.65?time:last+interval
+  if(turnMarker.visible)turnMarker.rotation.y=time*.0014
   render()
   pending=false
+  if(turnMarker.visible)invalidate()
 }
 controls.addEventListener('change',invalidate)
 document.addEventListener('visibilitychange',invalidate)
@@ -446,7 +448,7 @@ export function point(id){
   const mesh=pawn??leaves.get(id)
   if(!mesh||!mesh.visible||!mesh.parent.visible||mesh.parent.userData.cutaway)return null
   const q=mesh.position.clone()
-  if(pawn)q.y+=4
+  if(pawn)q.y+=pawn.userData.height*.8
   return project(q.x,q.y,-q.z)
 }
 export function project(x,y,z){
@@ -532,3 +534,22 @@ export function pickDoor(e){
 
 // The construction plane is an editor aid only. It never becomes a walkable surface.
 export {canvas as surface, scene as space, cam as camera, controls as orbit, pawns}
+
+const turnMarker=new T.Group()
+const arc=new T.RingGeometry(.66,.73,28,1,0,Math.PI*.56).rotateX(-Math.PI/2)
+const gold=new T.MeshBasicMaterial({color:0xffc540,side:T.DoubleSide})
+for(let i=0;i<3;i++){
+ const part=new T.Mesh(arc,gold)
+ part.rotation.y=i*Math.PI*2/3
+ turnMarker.add(part)
+}
+turnMarker.visible=false;scene.add(turnMarker)
+export function turn(id){
+ const p=pawns.get(id)
+ turnMarker.visible=!!p?.visible
+ if(p){
+  turnMarker.position.copy(p.position);turnMarker.position.y+=.14
+  turnMarker.scale.setScalar(miniDiameter(p.userData))
+ }
+ invalidate()
+}

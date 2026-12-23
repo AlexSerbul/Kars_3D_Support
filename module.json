@@ -2,7 +2,7 @@
   "id": "kars-3d-support",
   "title": "Kars 3D Support",
   "description": "Gridless Three.js play with native Foundry and Pathfinder Second Edition.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "compatibility": {
     "minimum": "14.371",
     "maximum": "14",
@@ -25,5 +25,5 @@
   ],
   "url": "https://github.com/AlexSerbul/Kars_3D_Support",
   "manifest": "https://raw.githubusercontent.com/AlexSerbul/Kars_3D_Support/main/module.json",
-  "download": "https://github.com/AlexSerbul/Kars_3D_Support/archive/refs/tags/v0.1.1.zip"
+  "download": "https://github.com/AlexSerbul/Kars_3D_Support/archive/refs/tags/v0.1.2.zip"
 }
