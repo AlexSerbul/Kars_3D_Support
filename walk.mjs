@@ -115,15 +115,28 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   el.point=p;labels.push(el);root.append(el)
  }
  function project(){
+  const used=[]
   for(const el of labels){
    const p=el.point,[x,y]=v.project(p.x,p.y,p.z)
-   el.style.left=x+'px';el.style.top=y+'px'
+   // Keep route costs clear of the native Chat feed and adjacent action pins.
+   if(el.textContent.includes('◆')){
+    const right=innerWidth-Math.min(370,innerWidth*.28)
+    const left=Math.min(x+14,right-148)
+    let top=Math.max(8,y-42)
+    while(used.some(q=>Math.abs(left-q.left)<148&&Math.abs(top-q.top)<33))top-=34
+    used.push({left,top})
+    el.style.transform='none'
+    el.style.left=Math.max(6,left)+'px';el.style.top=Math.max(6,top)+'px'
+   }else{
+    el.style.left=x+'px';el.style.top=y+'px'
+   }
   }
  }
  v.onOverlay(project)
  function preview(e,kind){
   const t=selected()
   if(!t?.isOwner||busy)return
+  if(!game.combat?.started&&mode){cancel();return}
   const unit=body(t)
   const from=legs.at(-1)?.path.at(-1)??unit
   const dest=v.walkPoint(e,0)
