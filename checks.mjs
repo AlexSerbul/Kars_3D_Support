@@ -43,3 +43,14 @@ const floor=geometry(landing())
 assert.ok(floor.plan(p(),p(10)))
 assert.equal(floor.plan(p(),p(50)),null)
 console.log('PASS terrain-free movement, bounds, Step limits, mixed action and three Stride boundaries')
+
+import {trigger,atDistance} from './navigation.mjs'
+const stride=(...xs)=>({mode:'stride',path:xs.map(x=>p(x))})
+const zone=q=>q.x>=0&&q.x<=2
+assert.equal(trigger(stride(1,1.1),zone),0)
+assert.equal(trigger({...stride(1,2),mode:'step'},zone),null)
+assert.equal(trigger(stride(-3,1,2,4),zone),null)
+assert.equal(trigger(stride(-3,1,2,5),zone),8)
+assert.equal(trigger(stride(-1,0),zone),null)
+assert.deepEqual(atDistance(stride(-1,2,6).path,6),p(5))
+console.log('PASS starting inside, Step exemption, entering, counting after exit and 5 ft inclusive')

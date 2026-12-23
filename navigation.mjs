@@ -74,7 +74,7 @@ export function geometry(map){
    solid(last,len);offset+=len
   }
  }
- for(const d of map.doors)edge(d.hinge,d.open?d.swung:d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
+ for(const d of map.doors)if(!d.open)edge(d.hinge,d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
  for(const f of map.fixtures){
   if(!f.mount||!Object.hasOwn(sizes,f.asset))continue
   const [w,d,h]=sizes[f.asset],{center:p,heading:r,scale:s}=f.mount
@@ -126,7 +126,8 @@ export function geometry(map){
   }
   for(const e of nearby){
    if(e.base>=Math.max(a.y,b.y)+h||e.top<=Math.min(a.y,b.y))continue
-   if(segmentGap(a,b,e.a,e.b)<r+e.r-eps)return false
+   // Furniture transforms from Unity can drift by fractions of a board pixel.
+   if(segmentGap(a,b,e.a,e.b)<r+e.r-(e.type==='prop'?.01:eps))return false
   }
   return !others.some(t=>t.y<Math.max(a.y,b.y)+h&&t.y+t.height>Math.min(a.y,b.y)&&pointGap(t,a,b)<r+t.radius-eps)
  }
@@ -214,4 +215,39 @@ export function actions(legs,speed){
   }
  }
  return result.filter(x=>pathLength(x.path)>eps)
+}
+
+export function atDistance(path,feet){
+ for(let i=1;i<path.length;i++){
+  const d=length(path[i-1],path[i])
+  if(d&&feet<=d)return mix(path[i-1],path[i],Math.max(0,feet/d))
+  feet-=d
+ }
+ return path.at(-1)
+}
+
+// Once entered, distance accumulates outside reach too.
+export function trigger(action,inside){
+ if(action.mode==='step')return null
+ const path=action.path
+ if(inside(path[0]))return 0
+ let walked=0
+ const total=pathLength(path)
+ for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i],d=length(a,b),n=Math.ceil(d/.1)
+  if(walked+5>total+eps)return null
+  for(let j=1;j<=n;j++){
+   if(!inside(mix(a,b,j/n)))continue
+   let lo=(j-1)/n,hi=j/n
+   for(let k=0;k<14;k++){
+    const m=(lo+hi)/2
+    if(inside(mix(a,b,m)))hi=m
+    else lo=m
+   }
+   const when=walked+hi*d+5
+   return when>total+eps?null:Math.min(when,total)
+  }
+  walked+=d
+ }
+ return null
 }

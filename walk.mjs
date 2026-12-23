@@ -1,39 +1,94 @@
 import * as T from './three.module.js'
 import {geometry,actions,length,pointGap} from './navigation.mjs'
+import {reactions} from './reaction.mjs'
+import {change,budget} from './ring.mjs'
 import {pathLength} from './spatial.mjs'
 import {publish,id} from './scene.mjs'
 
-export function walking({root,v,selected,allowed,body,basis,levelAt}){
+export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  const marks=new T.Group()
  v.space.add(marks)
- const lineMat=new T.LineBasicMaterial({color:0x66f6e1,depthTest:false,transparent:true})
+ const lineMat=new T.LineDashedMaterial({color:0xffffff,opacity:.88,dashSize:.65,gapSize:.35,linewidth:2,depthTest:false,transparent:true})
+ const ghost=new T.Mesh(new T.CylinderGeometry(.5,.5,1,32),new T.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.52,depthWrite:false}))
+ ghost.visible=false;v.space.add(ghost)
+ const invalid=new T.MeshBasicMaterial({color:0xff4444,transparent:true,depthTest:false})
+ const white=new T.MeshBasicMaterial({color:0xffffff,transparent:true,depthTest:false})
+ const footprint=new T.RingGeometry(.94,1,64).rotateX(-Math.PI/2)
+ function destination(p,unit,valid){
+  if(!p)return
+  const m=new T.Mesh(footprint,valid?white:invalid)
+  m.scale.setScalar(unit.radius);m.position.set(p.x,p.y+.12,-p.z)
+  marks.add(m)
+  ghost.visible=valid
+  ghost.scale.set(unit.radius*1.2,unit.height,unit.radius*1.2)
+  ghost.position.set(p.x,p.y+unit.height/2,-p.z)
+ }
  const ringMat=new T.MeshBasicMaterial({color:0x66f6e1,depthTest:false,transparent:true})
  const ring=new T.RingGeometry(.69,.88,40).rotateX(-Math.PI/2)
  const pad=document.createElement('div')
  pad.className='kars-path'
  pad.hidden=true
- pad.innerHTML='<button data-mode="stride">Stride</button><button data-mode="step">Step</button><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
+ pad.innerHTML='<strong></strong><button data-mode="stride">Stride</button><button data-mode="step">Step</button><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
  root.append(pad)
  const note=pad.querySelector('output')
  let map,geo,mode,actor,busy=false,legs=[],labels=[],frame,event
+ const reaction=reactions({root,body,allowed,clear:(a,b)=>geo.clear(a,b)})
  const active=()=>busy||!!mode
+ const shared=new Map()
+ let announced=false,lastSent=0
+ function share(t,plan){
+  if(game.user.isGM)return
+  if(plan&&performance.now()-lastSent<100)return
+  if(!plan&&!announced)return
+  const path=plan?.flatMap(action=>action.path.map(({x,y,z})=>[x,y,z])).slice(0,256)
+  lastSent=performance.now();announced=!!path
+  game.user.broadcastActivity({[id]:path?{scene:canvas.scene.id,token:t.id,path}:null},{volatile:!!path})
+ }
+ function forget(userId){
+  const obj=shared.get(userId)
+  if(!obj)return
+  clearTimeout(obj.timer)
+  obj.line.removeFromParent();obj.line.geometry.dispose()
+  shared.delete(userId);v.invalidate()
+ }
+ game.socket.on('userActivity',(userId,data)=>{
+  if(!data||!(id in data))return
+  forget(userId)
+  const sample=data[id]
+  if(root.hidden||!game.combat?.started||!sample||sample.scene!==canvas.scene.id)return
+  const user=game.users.get(userId),t=canvas.tokens.get(sample.token)
+  if(!user||user.isGM||!allowed(t)||!t.actor.testUserPermission(user,'OWNER'))return
+  const path=sample.path
+  if(!Array.isArray(path)||path.length<2||path.length>256||path.some(p=>!Array.isArray(p)||p.length!==3||p.some(x=>!Number.isFinite(x)||Math.abs(x)>100000)))return
+  const points=path.map(([x,y,z])=>new T.Vector3(x,y+.15,-z))
+  const line=new T.Line(new T.BufferGeometry().setFromPoints(points),lineMat)
+  line.computeLineDistances();line.userData.route=t.id
+  v.space.add(line);v.invalidate()
+  shared.set(userId,{line,t,timer:setTimeout(()=>forget(userId),15000)})
+ })
+
  function clear(){
-  for(const m of marks.children)if(m.geometry!==ring)m.geometry.dispose()
-  marks.clear()
+  for(const m of marks.children)if(m.geometry!==ring&&m.geometry!==footprint)m.geometry.dispose()
+  marks.clear();ghost.visible=false
   for(const el of labels)el.remove()
   labels=[]
   v.invalidate()
  }
  function cancel(){
-  mode=actor=event=null;legs=[]
+  share(null,null);mode=actor=event=null;legs=[]
   if(!busy)clear()
+  refresh()
   note.textContent=''
   update()
  }
  function update(){
+  reaction.sync()
+  for(const [id,plan] of shared)if(!allowed(plan.t)||!game.combat?.started)forget(id)
   const t=selected()
   if(actor&&actor!==t&&!busy){cancel();return}
-  pad.hidden=!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)
+  pad.hidden=!game.combat?.started||!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)
+  const budgetNow=t&&budget(t)
+  if(!pad.hidden)pad.querySelector('strong').textContent=(t.actor.system.movement?.speeds?.land?.value??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(3-budgetNow.actions):'')
   for(const b of pad.querySelectorAll('button')){
    b.setAttribute('aria-pressed',String(b.dataset.mode===mode))
    b.disabled=busy||b.dataset.mode==='cancel'&&!mode||!!mode&&b.dataset.mode!==mode&&b.dataset.mode!=='cancel'&&!legs.length
@@ -44,7 +99,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt}){
   if(choice==='cancel'){cancel();return}
   const t=selected()
   if(!t?.isOwner)return
-  mode=choice;actor=t
+  mode=choice;actor=t;refresh()
   note.textContent='Left-click to move · Ctrl-click for waypoint · Right-click to undo'
   update()
  }
@@ -55,6 +110,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt}){
   const el=document.createElement('span')
   el.className='kars-stop';el.textContent=label
   if(moving)el.dataset.destination=actor.id
+  if(label.startsWith('!'))el.classList.add('warning')
+  if(label.startsWith('Pin'))el.style.transform='translate(-100%,8px)'
   el.point=p;labels.push(el);root.append(el)
  }
  function project(){
@@ -76,19 +133,22 @@ export function walking({root,v,selected,allowed,body,basis,levelAt}){
   const leg={mode:kind,path}
   const plan=path&&actions([...legs,leg],speed)
   clear()
-  if(!plan?.length){note.textContent='No valid '+kind+' route';return}
+  if(mode)destination(dest,unit,!!plan?.length)
+  if(!plan?.length){share(null,null);note.textContent='No valid '+kind+' route';return}
   let feet=0
   for(const move of plan){
+   for(const group of reaction.events(t,move))marker(group.p,'!'+(group.reactors.length>1?' ×'+group.reactors.length:''))
    const geo=new T.BufferGeometry().setFromPoints(move.path.map(p=>new T.Vector3(p.x,p.y+.2,-p.z)))
-   const line=new T.Line(geo,lineMat)
+   const line=new T.Line(geo,lineMat);line.computeLineDistances()
    line.renderOrder=4
    marks.add(line)
    feet+=pathLength(move.path)
-   marker(move.path.at(-1),(move.mode==='step'?'Step':'Stride')+' ◆ '+feet.toFixed(1)+' ft')
+   if(mode)marker(move.path.at(-1),(move.mode==='step'?'⇥ Step':'➜ Stride')+' ◆  '+feet.toFixed(1)+' ft')
   }
   for(const [i,l] of legs.entries())marker(l.path.at(-1),'Pin '+(i+1))
   note.textContent=feet.toFixed(1)+' ft · '+plan.length+' action'+(plan.length===1?'':'s')
   project()
+  if(mode)share(t,plan)
   return {leg,plan,t}
  }
  function move(e){
@@ -98,30 +158,73 @@ export function walking({root,v,selected,allowed,body,basis,levelAt}){
  }
  async function travel({plan,t}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
+  if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
   actor=t;busy=true;update()
   const transform=basis()
   const point=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
+  ghost.visible=false
   marker(plan.at(-1).path.at(-1),'Destination',true)
   try{
    for(const [i,action] of plan.entries()){
     if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM)break
-    const path=action.path.slice(1).map(p=>{
+    const waypoints=points=>points.map(p=>{
      const q=transform.toBoard(p)
      return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),snapped:false,checkpoint:true}
     })
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()
-    if(!await t.document.move(path,{showRuler:false,autoRotate:false}))break
+    async function advance(points){
+     if(!points.length)return true
+     if(!await t.document.move(waypoints(points),{showRuler:false,autoRotate:false}))return false
+     await t.movementAnimationPromise
+     return length(body(t),points.at(-1))<.15
+    }
+    let cursor=0,feet=0
+    for(const group of reaction.events(t,action,true)){
+     const next=[]
+     while(cursor+1<action.path.length){
+      const distance=length(action.path[cursor],action.path[cursor+1])
+      if(feet+distance>group.feet+.001)break
+      feet+=distance;next.push(action.path[++cursor])
+     }
+     if(length(next.at(-1)??body(t),group.p)>.025)next.push(group.p)
+     if(!await advance(next))return
+     note.textContent='Waiting for reactions'
+     if(!await reaction.wait(t,group))return
+    }
+    if(!await advance(action.path.slice(cursor+1)))break
     if(length(body(t),action.path.at(-1))>.15)break
+    if(game.combat?.started)await change(t,-1)
+    for(const line of [...marks.children])if(line.isLine){line.removeFromParent();line.geometry.dispose();break}
+    v.invalidate()
    }
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}
   finally{busy=false;cancel()}
  }
+ function adjacent(t,d){
+  if(!t||t.document.hidden||!d)return false
+  const p=body(t)
+  return p.y<d.hinge.y+d.height&&p.y+p.height>d.hinge.y&&pointGap(p,d.hinge,d.closed)<=p.radius+5
+ }
+ Hooks.on('updateToken',(doc,changes,options,userId)=>{
+  if(!changes.flags?.[id]?.doorRequest?.nonce)return
+  const request=doc.getFlag(id,'doorRequest')
+  if(!request||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
+  const user=game.users.get(userId)
+  const leaf=map.doors.find(d=>d.id===request.door)
+  if(!user||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
+  door(leaf)
+ })
  async function door(d){
-  if(!game.user.isGM)return ui.notifications.info('Ask the GM to operate this door.')
+  if(!game.user.isGM){
+   const t=selected()
+   if(!game.users.activeGM||game.paused)return ui.notifications.info('A GM must be present and play unpaused.')
+   if(!adjacent(t,d))return ui.notifications.info('Select an owned miniature near this doorway.')
+   return t.document.setFlag(id,'doorRequest',{door:d.id,revision:map.revision,nonce:foundry.utils.randomID()})
+  }
   const next=structuredClone(map),leaf=next.doors.find(x=>x.id===d.id)
-  const tip=leaf.open?leaf.closed:leaf.swung
-  for(const t of canvas.tokens.placeables.filter(allowed)){
+  const tip=leaf.closed
+  if(leaf.open)for(const t of canvas.tokens.placeables.filter(t=>t.actor)){
    const p=body(t)
    if(p.y<leaf.hinge.y+leaf.height&&p.y+p.height>leaf.hinge.y&&pointGap(p,leaf.hinge,tip)<p.radius-.001)
     return ui.notifications.warn('Door blocked by a miniature')
@@ -130,7 +233,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt}){
   try{await publish(canvas.scene,next,map.revision)}catch(e){ui.notifications.warn(e.message)}
  }
  function click(e,t){
-  if(busy)return true
+  if(busy)return e.button!==0||!t
   if(mode&&e.button===2){
    if(legs.length){mode=legs.pop().mode;preview(e,mode);update()}else cancel()
    return true
@@ -143,10 +246,10 @@ export function walking({root,v,selected,allowed,body,basis,levelAt}){
   if(!explore&&!(mode&&e.button===0))return false
   const result=preview(e,mode??'stride')
   if(result){
-   if(e.ctrlKey){legs.push(result.leg);update()}
+   if(mode&&e.ctrlKey){legs.push(result.leg);update()}
    else travel(result)
   }
   return true
  }
- return {update,click,move,active,cancel,choose,load(data){cancel();map=data;geo=geometry(data)}}
+ return {geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data){for(const id of shared.keys())forget(id);cancel();map=data;geo=geometry(data)}}
 }

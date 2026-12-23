@@ -71,3 +71,21 @@ export function placement(caster,origin,range,clear){
  const blocked=!samples(caster).some(p=>clear(p,origin))
  return {distance,blocked,valid:distance<=range&&!blocked}
 }
+
+export function observe(a,b,clear,others=[]){
+ const points=samples(b),r=a.radius*.8
+ let best=0,cover=0
+ for(const [x,z] of [[0,0],[r,0],[-r,0],[0,r],[0,-r]]){
+  const eye={x:a.x+x,y:a.y+.85*a.height,z:a.z+z}
+  let visible=0,free=0
+  for(const p of points){
+   if(!clear(eye,p,true))continue
+   visible++
+   if(!others.some(o=>intersects(eye,p,o)))free++
+  }
+  best=Math.max(best,visible/points.length)
+  cover=Math.max(cover,free/points.length)
+  if(cover===1)break
+ }
+ return {sees:best>=.1,cover:best<.1?'Blocked':best<.4?'Greater':best<.75?'Standard':cover<.99?'Lesser':''}
+}

@@ -22,11 +22,11 @@ export function validate(s){
  for(const o of s.objects){
   if(!unique(o)||!number(o.y)||!Array.isArray(o.points)||!o.points.every(p=>number(p?.x)&&number(p?.y))||
      !['Floor','Foundation','FloorCut','Stairs','Wall','Gable','Patch','Flat','Shed'].includes(o.kind))errors.push('Invalid object '+o?.id)
-  if(o?.kind==='Stairs'&&(!o.stairs?.steps?.length||o.stairs.steps.length!==o.stairs.stops?.length||!o.stairs.stops.every(point)))errors.push('Invalid stair stops')
-  if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)))errors.push('Invalid wall')
+  if(o?.kind==='Stairs'&&(!Array.isArray(o.stairs?.stops)||!Array.isArray(o.stairs?.steps)||!o.stairs.steps.length||o.stairs.steps.length!==o.stairs.stops?.length||!o.stairs.stops.every(point)))errors.push('Invalid stair stops')
+  if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)||!o.openings.every(x=>number(x?.distance)&&number(x.width)&&number(x.height)&&x.width>0&&x.height>0)))errors.push('Invalid wall')
  }
  for(const o of s.objects)if(o?.kind==='FloorCut'&&!s.objects.some(f=>f?.kind==='Floor'&&f.id===o.floorOwner))errors.push('Orphan opening')
- if(!Array.isArray(s.fixtures)||s.fixtures.length>8192)errors.push('Invalid fixtures')
+ if(!Array.isArray(s.fixtures)||s.fixtures.length>8192||!s.fixtures.every(f=>f&&(!f.mount||point(f.mount.center)&&number(f.mount.heading)&&number(f.mount.scale))))errors.push('Invalid fixtures')
  if(!Array.isArray(s.doors)||!s.doors.every(d=>unique(d)&&point(d.hinge)&&point(d.closed)&&point(d.swung)&&typeof d.open==='boolean'))errors.push('Invalid door')
  return errors
 }
@@ -37,11 +37,19 @@ export function snapshot(scene){
  if(errors.length)throw Error(errors.join(', '))
  return structuredClone(data)
 }
+const publishing=new WeakSet()
 export async function publish(scene,data,expected){
+ if(publishing.has(scene))throw Error('Scene update pending. Wait for the current revision.')
+ publishing.add(scene)
+ try{return await commit(scene,data,expected)}
+ finally{publishing.delete(scene)}
+}
+async function commit(scene,data,expected){
  if(!game.user.isGM||game.users.activeGM?.id!==game.user.id)throw Error('Only the active GM may publish')
  const prior=snapshot(scene)
  if((prior?.revision??0)!==expected)throw Error('Scene changed. Reload before publishing.')
  const next=structuredClone({...data,revision:expected+1})
+ if(prior)for(const key of Object.keys(prior))if(!(key in next))next[key]=null
  const issues=validate(next)
  if(issues.length)throw Error(issues.join(', '))
  await scene.setFlag(id,'scene',next)

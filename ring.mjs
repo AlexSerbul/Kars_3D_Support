@@ -76,14 +76,14 @@ function icons(el,t){
   }
  }
 }
-export function paint(el,t,observer,body,pinned){
+export function paint(el,t,observer,body,pinned,view){
  const hp=t.actor.system.attributes?.hp
  const scale=n=>t.isOwner?n:Math.round(n/20)*20
  const pct=n=>scale(clamp(100*(n||0)/(hp?.max||1)))
  const health=pct(hp?.value)
  const range=observer&&observer!==t?distance(body(observer),body(t)).toFixed(1)+' ft':''
  const b=budget(t)
- const signature=JSON.stringify([pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
+ const signature=JSON.stringify([view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
  ...['condition','effect'].flatMap(type=>(t.actor.itemTypes[type]??[]).map(i=>[i.id,i._stats?.modifiedTime,i.active,i.isExpired,i.badge?.value]))])
  if(el.signature===signature)return
  el.signature=signature
@@ -97,6 +97,18 @@ export function paint(el,t,observer,body,pinned){
   if(pinned){bar.title='Edit HP · +heal / -damage / =set';bar.onclick=()=>editHP(el,t)}
  }
  if(range)node(el,'span','range',range)
+ if(view){
+  const row=node(el,'div','perspective')
+  const symbol=(icon,tip)=>{
+   const badge=node(row,'span','')
+   node(badge,'i','fa-solid fa-'+icon)
+   badge.title=tip
+  }
+  if(view.cover)symbol('shield-halved',view.cover+' cover')
+  if(view.state)symbol('user-ninja',view.state)
+  if(view.reverse!==null)symbol(view.reverse?'eye':'eye-slash',view.reverse?'Reverse sight':'No reverse sight')
+  if(view.flank)symbol('people-arrows','Flank from selected attacker')
+ }
  icons(el,t)
  if(pinned){
   const tools=node(el,'div','ring-tools')
@@ -107,6 +119,14 @@ export function paint(el,t,observer,body,pinned){
     const btn=node(glyphs,'button',available?'':'spent',i?'◆':'↶')
     btn.title=(available?'Spend ':'Restore ')+(i?'action':'reaction')
     btn.onclick=()=>change(t,i?(available?-1:1):0,!i)
+   }
+  }
+  if(view&&game.user.isGM){
+   const rule=node(tools,'button','flank-rule',view.ruling===undefined?'Auto':view.ruling?'Flank':'No flank')
+   rule.title='Flank override for the selected attacker · Auto / Flank / No flank'
+   rule.onclick=async()=>{
+    const key='flags.'+id+'.flank.'
+    await t.document.update(view.ruling===false?{[key+'-='+observer.id]:null}:{[key+observer.id]:view.ruling===undefined})
    }
   }
   const settings=node(tools,'button','settings','⚙')

@@ -21,3 +21,24 @@
 #kars3d .kars-path button{background:#233541;border:1px solid #657c80;color:white;width:auto;padding:5px 10px}
 #kars3d .kars-path button[aria-pressed=true]{background:#14635c}
 #kars3d .kars-stop{pointer-events:none;transform:translate(-50%,6px);white-space:nowrap}
+
+#kars3d .area{bottom:164px;max-width:470px}
+#kars3d .area select,#kars3d .area input[type=number]{width:92px;background:#14242d;color:#fff}
+#kars3d .area label{display:flex;align-items:center}
+
+#kars3d .kars-path:not(.area){left:50%;transform:translateX(-50%);background:#100e17f5;color:#f4edd8;border-color:#be9254;box-shadow:0 5px 18px #0008;padding:7px 10px;max-width:620px}
+#kars3d .kars-path strong{color:#ffdc9e;white-space:pre;letter-spacing:1px}
+#kars3d .kars-path button{background:#292534;border:1px solid #685737;color:#f4edd8}
+#kars3d .kars-path button[aria-pressed=true]{background:#7b4231;border-color:#dfa966}
+#kars3d .kars-path button:disabled{opacity:.45}
+#kars3d .kars-stop{background:#100e17ed;color:#f4edd8;transform:translate(14px,-38px);border-color:#715f43}
+#kars3d .kars-stop[data-destination]{transform:translate(-50%,18px)}
+
+#kars3d .warning{background:#681809;color:#ffdb79;border:2px solid #ffba43;transform:translate(-50%,-150%);border-radius:20px;font:bold 19px system-ui;min-width:30px;justify-content:center}
+#kars3d .reaction-path{display:flex;align-items:center;gap:8px;position:absolute;left:50%;transform:translateX(-50%);background:#180f17;color:#f4edd8;border:1px solid #d2a050;padding:7px;border-radius:6px}
+#kars3d .reaction-path button{background:#352331;color:white;width:auto;white-space:nowrap}
+
+#kars3d .perspective{display:flex;gap:5px;top:calc(-1 * var(--r) - 25px)}
+#kars3d .perspective span{pointer-events:auto;background:#171320;color:#f5e6c9;border:1px solid #997341;line-height:22px;width:24px;border-radius:50%}
+#kars3d .ring-tools .flank-rule{width:auto;padding-inline:5px;font-size:12px}
+#kars3d .range{background:#160f1be6;padding:1px 5px;border-radius:3px}

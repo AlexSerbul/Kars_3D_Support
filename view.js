@@ -5,8 +5,12 @@ import {OrbitControls} from './orbit.js'
 const V=T.Vector3, renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'})
 const canvas=renderer.domElement
 document.querySelector('#kars3d').append(canvas)
-const scene=new T.Scene(),cam=new T.PerspectiveCamera(34,1,.2,900),controls=new OrbitControls(cam,canvas)
-controls.maxPolarAngle=1.47;controls.minDistance=14;controls.maxDistance=255;controls.mouseButtons={LEFT:T.MOUSE.ROTATE,MIDDLE:T.MOUSE.DOLLY,RIGHT:T.MOUSE.PAN}
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(48,1,.2,900),controls=new OrbitControls(cam,canvas)
+controls.maxPolarAngle=T.MathUtils.degToRad(80);controls.minPolarAngle=.00087
+controls.minDistance=14;controls.maxDistance=145
+controls.mouseButtons={LEFT:null,MIDDLE:T.MOUSE.ROTATE,RIGHT:T.MOUSE.PAN}
+controls.zoomSpeed=Math.log(.88)/Math.log(.95)
+controls.screenSpacePanning=false
 // OrbitControls has no damping. A static scene needs no frame loop.
 let pending=false,last=-Infinity
 export function frames(){return renderer.info.render.frame}
@@ -28,7 +32,7 @@ controls.addEventListener('change',invalidate)
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',invalidate)
 let full=false;export function toggleScale(){full=!full;resize();return full}
-function resize(){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setPixelRatio(full?1:Math.min(1,Math.sqrt(2073600/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);invalidate()}
+function resize(){controls.rotateSpeed=innerHeight*.23/360;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setPixelRatio(full?1:Math.min(1,Math.sqrt(2073600/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);invalidate()}
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 scene.add(new T.HemisphereLight(0xfff4e4,0x9593ad,1.45))
@@ -83,13 +87,56 @@ function cutaway(root,hide){
  })
  root.userData.cutaway=hide
 }
-let hasRoof=false
+let hasRoof=false,roofEnabled=true,roofSignature=''
 function roof(show){
- cutaway(levels[2],!show)
-
- invalidate()
+ roofEnabled=show;roofSignature='';invalidate()
 }
-export function toggleRoof(){if(hasRoof)roof(levels[2].userData.cutaway)}
+export function toggleRoof(){if(hasRoof)roof(!roofEnabled)}
+function covers(part,p){
+ const points=part.userData.footprint
+ let hit=false
+ for(let i=0,j=points.length-1;i<points.length;j=i++){
+  const a=points[i],b=points[j]
+  if((a.y>-p.z)!==(b.y>-p.z)&&p.x<(b.x-a.x)*(-p.z-a.y)/(b.y-a.y)+a.x)hit=!hit
+ }
+ return hit
+}
+function ceiling(){
+ const p=pawns.get(observed)
+ const at=p?.visible?p.position:controls.target
+ const signature=[roofEnabled,at.x,at.y,at.z,cam.position.x,cam.position.y,cam.position.z].join(':')
+ if(signature===roofSignature)return
+ roofSignature=signature
+ const roofs=levels[2].children
+ const hide=new Set()
+ const ray=new T.Raycaster()
+ for(const [x,y,z] of [[0,2,0],[3,.4,0],[-3,.4,0],[0,.4,3],[0,.4,-3]]){
+  const delta=at.clone().add(new V(x,y,z)).sub(cam.position)
+  ray.far=delta.length()-.03
+  ray.set(cam.position,delta.normalize())
+  for(const hit of ray.intersectObjects(roofs,false))hide.add(hit.object.userData.group)
+ }
+ for(const m of roofs)if(m.userData.base>at.y+.2&&covers(m,at))hide.add(m.userData.group)
+ for(const m of roofs){
+  const hidden=!roofEnabled||hide.has(m.userData.group)
+  if(m.userData.cutaway!==hidden)cutaway(m,hidden)
+ }
+}
+function roofParts(objects){
+ const parts=[]
+ for(const o of objects.filter(o=>o.roof)){
+  const m=makeRoof([o])
+  if(!m)continue
+  m.geometry.computeBoundingBox()
+  const box=m.geometry.boundingBox.clone().expandByScalar(.05)
+  const touched=new Set(parts.filter(other=>box.intersectsBox(other.geometry.boundingBox)).map(other=>other.userData.group))
+  const group=[...touched][0]??m.uuid
+  for(const other of parts)if(touched.has(other.userData.group))other.userData.group=group
+  Object.assign(m.userData,{footprint:o.points,base:o.y,group})
+  parts.push(m);levels[2].add(m)
+ }
+ hasRoof=parts.length>0
+}
 export function toggleFloor(){floor(levels[1].userData.cutaway)}
 const cube=new T.BoxGeometry()
 const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
@@ -300,7 +347,7 @@ let home,focus,ground
 let upperY=Infinity
 let landscapeGrid
 export function refreshDraft(map,retain=true){
-  const up=!levels[1].userData.cutaway,showRoof=!levels[2].userData.cutaway
+  const up=!levels[1].userData.cutaway,showRoof=roofEnabled
   for(const group of levels){
     cutaway(group,false)
     for(const child of [...group.children]){
@@ -330,7 +377,7 @@ export function refreshDraft(map,retain=true){
   }
   build(map,false,retain)
   floor(retain&&up)
-  if(hasRoof)roof(showRoof)
+  if(hasRoof)roof(!retain||showRoof)
 }
 export function build(a,qa,retainCamera=false){
  upperY=Math.min(...a.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
@@ -338,7 +385,7 @@ export function build(a,qa,retainCamera=false){
  lightBounds(a)
  ground=a.terrain
  home=!ground?[3,1,0]:a.native?[ground.west+ground.w/2,0,-ground.south-ground.h/2]:qa?[50,0,-50]:[73,1,-60];focus=qa?[26,66,77]:[8,23,34]
- if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[8,31,41]}
+ if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[0,Math.sin(pitch(52))*52,Math.cos(pitch(52))*52]}
  level=0
  if(ground){
  box(0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
@@ -376,11 +423,9 @@ export function build(a,qa,retainCamera=false){
      prop(f)
    }
  }
- const cover=makeRoof(a.objects)
- if(cover)levels[2].add(cover)
- hasRoof=!!cover
- roof(false)
- flush();floor(false);if(!retainCamera)reset()
+ roofParts(a.objects)
+ roof(true)
+ flush();for(const group of levels)group.traverse(applyReveal);floor(false);if(!retainCamera)reset()
 }
 export function upstairs(y){return y>=upperY-.0005}
 function updateLevel(p){p.visible=!levels[1].userData.cutaway||!upstairs(p.position.y)}
@@ -411,7 +456,11 @@ export function teamBases(all,id){
  }
 export function sync(list,selected){
  invalidate()
- for(let [id,p] of pawns)if(!list.has(id)){dirtyShadows();scene.remove(p);pawns.delete(id)}
+ for(let [id,p] of pawns)if(!list.has(id)){
+  dirtyShadows();scene.remove(p)
+  p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
+  pawns.delete(id)
+ }
  for(let [id,t] of list){
  let p=pawns.get(id)
  if(p&&(p.userData.height!==t.height||p.userData.diameter!==t.diameter||p.userData.team!==t.team)){
@@ -420,7 +469,7 @@ export function sync(list,selected){
  }
  if(!p){
  p=new T.Group();Object.assign(p.userData,{height:t.height,diameter:t.diameter});const d=miniDiameter(t),h=t.height||5
- for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,[0x1f92ad,0x8871bb,0xc8483c][t.team]]]){
+ for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
  let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xfff5d9}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
  scene.add(p);pawns.set(id,p)}
@@ -456,10 +505,10 @@ export function project(x,y,z){
   return [(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]
 }
 export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam);return ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>h.object.userData.id)?.object.userData.id}
-export function center(id){if(!pawns.has(id))return;let v=pawns.get(id).position;cam.position.copy(v).add(new V(14,29,35));controls.target.copy(v);controls.update()}
+export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).position.clone().sub(controls.target);cam.position.add(delta);controls.target.add(delta);controls.update();invalidate()}
 const overlays=new Set()
 export function onOverlay(draw){overlays.add(draw)}
-export function render(){controls.update();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
+export function render(){stepCamera();controls.update();updateReveal();ceiling();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
 
 export function walkPoint(e,y){return groundPoint(e,y,true)}
 export function groundPoint(e,y,walking=false){
@@ -513,6 +562,7 @@ export function doors(states){
       band.scale.set(.22/width,.23/height,.48/.18)
       band.position.set(.5-.38/width,Math.min(3,height/2)/height-.5,0)
       leaf.add(band)
+      leaf.traverse(applyReveal)
       levels[a.y>5?1:0].add(leaf)
       if(leaf.parent.userData.cutaway)cutaway(leaf,true)
       leaves.set(id,leaf)
@@ -552,4 +602,116 @@ export function turn(id){
   turnMarker.scale.setScalar(miniDiameter(p.userData))
  }
  invalidate()
+}
+
+const shell=[]
+for(const h of [-.5,.5])for(let i=0;i<64;i++){
+ for(const j of [i,i+1])shell.push(.5*Math.sin(j*Math.PI/32),h,.5*Math.cos(j*Math.PI/32))
+}
+for(const s of [-.5,.5])shell.push(s,-.5,0,s,.5,0)
+const cage=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(shell,3))
+export function outline(id,color){
+ const p=pawns.get(id)
+ let lines=p.children[4]
+ if(color===null){if(lines)lines.visible=false;return}
+ if(!lines){
+  lines=new T.LineSegments(cage,new T.LineBasicMaterial({depthTest:false,transparent:true,depthWrite:false}))
+  lines.scale.set(miniDiameter(p.userData),p.userData.height,miniDiameter(p.userData))
+  lines.position.y=p.userData.height/2;lines.renderOrder=9;p.add(lines)
+ }
+ lines.visible=true;lines.material.color.set(color)
+ lines.onBeforeRender=()=>{lines.rotation.y=Math.atan2(cam.position.x-p.position.x,cam.position.z-p.position.z)}
+}
+
+const mini=new T.Vector4(0,0,0,0)
+let observed,following
+const keys=new Set()
+let stamp=0
+export function observe(id){
+ if(id!==observed)following=false
+ observed=id
+}
+export function follow(id){observe(id);following=!!id;if(id)center(id)}
+export function releaseCamera(){keys.clear();following=false;observed=null}
+export function key(code,held){
+ if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
+ else keys.delete(code)
+ invalidate()
+}
+window.addEventListener('blur',()=>keys.clear())
+canvas.addEventListener('pointerdown',e=>{if(e.button===2)following=false})
+function pitch(distance){
+ const u=T.MathUtils.clamp((distance-14)/58,0,1)
+ return T.MathUtils.degToRad(20+30*u*u*(3-2*u))
+}
+let previous=controls.getDistance(),adjusting=false
+controls.addEventListener('change',()=>{
+ const d=controls.getDistance()
+ if(!adjusting&&Math.abs(d-previous)>.001){
+  const angle=controls.getPolarAngle()+pitch(previous)-pitch(d)
+  previous=d
+  const polar=new T.Spherical(d,angle,controls.getAzimuthalAngle())
+  cam.position.copy(controls.target).add(new V().setFromSpherical(polar))
+  adjusting=true;controls.update();adjusting=false
+ }
+})
+function stepCamera(){
+ const now=performance.now(),dt=Math.min(.05,(now-stamp)/1000)
+ stamp=now
+ if(following&&pawns.get(observed)?.visible){
+  const delta=pawns.get(observed).position.clone().sub(controls.target)
+  cam.position.add(delta);controls.target.add(delta)
+ }
+ if(!keys.size)return
+ const held=k=>Number(keys.has('Key'+k))
+ const direction=new V(held('D')-held('A'),0,held('S')-held('W')).normalize()
+ const up=new V(0,1,0)
+ direction.applyAxisAngle(up,controls.getAzimuthalAngle()).multiplyScalar(dt*controls.getDistance()*.65)
+ cam.position.sub(controls.target).applyAxisAngle(up,(held('Q')-held('E'))*dt*T.MathUtils.degToRad(100))
+ controls.target.add(direction)
+ cam.position.add(controls.target)
+ requestAnimationFrame(invalidate)
+}
+function updateReveal(){
+ const p=pawns.get(observed)
+ if(!p?.visible){mini.w=0;return}
+ const c=p.position.clone()
+ c.y+=p.userData.height/2
+ mini.set(c.x,c.y,c.z,Math.max(6,c.distanceTo(cam.position)*.085))
+}
+function applyReveal(mesh){
+ if(!mesh.isMesh)return
+ const originalMat=original.get(mesh)??mesh.material
+ for(const mat of [originalMat].flat()){
+  if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
+  mat.userData.reveal=true
+  mat.onBeforeCompile=shader=>{
+   shader.uniforms.karsMini={value:mini}
+   shader.fragmentShader='uniform vec4 karsMini;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
+    #include <clipping_planes_fragment>
+    if(karsMini.w>0.0){
+     vec3 ray=-vViewPosition;
+     vec3 aim=(viewMatrix*vec4(karsMini.xyz,1.0)).xyz;
+     float depth=dot(aim,ray)/max(dot(ray,ray),.0001);
+     vec3 worldRay=ray*mat3(viewMatrix);
+     vec3 target=karsMini.xyz-cameraPosition;
+     if(depth>1.0&&dot(target.xz,target.xz-worldRay.xz)>0.0&&cameraPosition.y+worldRay.y>karsMini.y-2.3){
+      float radius=length(aim-ray*depth)/karsMini.w;
+      float alpha=smoothstep(.52,1.,radius);
+      float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
+      if(alpha<1.&&alpha<=dither)discard;
+     }
+    }`)
+  }
+  mat.needsUpdate=true
+ }
+}
+
+let savedAngle
+export function tactical(){
+ const current=controls.getPolarAngle(),next=savedAngle??.00087
+ savedAngle=savedAngle==null?current:null
+ const offset=new V().setFromSpherical(new T.Spherical(controls.getDistance(),next,controls.getAzimuthalAngle()))
+ cam.position.copy(controls.target).add(offset)
+ controls.update();invalidate()
 }
