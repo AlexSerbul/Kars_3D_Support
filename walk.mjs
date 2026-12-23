@@ -71,7 +71,7 @@ export function walking({root,v,selected,allowed,body,basis}){
   const from=legs.at(-1)?.path.at(-1)??unit
   const dest=v.walkPoint(e,0)
   const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
-  const speed=t.actor.system.attributes.speed?.total??0
+  const speed=t.actor.system.movement?.speeds?.land?.value??0
   const path=dest&&geo.plan(from,dest,unit.radius,unit.height,others)
   const leg={mode:kind,path}
   const plan=path&&actions([...legs,leg],speed)

@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Development build 0.1.0 for Foundry VTT 14.371 and Pathfinder Second Edition 8.7.2. Use a disposable world for this first multiplayer and actor-drop test. Other versions have not been verified. The runtime checks this exact pair. This build does not complete the M1 tavern walkthrough.
+Development build 0.1.1 for Foundry VTT 14.371 and Pathfinder Second Edition 8.7.2. Use a disposable world for this first multiplayer and actor-drop test. Other versions have not been verified. The runtime checks this exact pair. This build does not complete the M1 tavern walkthrough.
 
 ## Install
 
