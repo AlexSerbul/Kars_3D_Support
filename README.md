@@ -6,7 +6,7 @@ For Foundry VTT generation 14. Tested core version 14.371. The module bundles Th
 
 ## Door state and visibility in 0.4.15
 
-During exploration you can click the round door icon while walking to redirect the current token. Escape, a different door or a new destination supersedes the queued interaction. A stationary GM retains direct door controls. The local camera fades only the part of a foreground surface covering the selected miniature. Selection rings and reach do not enlarge that area.
+During exploration you can click the round door icon while walking to redirect the current token. Escape, a different door or a new destination supersedes the queued interaction. A stationary GM retains direct door controls. When a foreground wall or prop blocks the selected miniature, the camera opens a soft viewing area on that blocker. Trim follows its wall section. Nearby furniture and walls behind the miniature remain solid. Rings and reach do not trigger the effect. Very narrow overlaps may receive only a silhouette cutout. Camera fading leaves game sight and targeting unchanged.
 
 When the active GM enters a Kars scene in 3D Play, Support prepares tagged, nonblocking native Wall doors outside the map for ordinary unlocked doors between two unambiguous rooms. Without a GM, players connected to an unpaused server can use these doors with an owned token and Foundry’s **Open and Close Doors** permission. Both rooms must already be explored by that player. Unknown, ambiguous, exterior, locked and secret doors require a GM. Changes persist for everyone through native door state. The active GM synchronizes them into the 3D scene on return.
 

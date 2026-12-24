@@ -224,6 +224,12 @@ const cube=new T.BoxGeometry()
 const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
 shapes.quad.rotateX(-Math.PI/2)
 let batches=new Map(),level=0,groundBatch=false
+// IDs follow logical blockers, independent of tint batches and room repacking.
+let zoneCount=0,zone=0
+function newZone(){return draftWalls||previewGroup?0:++zoneCount}
+function tagZone(mesh,id){
+ if(id)mesh.geometry.setAttribute('karsGroup',new T.BufferAttribute(new Float32Array(mesh.geometry.attributes.position.count).fill(id),1))
+}
 let partHost=null,sides=null,wallStatus,wallKey
 let partitions=[],openingSides=new Map(),wallRuns=new Map()
 function trackPartition(mesh){
@@ -241,7 +247,12 @@ function updatePartitions(status){
  for(const mesh of partitions){
   if(mesh.isInstancedMesh){
    let n=0
-   for(const m of mesh.userData.parts)if(!covered(m.sides,status))mesh.setMatrixAt(n++,m)
+   const groups=mesh.geometry.attributes.karsGroup
+   for(const m of mesh.userData.parts)if(!covered(m.sides,status)){
+    if(groups)groups.setX(n,m.zone||0)
+    mesh.setMatrixAt(n++,m)
+   }
+   if(groups)groups.needsUpdate=true
    mesh.count=n;mesh.instanceMatrix.needsUpdate=true
    mesh.boundingSphere=null
   }else{
@@ -262,6 +273,7 @@ function emit(type,color,x,y,z,w,h,d,r=0){
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
  m.scale(new V(w,h,d)).setPosition(x,y,z)
+ if(zone)m.zone=zone
  if(edge)m.tint=color
  if(partHost)m.host=partHost
  if(sides)m.sides=sides
@@ -273,6 +285,11 @@ function flush(){
  if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
+ if(type!=='quad'&&transforms.some(m=>m.zone)){
+  b.geometry=b.geometry.clone()
+  b.geometry.setAttribute('karsGroup',new T.InstancedBufferAttribute(Float32Array.from(transforms,m=>m.zone||0),1))
+  b.addEventListener('dispose',()=>b.geometry.dispose())
+ }
  if(edge){
   trackEdge(b,edge)
   transforms.forEach((m,i)=>b.setColorAt(i,new T.Color(m.tint)))
@@ -477,10 +494,13 @@ function wall(o,qa,map,plan,dirty){
  const {L,line:piece,r}=segment(p,q,o.y);if(!L)return
  if(dirty&&!dirty.has(plan.bySample[i].index)){at+=L;return}
  edge=plan?.bySample[i]
+ const lastRun=runs[i-1]
+ // Coplanar continuations share trim. Never follow the wall around a turn.
+ zone=lastRun&&Math.abs(lastRun.r-r)<1e-6?lastRun.zone:newZone()
  const H=Math.max(1,o.rise??10)
  const spans=wallSections(map,p,q,o.y+H/2)
  const pair=t=>spans.find(s=>s.to>=t)?.sides??null
- runs[i]={p,q,L,pair}
+ runs[i]={p,q,L,pair,zone,r}
  function line(color,t,h,w,...rest){
   for(let j=0;j<spans.length;j++){
    const s=spans[j]
@@ -570,7 +590,7 @@ function wall(o,qa,map,plan,dirty){
    arch.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
    arch.rotation.y=r
    arch.castShadow=arch.receiveShadow=arch.userData.arch=true
-   trackEdge(arch,edge);trackPartition(arch);sides=null
+   tagZone(arch,zone);trackEdge(arch,edge);trackPartition(arch);sides=null
    levels[level].add(arch)
  }
  if(op.window){
@@ -579,7 +599,7 @@ function wall(o,qa,map,plan,dirty){
 
  }
  }
- run(last,L);at+=L;edge=null
+ run(last,L);at+=L;edge=null;zone=0
  })
 }
 // Wall fixtures use the saved mount origin. Cutaways hide the fitting but
@@ -768,11 +788,12 @@ function assemble(a,qa){
       if(d<best){best=d;sides=pair(t)}
      }
      if(!wallRuns.has(f.host)){const {x,y,z}=f.mount.center;sides=inside(a,x,y+.05,z)}
-     partHost=f.id;prop(f,a);partHost=null;sides=null
+     partHost=f.id;zone=newZone();prop(f,a);partHost=null;zone=0;sides=null
    }
  }
 }
 export function build(a,qa,retainCamera=false){
+ zoneCount=zone=0
  geometryChanged()
  partitions.length=0;openingSides.clear();wallRuns.clear();sides=null;wallKey=wallStatus=undefined
  upperY=Math.min(...a.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
@@ -1181,8 +1202,14 @@ export function doors(states){
     let leaf=leaves.get(id)
     if(!leaf){
       leaf=new T.Mesh(doorGeometry(state,width,height),wood)
+      const leafZone=newZone()
+      tagZone(leaf,leafZone)
       leaf.castShadow=leaf.receiveShadow=true
-      const band=new T.Mesh(shapes.box,brass)
+      const band=new T.Mesh(leafZone?shapes.box.clone():shapes.box,brass)
+      if(leafZone){
+       tagZone(band,leafZone)
+       leaf.geometry.addEventListener('dispose',()=>band.geometry.dispose())
+      }
       band.scale.set(.22/width,.23/height,.48/.18)
       band.position.set(.5-.38/width,Math.min(3,height/2)/height-.5,0)
       leaf.add(band)
@@ -1369,11 +1396,87 @@ const solid=new T.MeshBasicMaterial({colorWrite:false})
 const miniDepth={value:null},miniRect=new T.Vector4()
 const bounds=new T.Box3(),projection=new T.Matrix4()
 let maskTarget
+// Rasterize the blockers into separate 16x16 tiles at the miniature's
+// projection. Only a sample in front of real miniature depth can light a
+// tile. Four 8x8 reductions stay within its edges, even for adjacent IDs.
+// No GPU readback, world material changes, or second shadow update.
+const zoneScene=new T.Scene(),zoneAim=new T.Vector4(),crop=new T.Vector4()
+const tiles={value:0},hits={value:null}
+let atlas
+zoneScene.matrixWorldAutoUpdate=false
+zoneScene.overrideMaterial=new T.ShaderMaterial({
+ uniforms:{tiles,crop:{value:crop},mini:{value:miniRect},body:miniDepth},
+ depthTest:false,depthWrite:false,
+ vertexShader:`
+ attribute float karsGroup;
+ uniform vec4 crop;
+ uniform float tiles;
+ flat varying vec2 tile;
+ void main(){
+  mat4 mv=modelViewMatrix;
+  #ifdef USE_INSTANCING
+   mv=mv*instanceMatrix;
+  #endif
+  mat4 clip=projectionMatrix*mv;
+  for(int i=0;i<4;i++)clip[i].xy=clip[i].xy*crop.xy+clip[i].w*crop.zw;
+  #ifdef USE_INSTANCING
+   // Unit primitives. Reject whole instances before the tile remap.
+   vec4 e=.5*(abs(clip[0])+abs(clip[1])+abs(clip[2]));
+   if(any(greaterThan(abs(clip[3].xy)-e.xy,vec2(clip[3].w+e.w)))){
+    gl_Position=vec4(2.,2.,2.,1.);return;
+   }
+  #endif
+  tile=vec2(mod(karsGroup,tiles),floor(karsGroup/tiles));
+  vec4 q=clip*vec4(position,1.);
+  q.xy=(q.xy+(2.*tile+1.-tiles)*q.w)/tiles;
+  gl_Position=q;
+ }`,
+ fragmentShader:`
+ flat varying vec2 tile;
+ uniform vec4 mini;
+ uniform highp sampler2D body;
+ void main(){
+  vec2 uv=gl_FragCoord.xy/16.-tile;
+  if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))discard;
+  float d=texelFetch(body,ivec2(uv*mini.zw),0).r;
+  if(d>=1.||gl_FragCoord.z>=d)discard;
+  gl_FragColor=vec4(1.);
+ }`
+})
+function markZones(p,w,h){
+ if(!zoneCount)return
+ const size=Math.max(4,T.MathUtils.ceilPowerOfTwo(Math.sqrt(zoneCount+1)))
+ if(size*16>renderer.capabilities.maxTextureSize)return
+ if(!atlas||atlas.width!==size*16){
+  atlas?.dispose()
+  atlas=new T.WebGLRenderTarget(size*16,size*16,{format:T.RedFormat,depthBuffer:false,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})
+ }
+ const {x,y,z:dx,w:dy}=miniRect
+ crop.set(w/dx,h/dy,(w-2*x)/dx-1,(h-2*y)/dy-1)
+ const c=p.position.clone()
+ c.y+=p.userData.height/2
+ zoneAim.set(c.x,c.y,c.z,Math.max(7.5,c.distanceTo(cam.position)*.10625))
+ const parts=zoneScene.children
+ for(const group of levels)if(!group.userData.cutaway){
+  group.updateMatrixWorld()
+  group.traverseVisible(m=>{
+   if(m.isMesh&&m.geometry.attributes.karsGroup&&!original.has(m))parts.push(m)
+  })
+ }
+ try{
+  tiles.value=size
+  renderer.setRenderTarget(atlas)
+  renderer.render(zoneScene,cam)
+  hits.value=atlas.texture
+ }finally{parts.length=0}
+}
 function clearReveal(){
+ atlas?.dispose();atlas=null;tiles.value=0;hits.value=null
  maskTarget?.dispose()
  maskTarget=null;miniDepth.value=null;miniRect.z=0
 }
 function updateReveal(){
+ tiles.value=0;hits.value=null
  miniRect.z=0;miniDepth.value=null
  const p=pawns.get(observed)
  if(!p?.visible||!p.parent||p.children[0].material.opacity<=0)return
@@ -1412,6 +1515,7 @@ function updateReveal(){
   renderer.render(silhouette,cam)
   miniDepth.value=maskTarget.depthTexture
   miniRect.set(x,y,width,height)
+  markZones(p,w,h)
  }finally{
   parts.length=0
   renderer.setRenderTarget(prior)
@@ -1430,16 +1534,46 @@ function applyReveal(mesh){
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsMini={value:miniRect}
    shader.uniforms.karsDepth=miniDepth
-   shader.fragmentShader='uniform vec4 karsMini;\nuniform highp sampler2D karsDepth;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
+   Object.assign(shader.uniforms,{karsTiles:tiles,karsHits:hits,karsAim:{value:zoneAim}})
+   shader.vertexShader=`
+    attribute float karsGroup;
+    uniform float karsTiles;
+    uniform highp sampler2D karsHits;
+    flat varying float karsActive;
+   `+shader.vertexShader.replace('#include <begin_vertex>',`
+    #include <begin_vertex>
+    karsActive=0.;
+    if(karsTiles>0.&&karsGroup>0.){
+     ivec2 p=2*ivec2(mod(karsGroup,karsTiles),floor(karsGroup/karsTiles));
+     karsActive=texelFetch(karsHits,p,3).r+texelFetch(karsHits,p+ivec2(1,0),3).r+
+      texelFetch(karsHits,p+ivec2(0,1),3).r+texelFetch(karsHits,p+ivec2(1),3).r;
+    }`)
+   shader.fragmentShader=`
+    flat varying float karsActive;
+    uniform vec4 karsAim;
+    uniform vec4 karsMini;
+    uniform highp sampler2D karsDepth;
+   `+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
     #include <clipping_planes_fragment>
     vec2 pixel=gl_FragCoord.xy-karsMini.xy;
+    float fade=0.;
     if(all(greaterThanEqual(pixel,vec2(0.)))&&all(lessThan(pixel,karsMini.zw))){
      float bodyDepth=texelFetch(karsDepth,ivec2(pixel),0).r;
-     if(bodyDepth<1.&&gl_FragCoord.z<bodyDepth){
-      float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
-      if(dither>.08)discard;
+     if(bodyDepth<1.&&gl_FragCoord.z<bodyDepth)fade=1.;
+    }
+    if(karsActive>0.){
+     vec3 ray=-vViewPosition;
+     vec3 aim=(viewMatrix*vec4(karsAim.xyz,1.)).xyz;
+     float depth=dot(aim,ray)/max(dot(ray,ray),.0001);
+     vec3 worldRay=ray*mat3(viewMatrix);
+     vec3 target=karsAim.xyz-cameraPosition;
+     if(depth>1.&&dot(target.xz,target.xz-worldRay.xz)>0.&&cameraPosition.y+worldRay.y>karsAim.y-2.3){
+      float radius=length(aim-ray*depth)/karsAim.w;
+      fade=max(fade,1.-smoothstep(.66,1.,radius));
      }
-    }`)
+    }
+    if(fade>0.&&fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))>=1.-fade)discard;
+   `)
   }
   mat.needsUpdate=true
  }
