@@ -1,3 +1,4 @@
+import {uploadFog} from './fog-atlas.mjs'
 import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
 import {roomAt} from './rooms.mjs'
@@ -25,7 +26,8 @@ controls.screenSpacePanning=false
 // OrbitControls has no damping. A static scene needs no frame loop.
 let priorFrame=-Infinity
 let pending=false,last=-Infinity,moving=false,continuous=false,settle,again=false
-let displayFrames=0
+let displayFrames=0,restoreTimer,soften,restoreDetail=false
+const quietMs=1000
 export function frames(){return displayFrames}
 export function invalidate(){
   if(pending||document.hidden)return
@@ -52,9 +54,20 @@ controls.addEventListener('change',motion)
 export function motion(animate=true){
  invalidate()
  if(animate)continuous=true
- if(!moving){moving=true;resize()}
+ if(!moving){
+  moving=true;bufferDirty=true
+  soften?.cancel()
+ }
+ restoreDetail=false
  clearTimeout(settle)
- settle=setTimeout(()=>{continuous=moving=false;resize();dirtyShadows()},220)
+ clearTimeout(restoreTimer)
+ // Stop requesting animation frames independently of the resolution hold.
+ settle=setTimeout(()=>{continuous=false;dirtyShadows();invalidate()},220)
+ restoreTimer=setTimeout(()=>{
+  moving=false
+  if(!setting('adaptive',true)||innerWidth*innerHeight<=640000)return
+  bufferDirty=true;restoreDetail=true;invalidate()
+ },quietMs)
 }
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',()=>{geometryChanged();invalidate()})
@@ -64,6 +77,7 @@ export function toggleScale(){return game.settings.set('kars-3d-support','adapti
 // Collapse quality and viewport changes into the next real draw.
 let bufferDirty=true
 function resize(){
+ restoreDetail=false;soften?.cancel()
  controls.rotateSpeed=innerHeight*.23/360
  cam.far=setting('distance',900);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()
  canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'
@@ -74,9 +88,13 @@ function prepareBuffer(){
  if(!bufferDirty)return
  const budget=setting('adaptive',true)?Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight))):1
  const ratio=setting('resolution',100)/100*budget
- if(renderer.getPixelRatio()!==ratio||canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))
-  renderer.setDrawingBufferSize(innerWidth,innerHeight,ratio)
+ const prior=canvas.width
+ const changed=renderer.getPixelRatio()!==ratio||canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio)
+ if(changed)renderer.setDrawingBufferSize(innerWidth,innerHeight,ratio)
  bufferDirty=false
+ const restore=restoreDetail&&changed&&canvas.width>prior
+ restoreDetail=false
+ return restore
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
@@ -209,7 +227,6 @@ const partitions=[],openingSides=new Map(),wallRuns=new Map()
 function trackPartition(mesh){
  if(!sides)return
  mesh.userData.sides=sides
- if(mesh.isLight)mesh.userData.power=mesh.intensity
  partitions.push(mesh)
 }
 function updatePartitions(status){
@@ -227,8 +244,7 @@ function updatePartitions(status){
    mesh.boundingSphere=null
   }else{
    const hide=covered(mesh.userData.sides,status)
-   if(mesh.isLight)mesh.intensity=hide?0:mesh.userData.power
-   else mesh.visible=!hide
+   mesh.visible=!hide
   }
  }
  if(partitions.length){dirtyShadows();geometryChanged()}
@@ -430,9 +446,23 @@ function wall(o,qa,map){
 }
 // Wall fixtures use the saved mount origin. Cutaways hide the fitting but
 // retain its illumination in the same manner as architectural shadows.
-const lamps=new T.Group()
+import {pool} from './light-pool.mjs'
+const lamps=new T.Group(),emitters=[]
+let lighting=pool(emitters)
+function emitter(position,color,intensity,distance){
+ emitters.push({position,color,intensity,distance,level,sides})
+}
+function lightFrame(now){
+ if(lighting.tick(now,controls.target,s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)))again=true
+ for(const [i,slot] of lighting.slots.entries()){
+  const lamp=lamps.children[i],source=slot.source
+  if(!source){lamp.intensity=0;continue}
+  lamp.position.copy(source.position);lamp.color.copy(source.color)
+  lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain
+ }
+}
 scene.add(lamps)
-function prop(f){
+function prop(f,map){
  const {center,scale:s,heading:r}=f.mount
  const x=center.x,z=-center.z,y=center.y
  // Workshop positive Z points toward Three negative Z, including local offsets.
@@ -451,18 +481,18 @@ function prop(f){
   return
  }
  if(f.asset==='Light'){
-   const lamp=new T.PointLight(f.color??0xffbb77,f.power??50,f.range??30,2)
-   lamp.position.set(x,y,z);trackPartition(lamp);lamps.add(lamp);return
+   sides=inside(map,x,y,-z)??sides
+   emitter(new V(x,y,z),new T.Color(f.color??0xffbb77),f.power??50,f.range??30);return
  }
  if(f.asset==='Torch'){
+   const p=new V(x-.58*s*Math.sin(r),y+1.37*s,z-.58*s*Math.cos(r))
+   // A mount straddles a wall. Only the room on the flame side owns it.
+   sides=inside(map,p.x,p.y,-p.z)??sides
    part(dark,0,0,.08,.46,.72,.16)
    part(dark,0,0,.35,.18,.19,.55)
    part(dark,0,.3,.58,.18,1.55,.18)
    part(gold,0,1.1,.58,.42,.5,.42)
-   const lamp=new T.PointLight(new T.Color(1,.48,.14),42,40,2)
-   lamp.position.set(x-.58*s*Math.sin(r),y+1.37*s,z-.58*s*Math.cos(r))
-   trackPartition(lamp);lamps.add(lamp)
-   const p=lamp.position
+   emitter(p,new T.Color(1,.48,.14),42,40)
    emit('ember',0xffc75c,p.x,p.y+.16*s,p.z,.24*s,.36*s,.24*s,r)
    return
  }
@@ -556,7 +586,7 @@ export function build(a,qa,retainCamera=false){
  bands=a.storeys?.length?a.storeys:[upperY]
  upperY=bands[0]
  while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
- lamps.clear()
+ lamps.clear();emitters.length=0
  lightBounds(a)
  ground=a.terrain
  home=!ground?[3,1,0]:a.native?[ground.west+ground.w/2,0,-ground.south-ground.h/2]:qa?[50,0,-50]:[73,1,-60];focus=qa?[26,66,77]:[8,23,34]
@@ -649,9 +679,11 @@ export function build(a,qa,retainCamera=false){
       if(d<best){best=d;sides=pair(t)}
      }
      if(!wallRuns.has(f.host)){const {x,y,z}=f.mount.center;sides=inside(a,x,y+.05,z)}
-     prop(f);sides=null
+     prop(f,a);sides=null
    }
  }
+ lighting=pool(emitters)
+ for(const slot of lighting.slots)lamps.add(new T.PointLight(0,0,0,2))
  roofParts(a.objects)
  roof(true)
  flush();for(const group of levels)group.traverse(applyReveal);floor(false);if(!retainCamera)reset()
@@ -766,7 +798,7 @@ export function sync(list,selected){
  p=new T.Group();Object.assign(p.userData,{height:t.height,diameter:t.diameter});const d=miniDiameter(t),h=t.height||5
  for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
  let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
- let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xfff5d9}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
+ let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xffeeb0}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
  scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,null)}
  if(p.userData.team!==t.team||!p.userData.ready){
    p.userData.id=id
@@ -815,9 +847,16 @@ export function render(){
  if(tickRooms(before))again=true
  animateFlights(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
  for(const handler of preDraw)handler()
+ lightFrame(before)
+ uploadFog(renderer)
  projectAreas(renderer,scene)
- prepareBuffer()
+ const restore=prepareBuffer()
  renderer.render(scene,cam);displayFrames++
+ // Animate only the newly rendered live canvas. No saved scene pixels,
+ // intermediate WebGL sizes or additional draws for the transition.
+ if(restore&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  soften=canvas.animate([{filter:'blur(0.8px)'},{filter:'blur(0px)'}],{duration:200,easing:'ease-out'})
+ }
  const drawn=performance.now()
  roomFrameDrawn(before,drawn)
  for(const [pawn,start] of reveals)if(start==null)reveals.set(pawn,drawn)
@@ -1093,7 +1132,7 @@ export function report(){
   shadows:renderer.shadowMap.enabled,aa:renderer.getContext().getContextAttributes()?.antialias,ratio:renderer.getPixelRatio()}
 }
 export function diagnostics(){
- return {assets:assetStats(),pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
+ return {assets:assetStats(),pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,emitters:emitters.length,lit:lamps.children.filter(l=>l.intensity>0).length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
   storeyLimit,upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
   hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
   camera:cam.position.toArray(),focus:controls.target.toArray()}

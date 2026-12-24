@@ -4,7 +4,7 @@ import {stroke,strokeMaterial} from './stroke.mjs'
 import {scheduler} from './queries.mjs'
 import * as T from './three.module.js'
 import {reserved,overlay,badge} from './ink.mjs'
-import {contactPath,geometry,actions,length,pointGap} from './navigation.mjs'
+import {contactPath,geometry,actions,advisory,length,pointGap} from './navigation.mjs'
 import {reactions} from './reaction.mjs'
 import {budget} from './ring.mjs'
 import {pathLength} from './spatial.mjs'
@@ -97,7 +97,9 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   labels=[];leaders('')
   v.invalidate()
  }
+ let pendingDoor
  function cancel(){
+  pendingDoor=null
   if(previousLimit!=null)v.setLimit(previousLimit)
   previousLimit=null
   share(null,null);altitude=mode=actor=event=null;legs=[]
@@ -137,20 +139,22 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(choice==='fly')previousLimit??=v.floorLimit()
   altitude=choice==='fly'?(legs.at(-1)?.path.at(-1).y??body(t).y):null
   if(altitude!=null)v.floorAt(altitude)
+  pendingDoor=null
   mode=choice;actor=t;event=null;refresh()
   note.textContent=choice==='fly'?'Ctrl + wheel · 1 ft altitude · Ctrl-click to pin':'Left-click to move · Ctrl-click for waypoint · Right-click to undo'
   update()
  }
  pad.onclick=e=>{if(e.target.dataset.mode)choose(e.target.dataset.mode)}
- function marker(p,label,moving=false){
+ function marker(p,label,moving=false,previewOnly=false){
   const m=new T.Mesh(ring,ringMat)
   m.position.set(p.x,p.y+.1,-p.z);m.renderOrder=5;marks.add(m)
   const el=document.createElement('span')
   el.className='kars-stop';el.textContent=label
   if(moving)el.dataset.destination=actor.id
-  if(label.startsWith('!'))el.classList.add('warning')
-  if(label.startsWith('Pin'))el.classList.add('pin')
-  if(label.includes('◆')){
+  if(previewOnly)el.classList.add('action-stop','advisory')
+  else if(label.startsWith('!'))el.classList.add('warning')
+  if(!previewOnly&&label.startsWith('Pin'))el.classList.add('pin')
+  if(!previewOnly&&label.includes('◆')){
    el.classList.add('action-stop')
    const name=label.split('◆')[0].trim(),fly=name===modes.fly,step=name===modes.step
    const icon=document.createElement('i')
@@ -212,11 +216,13 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(!hover&&legs.some(l=>contactPath({...l.path[0],radius:unit.radius,height:unit.height},l.path,others)!==l.path)){
    cancel();ui.notifications.warn('Route blocked. Choose new waypoints.');return
   }
-  const plan=path&&(mode?actions([...legs,leg],speed,flySpeed(t)):[leg])
+  const routeLegs=[...legs,leg],flight=mode&&path?flySpeed(t):0
+  const plan=path&&(mode?actions(routeLegs,speed,flight):[leg])
   clear()
   if(mode)destination(dest,unit,!!plan?.length)
   const height=kind==='fly'?' · ↑ '+altitude.toFixed(1)+' ft · Ctrl + wheel':''
   if(!plan?.length){share(null,null);note.textContent='No valid '+kind+' route'+height;return}
+  const advice=mode&&advisory(t,routeLegs,speed,flight)
   let feet=0
   for(const move of plan){
    for(const group of reaction.events(t,move))marker(group.p,'!'+(group.reactors.length>1?' ×'+group.reactors.length:''))
@@ -224,10 +230,15 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    line.userData.segment=true
    marks.add(line)
    feet+=pathLength(move.path)
-   if(mode&&rules)marker(move.path.at(-1),modes[move.mode]+' ◆  '+(move.cost??Math.ceil(feet))+' ft')
+   if(mode&&rules&&!advice)marker(move.path.at(-1),modes[move.mode]+' ◆  '+(move.cost??Math.ceil(feet))+' ft')
   }
+  if(advice)for(const mark of advice)marker(mark.point,'Preview · '+mark.label+' '+mark.cost+' ft',false,true)
   for(const [i,l] of legs.entries())marker(l.path.at(-1),'Pin '+(i+1)+(l.mode==='fly'?' ↑ '+l.path.at(-1).y.toFixed(1)+' ft':''))
   note.textContent=!rules?feet.toFixed(1)+' ft'+height:feet.toFixed(1)+' ft · '+(mode?plan.reduce((s,p)=>s+p.cost,0)+' spent · ':'')+plan.length+' action'+(plan.length===1?'':'s')+height
+  if(advice){
+   const warning=advice.length>1?' · Beyond '+advice[0].label+' → '+advice[1].label:''
+   note.textContent=feet.toFixed(1)+' ft · Preview only'+warning+' · Tracked route '+plan.length+' action'+(plan.length===1?'':'s')+height
+  }
   project()
   if(mode)share(t,plan)
   return {leg,plan,t}
@@ -379,22 +390,62 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(!leaf||root.dataset.editing||!user||!doc.object||concealed(map,leaf,[body(doc.object)],userId)||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
   door(leaf)
  })
+ // A request is valid only for this view, selection and door snapshot.
+ // The provider receives no recipe, door identifier or privileged flags.
+ function offerDoor(hit){
+  pendingDoor=null
+  const scene=canvas.scene,token=selected(),user=game.user,original=map
+  const revision=map.revision,open=hit.open,key=hit.id
+  const document=token?.document,actor=token?.actor
+  const prior=JSON.stringify(map.doors.find(d=>d.id===key))
+  function current(){
+   if(active()||root.hidden||root.dataset.editing||!canvas.ready||canvas.scene!==scene||
+      game.user!==user||game.paused||!game.socket.connected||map!==original||
+      !game.users.activeGM||user.isGM&&game.users.activeGM!==user)return
+   if(!token||!actor||selected()!==token||!token.controlled||!token.isOwner||!allowed(token)||
+      !v.point(key)||!v.point(token.id)||canvas.tokens.get(token.id)!==token||token.document!==document||token.actor!==actor||
+      document.parent!==scene||!document.canUserModify(user,'update')||!actor.testUserPermission(user,'OWNER'))return
+   const live=scene.getFlag(id,'scene')
+   if(live?.revision!==revision||map.revision!==revision)return
+   const d=live.doors.find(x=>x.id===key)
+   if(!d||d.open!==open||!adjacent(token,d)||concealed(live,d,[body(token)],user.id))return
+   const local=map.doors.find(x=>x.id===key)
+   if(local&&JSON.stringify(local)===prior&&JSON.stringify(d)===prior)return local
+  }
+  if(!current())return
+  const ticket={}
+  pendingDoor=ticket
+  async function confirm(){
+   if(pendingDoor!==ticket)return false
+   pendingDoor=null
+   const d=current()
+   if(!d)return false
+   try{return await door(d)===true}
+   catch{ui.notifications.warn('Door request failed. Check the current scene.');return false}
+  }
+  try{
+   if(rules.doorMenu(Object.freeze({open,token,confirm}))===true)return
+  }catch{ui.notifications.warn('Door menu unavailable.')}
+  if(pendingDoor===ticket)pendingDoor=null
+ }
  async function door(d){
   if(!game.user.isGM){
    const t=selected()
    if(!game.users.activeGM||game.paused)return ui.notifications.info('A GM must be present and play unpaused.')
    if(!adjacent(t,d))return ui.notifications.info('Select an owned miniature near this doorway.')
-   return t.document.setFlag(id,'doorRequest',{door:d.id,revision:map.revision,nonce:foundry.utils.randomID()})
+   await t.document.setFlag(id,'doorRequest',{door:d.id,revision:map.revision,nonce:foundry.utils.randomID()})
+   return true
   }
   const next=structuredClone(map),leaf=next.doors.find(x=>x.id===d.id)
   const tip=leaf.closed
   if(leaf.open)for(const t of canvas.tokens.placeables.filter(t=>t.actor)){
    const p=body(t)
-   if(p.y<leaf.hinge.y+leaf.height&&p.y+p.height>leaf.hinge.y&&pointGap(p,leaf.hinge,tip)<p.radius-.001)
-    return ui.notifications.warn('Door blocked by a miniature')
+   if(p.y<leaf.hinge.y+leaf.height&&p.y+p.height>leaf.hinge.y&&pointGap(p,leaf.hinge,tip)<p.radius-.001){
+    ui.notifications.warn('Door blocked by a miniature');return false
+   }
   }
   leaf.open=!leaf.open
-  try{await publish(canvas.scene,next,map.revision)}catch(e){ui.notifications.warn(e.message)}
+  try{await publish(canvas.scene,next,map.revision);return true}catch(e){ui.notifications.warn(e.message);return false}
  }
  function click(e,t){
   if(busy)return e.button!==0||!t
@@ -402,6 +453,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    if(legs.length){mode=legs.pop().mode;altitude=mode==='fly'?(legs.at(-1)?.path.at(-1).y??body(actor).y):null;if(previousLimit!=null)v.floorAt(altitude??legs.at(-1)?.path.at(-1).y??body(actor).y);preview(e,mode);update()}else cancel()
    return true
   }
+  if(!mode&&e.button===2&&!t&&typeof rules?.doorMenu==='function'){
+   const hit=v.pickDoor(e)
+   if(hit){offerDoor(hit);return true}
+  }
+  pendingDoor=null
   if(!mode&&e.button===0&&!t){
    const d=v.pickDoor(e)
    if(d){door(d);return true}
@@ -415,5 +471,5 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   }
   return true
  }
- return {transfer:()=>transferring,dispose:()=>routes.reset(),routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
+ return {transfer:()=>transferring,dispose:()=>{pendingDoor=null;routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
 }

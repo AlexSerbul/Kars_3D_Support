@@ -1,7 +1,9 @@
+import {eligibility,activeObservers,readSight} from './eligibility.mjs'
+import {coverCache,sameRecipe} from './cover.mjs'
 import {rules,registerRules} from './rules.mjs'
 import {leavesOnly} from './queries.mjs'
 import {tools} from './tools.mjs'
-import {nativeFog,movement,stats,cached,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
+import {nativeFog,movement,stats,sightContext,acceptedBy,previewing,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
@@ -15,15 +17,45 @@ import {melee,guides} from './melee.mjs'
 import {templates} from './area.mjs'
 let kit,area,map,loaded,walk,combatSpace,hints
 function basis(){return recipe.coordinates(canvas.dimensions.sceneRect,canvas.grid,map.origin)}
+import {playedCenter} from './tracking.mjs'
+// One synchronous pass only. Never retain permissions or positions between
+// paints, across native hook callbacks, or after an observer change.
+let frame
 function body(t){
+ if(!frame)return readBody(t)
+ if(!frame.bodies.has(t))frame.bodies.set(t,readBody(t))
+ return frame.bodies.get(t)
+}
+function readBody(t){
+ const center=playedCenter(t)
  const width=t.document.width*canvas.grid.distance
- return {...basis().fromBoard(t.center.x,t.center.y,t.document.elevation),radius:width/2,height:Math.max(t.document.depth||0,t.document.width)*canvas.grid.distance}
+ return {...(frame?.basis??basis()).fromBoard(center.x,center.y,center.elevation),radius:width/2,height:Math.max(t.document.depth||0,t.document.width)*canvas.grid.distance}
 }
 const supported=()=>game.release?.generation===14
 const sceneOK=()=>supported()&&canvas.ready&&canvas.scene.getFlag('kars-3d-support','scene')?.version===1&&canvas.grid.isGridless
 let root,v,down,hover,queued=false,visible=false,loading,pinned,alt=false
 const labels=new Map()
-const allowed=t=>native(t)&&detectedByUser(t)
+const restrictedView=()=>!!rules?.identifiable&&(!game.user.isGM||previewing())
+let frameObservers
+const observers=()=>frameObservers??activeObservers(canvas.tokens.placeables.filter(t=>native(t)&&!t.document.hidden),previewing())
+function access(t){
+ if(!frame?.access)return readAccess(t)
+ if(!frame.access.has(t))frame.access.set(t,readAccess(t))
+ return frame.access.get(t)
+}
+function readAccess(t){
+ if(!native(t)||!detectedByUser(t))return 'none'
+ if(!restrictedView())return 'identified'
+ if(t.document.hidden)return 'none'
+ if(previewing()?t.controlled:t.isOwner)return 'identified'
+ return eligibility(t,observers(),acceptedBy,rules)
+}
+const allowed=t=>access(t)!=='none'
+const identified=t=>access(t)==='identified'
+function directed(a,b){
+ if(!restrictedView()||a===b)return true
+ return observers().includes(a)&&acceptedBy(a,b)&&rules.identifiable(a,b)===true
+}
 const native=t=>!!(t?.actor&&(game.user.isGM||t.isVisible&&!t.document.hidden)&&(t.isOwner||!rules?.unknown(t)))
 const controlled=()=>canvas.tokens.controlled.filter(allowed)
 const one=arr=>arr.length===1?arr[0]:null
@@ -43,12 +75,20 @@ function aim(t,add=false){
  t.setTarget(!targets.has(t)||(!add&&targets.size>1),{releaseOthers:!add})
  refresh()
 }
-function pick(e){return canvas.tokens.get(v.pick(e))}
+function pick(e){
+ const t=canvas.tokens.get(v.pick(e))
+ return !restrictedView()||allowed(t)?t:null
+}
+function hudPoint(id){
+ const p=v.point(id)
+ return p&&p[0]>=0&&p[0]<=innerWidth&&p[1]>=0&&p[1]<=innerHeight?p:null
+}
 function redraw(){
  for(const [id,el] of labels){
-   const p=v.point(id)
-   el.hidden=!p||area?.active&&!alt||!(alt||id===hover?.id||id===pinned)
+   const p=(alt||!area?.active&&(id===hover?.id||id===pinned))&&hudPoint(id)
+   if(el.hidden===!!p)el.hidden=!p
    if(!el.hidden){
+    if(!el.signature)refresh()
     const pawn=v.pawns.get(id),q=pawn.position
     const bottom=v.project(q.x,q.y,-q.z)
     const edge=v.project(q.x+v.miniDiameter(pawn.userData)/2,q.y,-q.z)
@@ -66,26 +106,55 @@ function refresh(){if(editing)return
  queued=true
  requestAnimationFrame(()=>{queued=false;if(visible&&sceneOK())sync()})
 }
-const observations=new Map()
-function recordFor(a,b){
- if(cached(a,b))return cached(a,b)
- const others=canvas.tokens.placeables.filter(t=>native(t)&&!t.document.hidden&&t!==a&&t!==b).map(body)
- const from=body(a),to=body(b)
- const key=JSON.stringify([a.id,b.id,from,to,others,map.revision])
- if(!observations.has(key)){
-  if(observations.size>100)observations.clear()
-  observations.set(key,spatial.observe(from,to,walk.geometry().clear.bundle(from,to),others))
- }
- return observations.get(key)
+const observations=coverCache()
+let viewer
+function participant(t){
+ return !!(t&&canvas.tokens.get(t.id)===t&&t.document.parent===canvas.scene&&!t.document.hidden&&identified(t)&&(!rules||rules.creature(t)))
 }
-function perspective(a,b){
- if(!a||a===b||rules&&(!rules.creature(a)||!rules.creature(b)))return null
- const record=recordFor(a,b)
- const reverse=game.user.isGM||a.isOwner&&b.isOwner
- const state=rules?.state(b,record.sees)??(record.sees?'':'Unseen')
+function collect(){
+ if(viewer!==game.user){observations.clear();viewer=game.user}
+ const bodies=new Map()
+ for(const t of canvas.tokens.placeables)if(participant(t))bodies.set(t.id,body(t))
+ observations.sync(bodies)
+ return bodies
+}
+function sight(a,b){
+ if(!game.user?.isGM||previewing()||!visible||editing||!sceneOK()||viewer!==game.user||
+    !a||!b||a===b||!participant(a)||!participant(b)||
+    loaded!==canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision)return null
+ return readSight(observations,a.id,b.id,body(a),body(b),5)
+}
+function cover(a,b){return requestCover(a,b,collect)}
+function requestCover(a,b,snapshot){
+ if(!visible||editing||!sceneOK()||!a||!b||a===b||!participant(a)||!participant(b))return null
+ if(!directed(a,b))return null
+ if(!game.user.isGM&&(!a.isOwner||!a.actor.isOwner))return null
+ if(loaded!==canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision)return null
+ const bodies=snapshot(),from=bodies.get(a.id),to=bodies.get(b.id)
+ if(!from||!to)return null
+ const {record,count,restricted}=sightContext(a,b,from,to)
+ if((restricted||!game.user.isGM&&map.rooms?.some(r=>!r.orphan))&&!record?.sees)return null
+ return observations.get(a.id,b.id,walk.geometry().clear,record,count,id=>{
+  const other=canvas.tokens.get(id)
+  if(!directed(a,other))return false
+  if(!restricted)return true
+  return sightContext(a,other,from,bodies.get(id)).record?.sees
+ })
+}
+function reverseSight(a,b){
+ const from=body(a),to=body(b)
+ const {record,count}=sightContext(a,b,from,to)
+ return observations.view(a.id,b.id,walk.geometry().clear,record,count).sees
+}
+function perspective(a,b,snapshot){
+ const record=requestCover(a,b,snapshot)
+ if(!record)return null
+ const advice=rules?.coverAdvice?.(a,b,record)
+ const reverse=(!restrictedView()||!previewing())&&(game.user.isGM||a.isOwner&&b.isOwner)
+ const state=rules?.state(b,record.sees,a)??(record.sees?'':'Unseen')
  const flank=rules?.flanking(a,b)
  const rulingCover=b.document.getFlag(recipe.id,'cover')?.[a.id]
- return {record,rulingCover,cover:rulingCover??record.cover,state,flank,reverse:reverse?recordFor(b,a).sees:null,ruling:b.document.getFlag(recipe.id,'flank')?.[a.id]}
+ return {record,advice,rulingCover,cover:advice?.grade??rulingCover??record.cover,state,flank,reverse:reverse?reverseSight(b,a):null,ruling:b.document.getFlag(recipe.id,'flank')?.[a.id]}
 }
 let seenDoors=''
 function hiddenOpenings(){
@@ -93,9 +162,27 @@ function hiddenOpenings(){
  const eyes=canvas.tokens.placeables.filter(t=>native(t)&&t.isOwner).map(body)
  return map.doors.filter(d=>hiddenDoor(map,d,eyes,game.user.id)).map(d=>d.opening)
 }
-function sync(){if(editing)return
+function sync(){
+ if(editing)return
+ const previous=frame,priorObservers=frameObservers
+ frame={basis:basis(),bodies:new Map()}
+ frameObservers=null
+ try{
+  if(restrictedView())frameObservers=observers()
+  paintScene()
+ }finally{frame=previous;frameObservers=priorObservers}
+}
+function paintScene(){
  if(!game.user.isGM&&hiddenOpenings().join(',')!==seenDoors){loaded=canvas.scene.id+':visibility';start();return}
- vision({map,v,native,body,clear:walk.clear,refresh})
+ vision({map,v,native,body,clear:walk.clear,refresh,changed:()=>observations.clear()})
+ frame.access=new Map()
+ if(restrictedView()){
+  for(const t of [...game.user.targets])if(!allowed(t))t.setTarget(false,{releaseOthers:false})
+  if(hover&&!allowed(hover)){hover=null;v.highlight(null);v.surface.style.cursor='grab'}
+ }
+ let frameBodies
+ const snapshot=()=>frameBodies??=collect()
+ if(observations.stats().entries)snapshot()
  area.prune()
  const a=selected(), b=target(),list=new Map()
  combatSpace.update(canvas.tokens.placeables)
@@ -103,30 +190,39 @@ function sync(){if(editing)return
  for(const t of canvas.tokens.placeables.filter(allowed)){
   const id=t.id,team=t.document.disposition===CONST.TOKEN_DISPOSITIONS.FRIENDLY?0:t.document.disposition===CONST.TOKEN_DISPOSITIONS.HOSTILE?2:1
   const shape=body(t)
-  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model:t.document.getFlag(recipe.id,"miniature"),pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
+  if(!identified(t)){
+   list.set(id,{team:3,ghost:true,diameter:3,height:1,point:shape})
+   labels.get(id)?.remove();labels.delete(id)
+   continue
+  }
+  const model=t.document.flags?.[recipe.id]?.miniature
+  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model,pose:model&&rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
    const el=document.createElement('div')
    el.className='pawn-label';root.append(el);labels.set(id,el)
   }
   const el=labels.get(id),isTarget=game.user.targets.has(t)
-  el.classList.toggle('selected',sel.has(id));el.classList.toggle('targeted',isTarget)
   if(id===pinned&&!t.isOwner)pinned=null
-  el.classList.toggle('pinned',id===pinned)
-  if(id===pinned||id===hover?.id||alt)paint(el,t,a,body,id===pinned,perspective(a,t))
-  else if(el.childElementCount)el.replaceChildren()
+  const bits=Number(sel.has(id))+2*Number(isTarget)+4*Number(id===pinned)
+  if(el.karsFlags!==bits){
+   el.classList.toggle('selected',sel.has(id));el.classList.toggle('targeted',isTarget)
+   el.classList.toggle('pinned',id===pinned);el.karsFlags=bits
+  }
+  if((id===pinned||id===hover?.id||alt)&&(!area?.active||alt)&&hudPoint(id))paint(el,t,a,body,id===pinned,perspective(a,t,snapshot))
+  else if(el.signature){el.replaceChildren();el.signature=null}
  }
  for(const [id,el] of labels)if(!list.has(id)){el.remove();labels.delete(id)}
  v.sync(list,sel)
  for(const [id,pawn] of v.pawns){
   const targeted=game.user.targets.has(canvas.tokens.get(id)),ring=pawn.children[3]
   ring.visible=sel.has(id)
-  v.outline(id,area.hits.has(id)?0xffffff:targeted?[0x34dff5,0xbb9bff,0xff604b][pawn.userData.team]:null)
-  ring.material.color.set(0xffeeb0)
+  v.outline(id,area.hits.has(id)?0xffffff:targeted?[0x34dff5,0xbb9bff,0xff604b,0xffffff][pawn.userData.team]:null)
  }
  walk?.update()
  hints.update(a,hover,walk.active(),walk.geometry())
  v.observe(a?.id)
- v.turn(game.combat?.started?game.combat.combatant?.token?.id:null)
+ const turn=game.combat?.started?game.combat.combatant?.token?.id:null
+ v.turn(turn&&restrictedView()&&!identified(canvas.tokens.get(turn))?null:turn)
  v.teamBases(alt||!!game.combat?.started,hover?.id)
  redraw()
 }
@@ -167,7 +263,7 @@ function focus(){
  if(t){v.floorAt(t.document.elevation);v.follow(t.id)}
 }
 function openSheet(t){
- if(!allowed(t)||t.document.isSecret||!t.actor.testUserPermission(game.user,'LIMITED'))return
+ if(!identified(t)||t.document.isSecret||!t.actor.testUserPermission(game.user,'LIMITED'))return
  const sheet=t.actor.sheet
  if(sheet?.rendered){sheet.maximize();sheet.bringToFront()}
  else sheet?.render(true,{token:t.document})
@@ -185,11 +281,11 @@ async function mount(){
  board.after(root)
 
  v=await import('./view.js')
- const playing=t=>allowed(t)&&!t.document.hidden
+ const playing=t=>identified(t)&&!t.document.hidden
  hints=guides({v,body,allowed:playing})
  combatSpace=melee({body,allowed:playing,clear:(a,b)=>walk.clear(a,b)})
  walk=(await import('./walk.mjs')).walking({root,v,selected,allowed:playing,body,basis,levelAt,refresh})
- area=templates({root,v,body,allowed:playing,selected,walk,refresh})
+ area=templates({root,v,body,allowed:playing,targetable:t=>allowed(t)&&!t.document.hidden,selected,walk,refresh})
  kit=tools({v,root,body,pick,basis,levelAt,getMap:()=>map,walk,area,allowed})
  for(const event of ['drop','pointermove','pointerdown','pointerup','dblclick']){
   root.addEventListener(event,e=>{
@@ -275,10 +371,11 @@ async function start(){if(editing)return
   const wasLoaded=loaded?.split(":")[0]===canvas.scene.id
   if(key!==loaded){
      const prior=wasLoaded?map:null
-     map=recipe.snapshot(canvas.scene);observations.clear()
+     map=recipe.snapshot(canvas.scene)
+     if(loaded===canvas.scene.id+':visibility'||!sameRecipe(prior,map))observations.clear()
     const concealed=hiddenOpenings()
     const dynamic=prior&&leavesOnly(prior,map)&&seenDoors===concealed.join(',')
-    if(!dynamic)resetVision(!wasLoaded)
+    if(!dynamic||loaded===canvas.scene.id+':edited')resetVision(!wasLoaded)
     seenDoors=concealed.join(',')
     const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
     if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):null},loaded?.split(':')[0]===canvas.scene.id)
@@ -380,12 +477,12 @@ Hooks.once('init',()=>{
  }
  bind('Configure miniature','KeyM',async()=>{const {configure}=await import('./models.mjs');configure(selected())})
  bind('3D ruler','KeyD',()=>kit.toggle())
- bind('Preview selected token sight','KeyV',()=>{previewVision();refresh()})
+ bind('Preview selected token sight','KeyV',()=>{observations.clear();previewVision();refresh()})
  bind('Room exploration','KeyX',()=>controlRooms(map))
  bind('Export 3D performance report','KeyJ',()=>{
   const a=document.createElement('a')
   a.download='kars-performance.json'
-  a.href=URL.createObjectURL(new Blob([JSON.stringify({...v.report(),queries:stats(),routes:walk?.routeStats()},null,2)],{type:'application/json'}))
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({...v.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()},null,2)],{type:'application/json'}))
   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
  })
  bind('Retarget or remove committed areas','KeyZ',()=>area.manage())
@@ -395,7 +492,7 @@ Hooks.once('init',()=>{
 })
 Hooks.once('ready',()=>{if(!supported())return
  nativeFog()
- Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
+ Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
  Object.defineProperty(game.modules.get(recipe.id).api,'visible',{enumerable:true,get:()=>visible})
  if(sceneOK()&&!visible)start()
 })
@@ -425,7 +522,10 @@ for(const name of ['refreshToken','createToken','deleteToken','updateToken','con
 
 Hooks.on('updateScene',(scene,changes)=>{
  if(visible&&!editing&&scene.id===canvas.scene?.id&&'tokenVision' in changes)coverStage()
- if(scene.id!==canvas.scene?.id||!changes.flags?.[recipe.id])return
+ if(scene.id!==canvas.scene?.id)return
+ if(visible&&!editing&&('grid' in changes||'levels' in changes||'walls' in changes))observations.clear()
+ if(!changes.flags?.[recipe.id])return
+ if('scene' in changes.flags[recipe.id]&&loaded===scene.id+':'+scene.getFlag(recipe.id,'scene')?.revision&&!sameRecipe(map,scene.getFlag(recipe.id,'scene')))loaded=scene.id+':edited'
  if('fogGeneration' in changes.flags[recipe.id])resetVision()
  if(!sceneOK()){stop()}
  else if(visible||!loaded)start()
@@ -463,10 +563,15 @@ function signal(kind,details={}){
 Hooks.on('targetToken',(user,t,on)=>{if(allowed(t))signal('Target',{userId:user.id,tokenId:t.id,on})})
 Hooks.on('moveToken',(doc,move)=>{
  if(!visible||editing||doc.parent!==canvas.scene)return
- if(walk?.transfer()===doc.parent&&move.passed?.waypoints?.length){
+ if((walk?.transfer()===doc.parent||observations.stats().entries)&&move.passed?.waypoints?.length){
   const origin=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
   const transform=basis()
-  v.flySegment(doc.id,move.passed.waypoints.map(p=>transform.fromBoard(p.x+origin.x,p.y+origin.y,p.elevation)))
+  const points=move.passed.waypoints.map(p=>transform.fromBoard(p.x+origin.x,p.y+origin.y,p.elevation))
+  if(walk?.transfer()===doc.parent)v.flySegment(doc.id,points)
+  if(observations.stats().entries&&participant(doc.object)){
+   const shape=body(doc.object)
+   observations.path(doc.id,points.map(p=>({...shape,...p})))
+  }
  }
  movement(doc,move,basis(),body,refresh)
 })

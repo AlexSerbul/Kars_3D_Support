@@ -1,11 +1,20 @@
+import {sameBody} from './cover.mjs'
 import {tracking,reached} from './tracking.mjs'
 import {scheduler} from './queries.mjs'
 import {knowledge} from './exploration.mjs'
 import {roomAt} from './rooms.mjs'
 import {id} from './scene.mjs'
-let asPlayer=false,runner,records
+let asPlayer=false,runner,records,pending=false
+export const previewing=()=>asPlayer
+export function acceptedBy(a,b){return !detected||!!records?.get(a.id+':'+b.id)?.sees}
 export function stats(){return {...runner?.stats}}
-export function cached(a,b){return records?.get(a.id+':'+b.id)}
+export function cached(a,b){return pending?null:records?.get(a.id+':'+b.id)}
+export function sightContext(a,b,from,to){
+ const first=checkpoints.get(a.id),second=checkpoints.get(b.id)
+ const record=cached(a,b)
+ const current=record&&sameBody(first?.point,from)&&sameBody(second?.point,to)
+ return {record:current?record:null,count:first?.count??5,restricted:!!detected||asPlayer}
+}
 export function previewVision(){if(game.user.isGM){asPlayer=!asPlayer;resetVision();ui.notifications.info(asPlayer?'Previewing selected token vision':'GM view')}}
 // Foundry emits this acknowledgement only after the native dialog is
 // confirmed. One GM invalidates the scene, including disconnected users.
@@ -46,7 +55,7 @@ function persist(user,store,next){
   finally{saves.delete(store)}
  })()
 }
-let last,states=new Map(),detected=null
+let authorized=new Set(),audience,ownership,last,states=new Map(),detected=null
 const checkpoints=new Map()
 export function movement(doc,move,basis,body,refresh){
  const t=doc.object
@@ -73,13 +82,13 @@ function sample(t,body){
  return entry.point
 }
 export function resetVision(terminate=true){
- checkpoints.clear()
- if(terminate)runner?.reset();records=null;last=null;states=new Map();detected=null}
+ authorized.clear();audience=ownership=null;checkpoints.clear()
+ if(terminate)runner?.reset();pending=false;records=null;last=null;states=new Map();detected=null}
 export function lit(map,p){
  return (states.get(roomAt(map,p))??2)===2
 }
 export function detectedByUser(t){return !detected||detected.has(t.id)}
-export function vision({map,v,native,body,clear,refresh}){
+export function vision({map,v,native,body,clear,refresh,changed}){
  if(!map.rooms?.some(r=>!r.orphan)||game.user.isGM&&!asPlayer){
   if(last!==map){resetVision();last=map;v.exploration(null)}
   return
@@ -90,17 +99,49 @@ export function vision({map,v,native,body,clear,refresh}){
  const observers=selection.length?selection:own
  const rules=scene.getFlag(id,'exploration')??{},settings=rules[uid]??{}
  const generation=scene.getFlag(id,'fogGeneration')??null
+ const sources=JSON.stringify([scene.id,uid,asPlayer,own.map(t=>t.id).sort()])
+ const audienceKey=JSON.stringify([sources,observers.map(t=>t.id).sort()])
+ if(audience!==audienceKey){
+  // Discard stale authorization immediately, even while a job is in flight.
+  pending=true
+  if(ownership===sources){
+   // Expanding from a selection to the whole party must not drop a
+   // still-valid target. Keep only prior detections witnessed by a
+   // participating observer. The current provider mask still applies.
+   detected=new Set(all.filter(t=>own.includes(t)||detected?.has(t.id)
+    &&observers.some(a=>acceptedBy(a,t))).map(t=>t.id))
+  }else{
+   records=null;detected=new Set(own.map(t=>t.id))
+   changed?.();runner?.reset();last=null
+   // No paths accrued before gaining control or during lost control.
+   const next=new Set(own.map(t=>t.id))
+   for(const [token,entry] of checkpoints)if(!authorized.has(token)||!next.has(token))entry.trail=[]
+   authorized=next
+   if(!own.length)checkpoints.clear()
+   ownership=sources
+  }
+  audience=audienceKey
+ }
+ if(!own.length){
+  for(const t of [...game.user.targets])t.setTarget(false,{releaseOthers:false})
+  const key=JSON.stringify([audienceKey,map.revision,generation,settings])
+  if(last===key)return
+  return apply(key,new Map(),{records:new Map(),discoveries:new Map(),history:new Map()})
+ }
  const bodies=new Map(all.map(t=>[t.id,sample(t,body,refresh)]))
  const counts=new Map(all.map(t=>[t.id,checkpoints.get(t.id).count]))
  const key=JSON.stringify([scene.id,generation,map.revision,all.map(t=>[t.id,t.isOwner,t.controlled,bodies.get(t.id),counts.get(t.id),checkpoints.get(t.id).serial]),settings])
- if(last===key)return
+ if(last===key&&!pending)return
  runner??=scheduler(refresh)
 
  const pairs=observers.flatMap(a=>all.filter(t=>a!==t).map(t=>[a.id,t.id]))
  const trail=new Map(own.map(t=>[t.id,checkpoints.get(t.id).trail.slice(0,-1)]))
- const ready=runner.request(map,clear,key,{bodies,own:own.map(t=>t.id),pairs,counts,trail})
+ const gate={policy:settings.policy,moving:new Set(all.filter(t=>checkpoints.get(t.id).moving).map(t=>t.id))}
+ const ready=runner.request(map,clear,key,{bodies,own:own.map(t=>t.id),pairs,counts,trail,gate})
  if(!ready){
-  records=null
+  // Retain the last painted observer set until the next accepted sample.
+  // Never expose that sample to a fresh sight or cover request.
+  pending=true
   if(last==null){
    states=new Map(map.rooms.filter(r=>!r.orphan).map(r=>[r.group,0]))
    detected=new Set(own.map(t=>t.id))
@@ -108,43 +149,46 @@ export function vision({map,v,native,body,clear,refresh}){
   }
   return
  }
- for(const e of checkpoints.values())e.trail=[]
- records=ready.records
- const store='rooms.'+scene.id
- const prior=saves.get(store)?.next??saves.get(store)?.current??game.user.getFlag(id,store)??{}
- const memory=(prior.generation??null)===generation&&(prior.epoch??null)===(settings.epoch??null)?structuredClone(prior):{}
- for(const [room,nonce] of Object.entries(settings.reset??{})){
-  if(memory.reset?.[room]===nonce)continue
-  memory.rooms=memory.rooms?.filter(r=>r!==room)
-  for(const [token,list] of Object.entries(memory.tokens??{}))memory.tokens[token]=list.filter(r=>r!==room)
- }
- // Transfer only the discoveries of this specific placed token.
- for(const t of own){
-  const priorTokens=memory.tokens??={}
-  const rooms=new Set(priorTokens[t.id])
-  for(const group of ready.history.get(t.id)??[])if(settings.policy?.[group]!=='hide')rooms.add(group)
-  for(const u of game.users){
-   if(u.isGM||u.id===uid)continue
-   const past=u.getFlag(id,store)
-   if((past?.generation??null)!==generation||(past?.epoch??null)!==(rules[u.id]?.epoch??null))continue
-   for(const room of past?.tokens?.[t.id]??[]){
-    if((past.stamp?.[room]??0)>Math.max(settings.reset?.[room]??0,settings.epoch??0))rooms.add(room)
-   }
+ apply(key,bodies,ready)
+ function apply(key,bodies,ready){
+  for(const e of checkpoints.values())e.trail=[]
+  pending=false;records=ready.records
+  const store='rooms.'+scene.id
+  const prior=saves.get(store)?.next??saves.get(store)?.current??game.user.getFlag(id,store)??{}
+  const memory=(prior.generation??null)===generation&&(prior.epoch??null)===(settings.epoch??null)?structuredClone(prior):{}
+  for(const [room,nonce] of Object.entries(settings.reset??{})){
+   if(memory.reset?.[room]===nonce)continue
+   memory.rooms=memory.rooms?.filter(r=>r!==room)
+   for(const [token,list] of Object.entries(memory.tokens??{}))memory.tokens[token]=list.filter(r=>r!==room)
   }
-  priorTokens[t.id]=[...rooms]
+  // Transfer only the discoveries of this specific placed token.
+  for(const t of own){
+   const priorTokens=memory.tokens??={}
+   const rooms=new Set(priorTokens[t.id])
+   for(const group of ready.history.get(t.id)??[])if(settings.policy?.[group]!=='hide')rooms.add(group)
+   for(const u of game.users){
+    if(u.isGM||u.id===uid)continue
+    const past=u.getFlag(id,store)
+    if((past?.generation??null)!==generation||(past?.epoch??null)!==(rules[u.id]?.epoch??null))continue
+    for(const room of past?.tokens?.[t.id]??[]){
+     if((past.stamp?.[room]??0)>Math.max(settings.reset?.[room]??0,settings.epoch??0))rooms.add(room)
+    }
+   }
+   priorTokens[t.id]=[...rooms]
+  }
+  const result=knowledge(map,own.map(t=>[t.id,bodies.get(t.id)]),clear,memory,settings.policy,ready.discoveries)
+  last=key;states=result.states
+  detected=new Set((own.length?all:[]).filter(t=>own.includes(t)||lit(map,bodies.get(t.id))&&observers.some(a=>cached(a,t)?.sees)).map(t=>t.id))
+  for(const t of [...game.user.targets])if(!detected.has(t.id))t.setTarget(false,{releaseOthers:false})
+  v.exploration(map,states)
+  const stamp={...memory.stamp}
+  for(const [room,state] of states)if(state===2&&(stamp[room]??0)<=Math.max(settings.epoch??0,settings.reset?.[room]??0))stamp[room]=Date.now()
+  const next={...result.memory,stamp,generation,epoch:settings.epoch??null,reset:settings.reset??{}}
+  if(!asPlayer&&JSON.stringify(prior)!==JSON.stringify(next)){
+   persist(game.user,store,next)
+  }
+  Hooks.callAll('kars3dExploration',{sceneId:scene.id,states:Object.fromEntries(states)})
  }
- const result=knowledge(map,own.map(t=>[t.id,bodies.get(t.id)]),clear,memory,settings.policy,ready.discoveries)
- last=key;states=result.states
- detected=new Set(all.filter(t=>own.includes(t)||lit(map,bodies.get(t.id))&&observers.some(a=>cached(a,t)?.sees)).map(t=>t.id))
- for(const t of [...game.user.targets])if(!detected.has(t.id))t.setTarget(false,{releaseOthers:false})
- v.exploration(map,states)
- const stamp={...memory.stamp}
- for(const [room,state] of states)if(state===2&&(stamp[room]??0)<=Math.max(settings.epoch??0,settings.reset?.[room]??0))stamp[room]=Date.now()
- const next={...result.memory,stamp,generation,epoch:settings.epoch??null,reset:settings.reset??{}}
- if(!asPlayer&&JSON.stringify(prior)!==JSON.stringify(next)){
-  persist(game.user,store,next)
- }
- Hooks.callAll('kars3dExploration',{sceneId:scene.id,states:Object.fromEntries(states)})
 }
 export async function controlRooms(map){
  if(!game.user.isGM)return

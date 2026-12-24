@@ -93,6 +93,7 @@ export function makeRoof(objects,collision=false){
   const quad=(p,q,r,s)=>out.push(...p,...q,...r,...p,...r,...s)
   quad(a,b,f,e);quad(c,d,h,g);quad(e,f,g,h);quad(a,d,c,b);quad(a,e,h,d);quad(b,c,g,f)
  }
+ if(collision==='opaque')return panels.concat(walls)
  if(collision)return [...panels,...walls,...glass]
  if(!count)return null
  const geometry=new T.BufferGeometry()
@@ -190,4 +191,41 @@ export function roofClear(input){
   }
  }
  return objects.every(o=>(o.openings??[]).every(op=>covered(op,spans.get(op.id))))
+}
+
+// Rays use the same saved triangles as Play, including cuts, slopes and
+// infill. The camera's roof toggle never enters this index.
+export function roofBlocker(objects){
+ const roofs=[]
+ for(const o of objects)if(o.roof){
+  const raw=makeRoof([o],'opaque'),vertices=[]
+  for(let i=0;i<raw.length;i+=3)vertices.push(new T.Vector3(raw[i],raw[i+1],-raw[i+2]))
+  // Close roundoff cracks exactly on a shared diagonal or ridge.
+  const center=new T.Vector3()
+  for(let i=0;i<vertices.length;i+=3){
+   center.copy(vertices[i]).add(vertices[i+1]).add(vertices[i+2]).divideScalar(3)
+   for(let j=i;j<i+3;j++)vertices[j].lerp(center,-1e-9)
+  }
+  if(vertices.length)roofs.push({box:new T.Box3().setFromPoints(vertices),vertices})
+ }
+ if(!roofs.length)return null
+ const low=Math.min(...roofs.map(r=>r.box.min.y)),high=Math.max(...roofs.map(r=>r.box.max.y))
+ const ray=new T.Ray(),hit=new T.Vector3(),bounds=new T.Box3(),end=new T.Vector3()
+ return (a,b)=>{
+  if(Math.max(a.y,b.y)<low||Math.min(a.y,b.y)>high)return false
+  ray.origin.copy(a);end.copy(b)
+  bounds.makeEmpty().expandByPoint(ray.origin).expandByPoint(end)
+  const size=ray.direction.subVectors(end,ray.origin).length()
+  if(size<1e-7)return false
+  ray.direction.divideScalar(size)
+  for(const {box,vertices:v} of roofs){
+   if(!bounds.intersectsBox(box)||!ray.intersectsBox(box))continue
+   for(let i=0;i<v.length;i+=3){
+    if(!ray.intersectTriangle(v[i],v[i+1],v[i+2],false,hit))continue
+    const d=ray.origin.distanceTo(hit)
+    if(d>1e-6&&d<size-1e-6)return true
+   }
+  }
+  return false
+ }
 }

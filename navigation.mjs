@@ -1,7 +1,7 @@
 import {rules} from './rules.mjs'
 import {airspace} from './flight.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
-import {infill} from './roofs.js'
+import {infill,roofBlocker} from './roofs.js'
 import {railRuns} from './rails.js'
 // Continuous geometry in feet. Search nodes are internal only. Routes start
 // and end at the requested coordinates and smooth across unobstructed edges.
@@ -56,6 +56,7 @@ export function footprint(f){
 }
 export function geometry(map){
  const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
+ const blockedByRoof=roofBlocker(map.objects)
  const edges=[],floors=[],flights=[],bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){
@@ -170,6 +171,7 @@ export function geometry(map){
  }
  function test(a,b,sight,near){
   clear.rays++
+  if(blockedByRoof?.(a,b))return false
   for(const e of near){
    if(e.type==='void'||(sight&&e.type==='glass'))continue
    const dy=b.y-a.y
@@ -311,24 +313,47 @@ export function geometry(map){
 // debit rounds up to a whole foot. Split at the exact last affordable point.
 export function actions(legs,speed,fly=0){
  if(!rules)return legs.filter(l=>pathLength(l.path)>eps)
+ return partition(legs,speed,fly,rules)
+}
+
+// Only the local display reads a pending allowance. Never give these
+// boundaries to travel, route sharing, reactions or budget accounting.
+export function advisory(t,legs,speed,fly,provider=rules){
+ if(!provider?.initialAllowance)return null
+ const active=legs.filter(l=>pathLength(l.path)>eps)
+ if(!active.length)return null
+ const initial=provider.initialAllowance(t,active[0].mode)
+ if(!Number.isFinite(initial?.allowance)||initial.allowance<=eps||
+    typeof initial.label!=='string'||!initial.label.trim())return null
+ const moves=partition(active,speed,fly,provider,initial.allowance)
+ if(!moves?.length)return null
+ return moves.map((move,i)=>({
+  point:move.path.at(-1),cost:move.cost,
+  label:i?provider.modeLabels[move.mode]:initial.label.trim()
+ }))
+}
+
+function partition(legs,speed,fly,provider,firstLimit){
  const result=[]
  for(const leg of legs){
-  const mode=leg.mode,max=rules.limit(mode,speed,fly)
-  if(!Number.isFinite(max)||max<=0)return null
+  const mode=leg.mode,normal=provider.limit(mode,speed,fly)
+  if(!Number.isFinite(normal)||normal<=0)return null
   let prior=result.at(-1)
   const begin=start=>result.push(prior={mode,path:[start],spent:0})
   if(prior?.mode!==mode)begin(leg.path[0])
+  let max=result.length===1?(firstLimit??normal):normal
   for(const p of leg.path.slice(1)){
    let start=prior.path.at(-1)
-   const rate=rules.rate(mode,p.y>start.y+eps,p.y<start.y-eps&&flat(start,p)<eps)
+   const rate=provider.rate(mode,p.y>start.y+eps,p.y<start.y-eps&&flat(start,p)<eps)
    if(!Number.isFinite(rate)||rate<=0)return null
    while(prior.spent+length(start,p)*rate>max+eps){
-    if(!rules.repeatable(mode))return null
+    if(!provider.repeatable(mode))return null
     const remaining=(max-prior.spent)/rate
     if(remaining>eps)prior.path.push(mix(start,p,remaining/length(start,p)))
     prior.spent=max
     start=prior.path.at(-1)
     begin(start)
+    max=normal
    }
    prior.spent+=length(start,p)*rate
    prior.path.push(p)

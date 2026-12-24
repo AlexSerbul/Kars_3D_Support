@@ -102,9 +102,9 @@ export function paint(el,t,observer,body,pinned,view){
    badge.title=tip
   }
   const r=view.record
-  const native=rules?.cover(t)
-  const applied=!rules?'':game.user.isGM||t.isOwner?native?'Native AC includes '+native.label+' +'+native.modifier:'No active native cover on AC':'Confirm native AC with GM'
-  const detail=[(view.cover||'No')+' cover'+(view.rulingCover!=null?' (GM ruling)':''),'Best eye '+r.visible+'/'+r.total+' visible','Physical line of effect '+r.effect+'/'+r.total,r.creature?'Intervening creature':'','Suggested '+(r.cover||'none'),applied,'Kars adds no modifier'].filter(Boolean).join(' · ')
+  const native=view.advice?null:rules?.cover(t)
+  const applied=(!rules?'':game.user.isGM||t.isOwner?native?'Native AC includes '+native.label+' +'+native.modifier:'No active native cover on AC':'Confirm native AC with GM')
+  const detail=view.advice?.detail??[(view.cover||'No')+' cover'+(view.rulingCover!=null?' (GM ruling)':''),'Best eye '+r.visible+'/'+r.total+' visible','Physical line of effect '+r.effect+'/'+r.total,r.creature?'Intervening creature':'','Suggested '+(r.cover||'none'),applied,'Kars adds no modifier'].filter(Boolean).join(' · ')
   symbol('shield-halved',detail)
   if(view.state)symbol('user-ninja',view.state)
   if(view.reverse!==null)symbol(view.reverse?'eye':'eye-slash',view.reverse?'Reverse sight':'No reverse sight')

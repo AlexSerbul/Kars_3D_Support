@@ -94,3 +94,5 @@
 #kars3d .kars-measure{top:25%;left:40%;border-radius:7px;border:1px solid #bba378;color:#ffefd1;background:#171321ee;padding:7px 12px;font:600 15px/1.5 system-ui;white-space:pre-line}
 #kars3d .kars-cord{transform-origin:left center;border-top:3px dashed #ffebaf;filter:drop-shadow(0 1px 2px #000)}
 #kars3d .kars-ping{font:900 48px/1 system-ui;text-shadow:0 0 3px white,0 2px 5px black;-webkit-text-stroke:1px white}
+
+#kars3d .kars-stop.advisory{color:#bff8f0;border:1px dashed #6fd6c3}

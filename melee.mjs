@@ -62,8 +62,10 @@ export function guides({v,body,allowed}){
  }
  return {clear,update(selected,hover,planning,geo){
   if(!rules)return
-  const tokens=canvas.tokens.placeables.filter(t=>allowed(t)&&v.pawns.get(t.id)?.visible&&rules.creature(t))
-  const shown=tokens.filter(t=>t===selected||t===hover||game.user.targets.has(t))
+  // Outside planning only the selected, hovered and targeted rings exist.
+  const source=planning?canvas.tokens.placeables:[...new Set([selected,hover,...game.user.targets])].filter(t=>t&&canvas.tokens.get(t.id)===t)
+  const tokens=source.filter(t=>allowed(t)&&v.pawns.get(t.id)?.visible&&rules.creature(t))
+  const shown=tokens
   const next=JSON.stringify([planning,selected?.id,planning?null:shown.map(t=>t.id),tolerance(),tokens.map(t=>[t.id,body(t),reachOf(t),rules.canAttack(t),rules.alliance(t)])])
   if(key===next)return
   clear();key=next

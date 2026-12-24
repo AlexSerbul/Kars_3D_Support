@@ -7,7 +7,7 @@ import {id} from './scene.mjs'
 import {center,samples,placement,affected} from './spatial.mjs'
 
 const vec=p=>new T.Vector3(p.x,p.y,-p.z)
-export function templates({root,v,body,allowed,selected,walk,refresh}){
+export function templates({root,v,body,allowed,targetable=allowed,selected,walk,refresh}){
  const pad=document.createElement('div')
  pad.className='kars-path area'
  pad.hidden=true
@@ -70,8 +70,10 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
  }
  function records(){
   const rows=[]
-  for(const t of canvas.tokens.placeables.filter(allowed)){
-   for(const [key,row] of Object.entries(t.document.getFlag(id,'areas')??{})){
+  for(const t of canvas.tokens.placeables){
+   const areas=t.document.flags?.[id]?.areas
+   if(!areas||!allowed(t))continue
+   for(const [key,row] of Object.entries(areas)){
     const a=row?.area
     if(row?.scene!==canvas.scene.id||!['burst','cone','line','emanation'].includes(a?.kind)||!Number.isFinite(a.length)||a.length<=0||a.length>600||
      [a.origin,a.aim].some(p=>['x','y','z'].some(k=>!Number.isFinite(p?.[k])||Math.abs(p[k])>100000)))continue
@@ -98,13 +100,14 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
    await t.document.update({['flags.'+id+'.areas.'+key]:new foundry.data.operators.ForcedDeletion()})
   }else{
    for(const old of [...game.user.targets])old.setTarget(false,{releaseOthers:false})
-   for(const token of canvas.tokens.placeables.filter(allowed)){
+   for(const token of canvas.tokens.placeables.filter(targetable)){
     if(token===t&&!row.self)continue
     if(v.pawns.get(token.id)?.visible&&affected(area,samples(body(token)),walk.clear,row.threshold))token.setTarget(true,{releaseOthers:false})
    }
   }
  }
  function prune(){
+  for(const tokenId of hits)if(!targetable(canvas.tokens.get(tokenId)))hits.delete(tokenId)
   const current=new Set()
   for(const {key,t,row,area} of records()){
    const handle=t.id+':'+key
@@ -271,7 +274,7 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   const measurement=(Math.round(measured*10)/10)+' / '+(Number.isFinite(max)?max:'∞')+' ft'
   const threshold=game.settings.get(id,'coverage')/100
   for(const t of canvas.tokens.placeables){
-   if(!allowed(t)||t===caster&&!self.checked||!v.pawns.get(t.id)?.visible)continue
+   if(!targetable(t)||t===caster&&!self.checked||!v.pawns.get(t.id)?.visible)continue
    if(affected(area,samples(body(t)),walk.clear,threshold))hits.add(t.id)
   }
   if(!emanation)v.aimRoof(aim)

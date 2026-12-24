@@ -1,4 +1,4 @@
-# Kars 3D Support 0.4.3
+# Kars 3D Support 0.4.12
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
@@ -6,12 +6,19 @@ For Foundry VTT generation 14. Tested core version 14.371. The module bundles Th
 
 ## Installation
 
-In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [latest manifest URL](https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.json). For a manual installation, use the ZIP on the [release page](https://github.com/AlexSerbul/Kars_3D_Support/releases/tag/v0.4.3).
+In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [latest manifest URL](https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.json). For a manual installation, use the ZIP on the [release page](https://github.com/AlexSerbul/Kars_3D_Support/releases/tag/v0.4.12).
 
 1. Back up the world before installing. For manual installation with Foundry stopped, place the module folder at Data/modules/kars-3d-support. Move earlier copies outside Data/modules.
 2. Start Foundry. Enable Kars 3D Support in Manage Modules and reload all clients.
 3. Import a compatible gridless scene with a v1 Kars recipe into a blank scene. Use feet and a grid distance of 5. No maps or actors are bundled.
 4. Drag actors onto clear ground. Token dimensions come from Foundry. Set ownership, unpause and double-click a miniature for its native sheet.
+
+## Changes in 0.4.12
+
+- Use Open top in the Editor for a courtyard. To discover it from outside, an observer needs a clear view through the opening to the interior. Orbiting the camera and hiding a roof do not change sight. Very narrow gaps may fall between sight samples.
+- The default soft fog edge remains 2.5 feet. Repeated reveals reuse edge textures and update changed floor bands. Choose zero softness for hard edges.
+- Travel updates follow animated progress. Adaptive resolution waits for a quiet interval before restoring detail. Scenes with many torches prioritize nearby dynamic lights.
+- Optional rules providers can request cover on demand, restrict identification by observer and offer a menu on right-clicking a nearby door. Left-click retains the normal door action.
 
 ## Controls
 
@@ -49,7 +56,7 @@ Movement follows the selected route with collision checks. Manual paths have no 
 
 An optional system provider may supply movement types and costs, attack and reaction checks, action counters, sheet resources, status icons and chat template integration. Use the same module configuration at every seat. An unavailable or incompatible provider leaves manual play available. Existing session records stay in place. Only resume an interrupted encounter after checking its native documents.
 
-The v1 scene format remains compatible with Editor 0.1.4. With published room volumes, players see a dark shroud over unexplored rooms. Previously explored interiors are grey. Entering a room or seeing through a clear portal reveals its group. Windows require the same eye to be within 10 feet. Select one owned observer to inspect its creature vision. Deselect to combine owned observers. The GM can reveal, force shroud, clear an override or reset knowledge for one player or the party. A reset permits immediate rediscovery. Confirming **Reset Fog of War** under Foundry’s Lighting controls also clears the viewed scene’s 3D room memory for all players, including offline users. Current sight repopulates immediately. Explicit GM reveal and shroud overrides remain. Cancel leaves memory untouched. The active GM needs the module enabled. Keep ordinary native permissions in place. These are display rules for trusted players.
+The v1 scene format remains compatible with published scenes. Editor 0.1.6 adds open-top rooms. With published room volumes, players see a dark shroud over unexplored rooms. Previously explored interiors are grey. Entering a room or seeing through a clear portal reveals its group. Windows require the same eye to be within 10 feet. Select one owned observer to inspect its creature vision. Deselect to combine owned observers. The GM can reveal, force shroud, clear an override or reset knowledge for one player or the party. A reset permits immediate rediscovery. Confirming **Reset Fog of War** under Foundry’s Lighting controls also clears the viewed scene’s 3D room memory for all players, including offline users. Current sight repopulates immediately. Explicit GM reveal and shroud overrides remain. Cancel leaves memory untouched. The active GM needs the module enabled. Keep ordinary native permissions in place. These are display rules for trusted players.
 
 The light on the ground, walls and scenery is a visual guide. The renderer caches six depth views per origin and prioritizes your preview, then shared previews, then saved areas, up to ten volumes at once. Other records remain available in Ctrl+Shift+Z. Fine trim, very large areas and grazing edges can show small sampling errors. Creature targeting uses volume samples and collision geometry separately.
 

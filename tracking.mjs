@@ -35,3 +35,19 @@ export function reached(state,p,finish=false){
  }
  advance(state,p,{end:finish})
 }
+
+// During another token's update the native document can briefly expose its
+// destination. Read the active animation's current values, never its target.
+export function playedCenter(t){
+ const doc=t.document,name=t.movementAnimationName
+ if(name&&t.animationContexts?.has(name)){
+  const motion=foundry.canvas.animation.CanvasAnimation.getAnimation(name)
+  const pose=motion?.context===t&&motion.attributes.find(a=>['x','y','elevation','rotation'].includes(a.attribute))?.parent
+  if(pose&&[pose.x,pose.y,pose.elevation].every(Number.isFinite)){
+   const {x,y,elevation}=pose
+   return {...doc.getCenterPoint({x,y,elevation,width:doc.width,height:doc.height,shape:doc.shape}),elevation}
+  }
+ }
+ const {x,y}=t.center
+ return {x,y,elevation:doc.elevation}
+}

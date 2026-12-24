@@ -23,6 +23,7 @@ export function validate(s){
    (f.bandScale!=null&&(!number(f.bandScale)||f.bandScale<.1||f.bandScale>200))||
    (f.bandAngle!=null&&!number(f.bandAngle))||
    (f.shade!=null&&![0,1,2].includes(f.shade)))))errors.push('Invalid cliff profile')
+ if(s.rooms?.some?.(r=>r?.openTop!==undefined&&typeof r.openTop!=='boolean'))errors.push('Invalid open top')
  const ids=new Set()
  const unique=o=>typeof o?.id==='string'&&o.id.length>0&&!ids.has(o.id)&&ids.add(o.id)
  if(!Array.isArray(s.objects)||s.objects.length>4096)return ['Invalid object list']

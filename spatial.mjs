@@ -82,8 +82,8 @@ export function grade(n,total,creature=false){
  if(n*5<=total*3)return 'Standard'
  return n*5<=total*4||creature?'Lesser':''
 }
-export function observe(a,b,clear,others=[],count=5){
- const points=samples(b),total=points.length
+export function sight(a,b,clear,count=5,points=samples(b)){
+ const total=points.length
  let visible=-1,eye
  for(const origin of eyes(a).slice(0,count)){
   let n=0
@@ -91,6 +91,9 @@ export function observe(a,b,clear,others=[],count=5){
   if(n>visible){visible=n;eye=origin}
   if(n===total)break
  }
+ return {sees:visible*10>=total,visible,total,eye}
+}
+export function evaluateSight({visible,total,eye,sees},points,clear,others){
  // A single creature must obstruct at least half. Never add silhouettes.
  const creature=others.some(o=>{
   let hits=0
@@ -98,5 +101,10 @@ export function observe(a,b,clear,others=[],count=5){
   return false
  })
  const effect=clear.glass===false?visible:points.reduce((n,p)=>n+Number(clear(eye,p,false)),0)
- return {sees:visible*10>=total,cover:grade(visible,total,creature),visible,total,creature,effect,eye}
+ return {sees,cover:grade(visible,total,creature),visible,total,creature,effect,eye}
+}
+
+export function observe(a,b,clear,others=[],count=5){
+ const points=samples(b)
+ return evaluateSight(sight(a,b,clear,count,points),points,clear,others)
 }

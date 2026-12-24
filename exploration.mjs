@@ -1,4 +1,5 @@
 import {roomAt,portalGraph} from './rooms.mjs'
+import {courtOpenings,throughTop} from './courtyard.mjs'
 import {eyes} from './spatial.mjs'
 
 function windowGap(p,[a,b],y,h){
@@ -25,24 +26,71 @@ function crossing(a,b,p){
  const y=a.y+t*(b.y-a.y)
  if(t>=0&&t<=1.00001&&s>=0&&s<=1&&y>=p.y&&y<=p.y+p.height)return insideAperture(p,s,y)?t:-1
 }
-export function discover(map,body,clear,count=5){
- const origin=roomAt(map,body)??'outside',found=new Set([origin])
+export function apertures(map){
  const index=new Map(map.portals?.map(p=>[p.id,p]))
- const portals=portalGraph(map).filter(g=>!g.ambiguous&&g.transmitsLight).map(g=>({...index.get(g.id),...g}))
+ const list=portalGraph(map).filter(g=>!g.ambiguous&&g.transmitsLight).map(g=>({...index.get(g.id),...g}))
+ Object.defineProperty(list,"courts",{value:courtOpenings(map)})
+ return list
+}
+// Every eye-to-sample segment lies in the strip about the center ray.
+// Include the crossing test's small allowance beyond the portal plane.
+function candidates(eye,end,usable){
+ if(usable.length<10)return usable
+ const [a,b]=end.points
+ const dx=(a.x+b.x)/2-eye.x,dz=(a.y+b.y)/2-eye.z
+ const side=p=>(p.x-eye.x)*dz-(p.y-eye.z)*dx
+ const width=Math.max(Math.abs(side(a)),Math.abs(side(b)))*1.00002+1e-7
+ return usable.filter(p=>{
+  const lo=side(p.points[0]),hi=side(p.points[1])
+  return Math.min(lo,hi)<=width&&Math.max(lo,hi)>=-width
+ })
+}
+export function discover(map,body,clear,count=5,portals=apertures(map)){
+ const origin=roomAt(map,body)??'outside',found=new Set([origin])
  const rays=new Map()
+ const courts=portals.courts??courtOpenings(map)
+ function addTops(eye,point,hits){
+  for(const p of courts){
+   const at=throughTop(eye,point,p)
+   if(at!=null)hits.push({p,at})
+  }
+ }
  for(const eye of eyes(body).slice(0,count)){
   const usable=portals.filter(p=>!p.window||windowGap(eye,p.points,p.y,p.height)<=10+1e-7)
+  for(const end of courts){
+   if(found.has(end.to)||eye.y<=end.top)continue
+   witness:for(const point of end.witnesses){
+    if(throughTop(eye,point,end)==null||roomAt(map,point)!==end.to)continue
+    const hits=[]
+    addTops(eye,point,hits)
+    for(const p of usable){
+     const at=crossing(eye,point,p)
+     if(at===-1)continue witness
+     if(at!=null)hits.push({p,at})
+    }
+    let room=origin
+    for(const {p} of hits.sort((a,b)=>a.at-b.at)){
+     if(room!==p.from&&room!==p.to)continue witness
+     room=room===p.from?p.to:p.from
+    }
+    if(room===end.to&&hits.at(-1).p===end&&clear(eye,point,true)){
+     found.add(room);break
+    }
+   }
+  }
   for(const end of usable){
-   const [a,b]=end.points
+   if(found.has(end.from)&&found.has(end.to))continue
+   const [a,b]=end.points,near=candidates(eye,end,usable)
    samples:for(const t of [.5,.1,.9,.3,.7])for(const h of [.5,.15,.85]){
     if(found.has(end.from)&&found.has(end.to))break samples
     const point={x:a.x+(b.x-a.x)*t,y:end.y+end.height*h,z:a.y+(b.y-a.y)*t}
     const hits=[]
-    for(const p of usable){
+    for(const p of near){
      const at=crossing(eye,point,p)
      if(at===-1){hits.length=0;break}
      if(at!=null)hits.push({p,at})
     }
+    if(hits.length&&courts.length)addTops(eye,point,hits)
     let room=origin
     for(const {p} of hits.sort((a,b)=>a.at-b.at)){
      if(room!==p.from&&room!==p.to)break

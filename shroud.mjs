@@ -1,3 +1,4 @@
+import {makeAtlas,discardAtlas,markBand} from './fog-atlas.mjs'
 import * as T from './three.module.js'
 import {roomAt} from './rooms.mjs'
 const black=new T.MeshBasicMaterial({color:0x10121a,side:T.DoubleSide})
@@ -7,6 +8,11 @@ const capBlack=black.clone()
 capBlack.polygonOffset=true;capBlack.polygonOffsetUnits=2
 const volumes=new T.Group(),count={value:0},data={value:null}
 let map,states,signature,firstFrame=false,epoch=0,until=0
+let atlas
+function drop(){
+ discardAtlas(atlas?.color);discardAtlas(atlas?.ramp)
+ data.value=edge.value=null;atlas=null
+}
 const fading=new Map(),elapsed={value:0}
 export function tickRooms(now){
  elapsed.value=(now-epoch)/1000
@@ -30,7 +36,9 @@ export function refreshFog(scene,width){
  if(map)shroud(scene,map,states,width)
 }
 export function shroud(scene,source,status=new Map(),width=2.5){
- const key=JSON.stringify([width,source?.revision,source?.doors?.map(d=>d.open),...status])
+ const walls=source?.objects?.filter(o=>o.kind==='Wall')??[]
+ const leaves=source?.doors?.filter(d=>!d.open)??[]
+ const key=JSON.stringify([width,source?.revision,source?.rooms,walls,leaves,...status])
  const softness=Math.min(5,Math.max(0,width))
  if(map===source&&key===signature)return
  epoch=performance.now();until=0;elapsed.value=0
@@ -62,11 +70,8 @@ export function shroud(scene,source,status=new Map(),width=2.5){
   }
 
  }
- edge.value?.dispose();edge.value=null;enabled.value=false
- data.value?.dispose();data.value=null;count.value=0
- if(!rooms.length)return
- // Rasterize each vertical interval once on exploration changes. Both
- // textures stay unchanged during camera motion and reveal animation.
+ enabled.value=false;count.value=0
+ if(!rooms.length){drop();return}
  const bounds=new T.Box2()
  for(const r of rooms)for(const p of r.points)bounds.expandByPoint(p)
  if(softness>0&&rooms.some(r=>states.get(r.group)===0)){
@@ -77,55 +82,84 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  rect.value.set(x,z,1/w,1/h)
  const heights=[...new Set(rooms.flatMap(r=>[r.y,r.top]))].sort((a,b)=>a-b)
  const bands=Math.min(heights.length-1,64)
- if(bands<1)return
- const image=document.createElement('canvas')
- const dx=image.width=Math.min(1536,Math.ceil(w*6))
+ if(bands<1){drop();return}
+ const dx=Math.min(1536,Math.ceil(w*6))
  const dy=Math.min(Math.floor(4096/bands),Math.ceil(h*6))
- image.height=bands*dy
- const ctx=image.getContext('2d')
- const ramp=enabled.value?image.cloneNode(false):null
- const ink=ramp?.getContext('2d')
- if(ink)ink.fillRect(0,0,dx,image.height)
- ctx.fillStyle='#ffffff';ctx.fillRect(0,0,dx,image.height)
+ const layout=JSON.stringify([x,z,w,h,heights,enabled.value,rooms.map(r=>[r.group,r.y,r.top,r.points])])
+ if(layout!==atlas?.layout){
+  drop()
+  atlas={layout,rows:[],color:makeAtlas(dx,bands*dy,false),
+   ramp:enabled.value?makeAtlas(dx,bands*dy,true):null}
+  data.value=atlas.color.texture;edge.value=atlas.ramp?.texture??null
+ }
+ const {color,ramp,rows}=atlas
  for(let i=0;i<bands;i++){
-  limits.value[i]=heights[i]
-  const path=new Path2D()
-  let hidden=false
-  for(const c of [ctx,ink])if(c){
-   c.save();c.beginPath();c.rect(0,i*dy,dx,dy);c.clip()
-   c.setTransform(dx/w,0,0,dy/h,-x*dx/w,i*dy-z*dy/h)
-  }
-  for(let j=rooms.length-1;j>=0;j--){
-   const r=rooms[j]
-   if(r.y>heights[i]||r.top<=heights[i])continue
+  const y=limits.value[i]=heights[i]
+  const list=rooms.filter(r=>r.y<=y&&r.top>y).reverse()
+  const colors=list.map(r=>{
    const transition=fading.get(r.group)
-   ctx.fillStyle=transition?'rgb(255,'+Math.round((epoch-transition.start)*.255)+','+(transition.prior?128:0)+')':['#000000','#808080','#ffffff'][states.get(r.group)]
-   ctx.beginPath()
-   for(const p of r.points)ctx.lineTo(p.x,p.y)
-   ctx.fill()
-   if(ink&&states.get(r.group)===0){
-    hidden=true
+   return transition?'rgb(255,'+Math.round((epoch-transition.start)*.255)+','+(transition.prior?128:0)+')':['#000000','#808080','#ffffff'][states.get(r.group)]
+  })
+  const hidden=list.map(r=>states.get(r.group)===0)
+  const boundary=ramp&&hidden.includes(true)?JSON.stringify([softness,
+   walls.filter(o=>y>=o.y-.025&&y<o.y+(o.rise??10)-.025),
+   leaves.filter(d=>d.hinge&&y>=d.hinge.y-.025&&y<d.hinge.y+(d.height??8))]):null
+  const old=rows[i]
+  rows[i]={colors,hidden,boundary}
+  // Categorical updates include neighbouring overlaps and a two-texel guard.
+  function dirty(values,prior){
+   const band=new T.Box2(new T.Vector2(0,i*dy),new T.Vector2(dx,(i+1)*dy))
+   if(!prior)return band
+   const box=new T.Box2()
+   for(let j=0;j<values.length;j++)if(values[j]!==prior[j])
+    for(const p of list[j].points)box.expandByPoint(p)
+   if(box.isEmpty())return null
+   for(const p of [box.min,box.max]){
+    p.x=dx*(p.x-x)/w;p.y=dy*(p.y-z)/h+i*dy
+   }
+   box.expandByScalar(2);box.min.floor();box.max.ceil()
+   return box.intersect(band)
+  }
+  function paint(layer,box,fill){
+   const c=layer.ctx
+   c.save();c.beginPath()
+   c.rect(box.min.x,box.min.y,box.max.x-box.min.x,box.max.y-box.min.y)
+   c.clip()
+   c.fillStyle=fill;c.fillRect(0,0,dx,bands*dy)
+   c.setTransform(dx/w,0,0,dy/h,-x*dx/w,i*dy-z*dy/h)
+   markBand(layer,i,box)
+   return c
+  }
+  const changed=dirty(colors,old?.colors)
+  if(changed){
+   const ctx=paint(color,changed,'#ffffff')
+   for(let j=0;j<list.length;j++){
+    ctx.fillStyle=colors[j];ctx.beginPath()
+    for(const p of list[j].points)ctx.lineTo(p.x,p.y)
+    ctx.fill()
+   }
+   ctx.restore()
+  }
+  if(!ramp)continue
+  if(old?.boundary===boundary&&hidden.every((v,j)=>old.hidden[j]===v))continue
+  // Chromium can round coverage anywhere along a combined path
+  // differently when a subpath changes. Keep the entire affected band,
+  // including the blur margin, as the atomic edge update.
+  const zone=new T.Box2(new T.Vector2(0,i*dy),new T.Vector2(dx,(i+1)*dy))
+  const ink=paint(ramp,zone,'black')
+  if(boundary){
+   const path=new Path2D()
+   for(let j=0;j<list.length;j++)if(hidden[j]){
+    const r=list[j]
     path.moveTo(r.points[0].x,r.points[0].y)
     for(const p of r.points)path.lineTo(p.x,p.y)
     path.closePath()
    }
+   strokes(ink,path,softness)
+   blockWalls(ink,map,y,softness)
   }
-  ctx.restore()
-  if(ink){
-   if(hidden){
-    strokes(ink,path,softness)
-    blockWalls(ink,map,heights[i],softness)
-   }
-   ink.restore()
-  }
+  ink.restore()
  }
- if(ink){
-  const t=edge.value=new T.CanvasTexture(ramp)
-  t.flipY=false;t.minFilter=t.magFilter=T.LinearFilter;t.generateMipmaps=false
- }
- limits.value[bands]=heights[bands]
- const tex=data.value=new T.CanvasTexture(image)
- tex.flipY=false;tex.minFilter=tex.magFilter=T.NearestFilter;tex.generateMipmaps=false
  count.value=bands
 }
 const rect={value:new T.Vector4()},limits={value:new Float32Array(65)}

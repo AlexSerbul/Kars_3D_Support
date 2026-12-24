@@ -83,3 +83,9 @@ The API object is created in the init hook. A provider calls game.modules.get("k
 See rules.mjs for the required synchronous functions and configuration fields. editHP may return a promise. attach(token, context) receives body, allowed, clear, center, distance, flankGeometry, tolerance and id. It returns a cleanup callback invoked when the token or board leaves play. A provider must restore any methods it installs. All tokens are local placeables. Never transmit a provider, private actor data or item text over sockets. Only the normal preview geometry is shared.
 
 Without a provider, the module renders tokens, native sheets, movement, collision, visibility, targeting and manual templates. It does not install token overrides or charge actions.
+
+## Open tops and sight
+
+A room may set openTop to true. The opening follows the interior of its points polygon at top. The default is closed. Physical floor and roof geometry still obstruct sight. Room knowledge is distinct from identifying individual occupants.
+
+For live Token placeables, api.cover(from, to) returns a frozen geometry report or null if unavailable or denied. api.sight(from, to) is GM-only and returns a cached frozen {sees} or null without initiating new queries. Treat null as unavailable. Recheck after movement and scene edits. Optional rules providers may restrict the presentation of otherwise visible tokens through identifiable and located.
