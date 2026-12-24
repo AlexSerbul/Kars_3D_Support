@@ -1,8 +1,9 @@
+import {scheduler} from './queries.mjs'
 import * as T from './three.module.js'
 import {reserved,overlay,badge} from './ink.mjs'
 import {contactPath,geometry,actions,length,pointGap} from './navigation.mjs'
 import {reactions} from './reaction.mjs'
-import {change,budget} from './ring.mjs'
+import {budget} from './ring.mjs'
 import {pathLength} from './spatial.mjs'
 import {concealed} from './rooms.mjs'
 import {publish,id} from './scene.mjs'
@@ -91,12 +92,20 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   note.textContent=''
   update()
  }
+ const acknowledged=new Set()
+ function recover(t){
+  const receipt=t.document.getFlag(id,'travel')
+  if(!receipt||busy||receipt.user!==game.user.id||acknowledged.has(receipt.key)||receipt.turn!==budget(t)?.turn)return
+  acknowledged.add(receipt.key)
+  ui.notifications.warn('Interrupted move stopped at the last saved position. Its action was spent. Resolve pending reactions before planning a new action.')
+ }
  function update(){
   reaction.sync()
   for(const [id,plan] of shared)if(!allowed(plan.t)||!game.combat?.started)forget(id)
   const t=selected()
   if(actor&&actor!==t&&!busy){cancel();return}
   pad.hidden=!game.combat?.started||!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)
+  if(t?.isOwner)recover(t)
   const budgetNow=t&&budget(t)
   if(!pad.hidden)pad.querySelector('strong').textContent=(t.actor.system.movement?.speeds?.land?.value??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(3-budgetNow.actions):'')
   for(const b of pad.querySelectorAll('button')){
@@ -152,7 +161,10 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   trace(path);nodes(dots);leaders(links)
  }
  v.onOverlay(project)
- function preview(e,kind){
+ const routes=scheduler(()=>{
+  if(mode&&event&&!busy&&!root.hidden)move(event)
+ })
+ function preview(e,kind,hover=false){
   const t=selected()
   if(!t?.isOwner||busy)return
   if(!game.combat?.started&&mode){cancel();return}
@@ -161,9 +173,15 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   const dest=v.walkPoint(e,0)
   const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
   const speed=t.actor.system.movement?.speeds?.land?.value??0
-  const path=dest&&geo.plan(from,dest,unit.radius,unit.height,others)
+  const route=[from,dest,unit.radius,unit.height,others]
+  let path
+  if(dest&&hover){
+   const reply=routes.request(map,geo.clear,JSON.stringify(route),{route})
+   if(!reply)return
+   path=reply.path
+  }else if(dest)path=geo.plan(...route)
   const leg={mode:kind,path}
-  const plan=path&&actions([...legs,leg],speed)
+  const plan=path&&(mode?actions([...legs,leg],speed):[leg])
   clear()
   if(mode)destination(dest,unit,!!plan?.length)
   if(!plan?.length){share(null,null);note.textContent='No valid '+kind+' route';return}
@@ -186,11 +204,16 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  function move(e){
   if(!mode||busy)return
   event=e
-  if(!frame)frame=requestAnimationFrame(()=>{frame=null;if(mode&&event&&!busy)preview(event,mode)})
+  if(!frame)frame=requestAnimationFrame(()=>{frame=null;if(mode&&event&&!busy)preview(event,mode,true)})
  }
  async function travel({plan,t}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
   if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
+  const pending=t.document.getFlag(id,'interrupt')
+  if(pending?.combat&&pending.combat===game.combat?.id&&pending.expires>Date.now()&&pending.reactors.some(r=>{
+   const reactor=canvas.tokens.get(r)
+   return reactor&&budget(reactor)?.reaction&&reactor.document.getFlag(id,'answer')!==pending.key
+  }))return ui.notifications.warn('Resolve the pending reaction before moving.')
   share(null,null);actor=t;busy=true;update()
   const transform=basis(),initialGeometry=geo
   const point=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
@@ -199,15 +222,24 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   try{
    for(const [i,action] of plan.entries()){
     if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM)break
+    const before=budget(t)
+    const receipt=before&&{user:game.user.id,key:foundry.utils.randomID(),turn:before.turn}
+    if(receipt){
+     acknowledged.add(receipt.key)
+     // A single native update charges this action and records its start.
+     // No automatic continuation or repeat debit on load.
+     await t.document.update({['flags.'+id+'.travel']:receipt,['flags.'+id+'.budget']:{...before,actions:Math.max(0,before.actions-1)}})
+     if(t.document.getFlag(id,'travel')?.key!==receipt.key)break
+    }
     const waypoints=points=>points.map(p=>{
      const q=transform.toBoard(p)
-     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),snapped:false,checkpoint:true}
+     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),snapped:false,checkpoint:true,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
     })
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()
     async function advance(points){
      if(!points.length)return true
-     if(geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
+     if(receipt&&(t.document.getFlag(id,"travel")?.key!==receipt.key||budget(t)?.turn!==receipt.turn)||!game.socket.connected||geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
       ui.notifications.warn('Scene changed. Replan from the current position.')
       return false
      }
@@ -218,7 +250,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      if(!await t.document.move(waypoints(safe),{showRuler:false,autoRotate:false}))return false
      await t.movementAnimationPromise
      if(stopped){
-      if(game.combat?.started)await change(t,-1)
+      if(receipt)await t.document.unsetFlag(id,"travel")
       ui.notifications.info('Movement stopped at contact.')
       return false
      }
@@ -239,7 +271,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
     }
     if(!await advance(action.path.slice(cursor+1)))break
     if(length(body(t),action.path.at(-1))>.15)break
-    if(game.combat?.started)await change(t,-1)
+    if(receipt&&t.document.getFlag(id,"travel")?.key===receipt.key)await t.document.unsetFlag(id,"travel")
     for(const line of [...marks.children])if(line.isLine){line.removeFromParent();line.geometry.dispose();break}
     v.invalidate()
    }
@@ -296,5 +328,5 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   }
   return true
  }
- return {geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data){for(const id of shared.keys())forget(id);cancel();map=data;geo=geometry(data)}}
+ return {dispose:()=>routes.reset(),routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
 }

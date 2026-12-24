@@ -72,20 +72,31 @@ export function placement(caster,origin,range,clear){
  return {distance,blocked,valid:distance<=range&&!blocked}
 }
 
-export function observe(a,b,clear,others=[]){
- const points=samples(b),r=a.radius*.8
- let best=0,cover=0
- for(const [x,z] of [[0,0],[r,0],[-r,0],[0,r],[0,-r]]){
-  const eye={x:a.x+x,y:a.y+.85*a.height,z:a.z+z}
-  let visible=0,free=0
-  for(const p of points){
-   if(!clear(eye,p,true))continue
-   visible++
-   if(!others.some(o=>intersects(eye,p,o)))free++
-  }
-  best=Math.max(best,visible/points.length)
-  cover=Math.max(cover,free/points.length)
-  if(cover===1)break
+export function eyes(a){
+ const r=a.radius*.8
+ return [[0,0],[r,0],[-r,0],[0,r],[0,-r]].map(([x,z])=>({x:a.x+x,y:a.y+.85*a.height,z:a.z+z}))
+}
+export function grade(n,total,creature=false){
+ if(n*10<total)return 'Blocked'
+ if(n*5<=total)return 'Greater'
+ if(n*5<=total*3)return 'Standard'
+ return n*5<=total*4||creature?'Lesser':''
+}
+export function observe(a,b,clear,others=[],count=5){
+ const points=samples(b),total=points.length
+ let visible=-1,eye
+ for(const origin of eyes(a).slice(0,count)){
+  let n=0
+  for(let i=0;i<total&&n+total-i>visible;i++)if(clear(origin,points[i],true))n++
+  if(n>visible){visible=n;eye=origin}
+  if(n===total)break
  }
- return {sees:best>=.1,cover:best<.1?'Blocked':best<.4?'Greater':best<.75?'Standard':cover<.99?'Lesser':''}
+ // A single creature must obstruct at least half. Never add silhouettes.
+ const creature=others.some(o=>{
+  let hits=0
+  for(let i=0;i<total&&(hits+total-i)*2>=total;i++)if(intersects(eye,points[i],o)&&++hits*2>=total)return true
+  return false
+ })
+ const effect=clear.glass===false?visible:points.reduce((n,p)=>n+Number(clear(eye,p,false)),0)
+ return {sees:visible*10>=total,cover:grade(visible,total,creature),visible,total,creature,effect,eye}
 }

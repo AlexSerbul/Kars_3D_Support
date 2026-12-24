@@ -106,7 +106,11 @@ export function paint(el,t,observer,body,pinned,view){
    node(badge,'i','fa-solid fa-'+icon)
    badge.title=tip
   }
-  if(view.cover)symbol('shield-halved',view.cover+' cover')
+  const r=view.record
+  const native=t.actor.system.attributes?.ac?.modifiers?.find(m=>m.enabled&&/cover/.test(m.slug))
+  const applied=game.user.isGM||t.isOwner?native?'Native AC includes '+native.label+' +'+native.modifier:'No active native cover on AC':'Confirm native AC with GM'
+  const detail=[(view.cover||'No')+' cover'+(view.rulingCover!=null?' (GM ruling)':''),'Best eye '+r.visible+'/'+r.total+' visible','Physical line of effect '+r.effect+'/'+r.total,r.creature?'Intervening creature':'','Suggested '+(r.cover||'none'),applied,'Kars adds no modifier'].filter(Boolean).join(' · ')
+  symbol('shield-halved',detail)
   if(view.state)symbol('user-ninja',view.state)
   if(view.reverse!==null)symbol(view.reverse?'eye':'eye-slash',view.reverse?'Reverse sight':'No reverse sight')
   if(view.flank)symbol('people-arrows','Flank from selected attacker')
@@ -124,6 +128,14 @@ export function paint(el,t,observer,body,pinned,view){
    }
   }
   if(view&&game.user.isGM){
+   const grade=view.rulingCover
+   const correction=node(tools,'button','cover-rule',grade==null?'Cover':grade||'None')
+   correction.title='Cover ruling · Auto / None / Lesser / Standard / Greater'
+   correction.onclick=async()=>{
+    const key='flags.'+id+'.cover.',grades=['','Lesser','Standard','Greater']
+    const next=grades[grades.indexOf(grade)+1]
+    await t.document.update(next==null?{[key+'-='+observer.id]:null}:{[key+observer.id]:next})
+   }
    const rule=node(tools,'button','flank-rule',view.ruling===undefined?'Auto':view.ruling?'Flank':'No flank')
    rule.title='Flank override for the selected attacker · Auto / Flank / No flank'
    rule.onclick=async()=>{

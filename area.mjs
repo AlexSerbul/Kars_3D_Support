@@ -51,7 +51,58 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   for(const c of obj.group.children){c.geometry.dispose();c.material.dispose()}
   remote.delete(uid);v.invalidate()
  }
+ const saved=new Map()
+ function discard(key){
+  const obj=saved.get(key)
+  if(!obj)return
+  obj.removeFromParent()
+  for(const c of obj.children){c.geometry.dispose();c.material.dispose()}
+  saved.delete(key);v.invalidate()
+ }
+ function records(){
+  const rows=[]
+  for(const t of canvas.tokens.placeables.filter(allowed)){
+   for(const [key,row] of Object.entries(t.document.getFlag(id,'areas')??{})){
+    const a=row?.area
+    if(row?.scene!==canvas.scene.id||!['burst','cone','line','emanation'].includes(a?.kind)||!Number.isFinite(a.length)||a.length<=0||a.length>600||
+     [a.origin,a.aim].some(p=>['x','y','z'].some(k=>!Number.isFinite(p?.[k])||Math.abs(p[k])>100000)))continue
+    rows.push({key,t,row})
+   }
+  }
+  return rows
+ }
+ async function manage(){
+  const rows=records()
+  if(!rows.length)return ui.notifications.info('No visible committed areas in this scene.')
+  const options=rows.map(({row,t},i)=>new Option(t.name+' · '+row.area.kind+' '+row.area.length+' ft · '+(i+1),String(i)).outerHTML).join('')
+  const result=await foundry.applications.api.DialogV2.prompt({window:{title:'Committed areas'},content:'<select name="index">'+options+'</select><select name="action"><option>Target current occupants</option><option>Remove</option></select>',
+   ok:{label:'Apply',callback:(e,b)=>Object.fromEntries(new FormData(b.form))},rejectClose:false})
+  if(!result)return
+  const {key,t,row}=rows[result.index]
+  if(!allowed(t)||t.document.parent!==canvas.scene||!t.document.getFlag(id,'areas')?.[key])return
+  if(result.action==='Remove'){
+   if(!t.isOwner)return ui.notifications.warn('Only the owner or GM can remove an area.')
+   await t.document.update({['flags.'+id+'.areas.-='+key]:null})
+  }else{
+   for(const old of [...game.user.targets])old.setTarget(false,{releaseOthers:false})
+   for(const token of canvas.tokens.placeables.filter(allowed)){
+    if(token===t&&!row.self)continue
+    if(affected(row.area,samples(body(token)),walk.clear,row.threshold))token.setTarget(true,{releaseOthers:false})
+   }
+  }
+ }
  function prune(){
+  const current=new Set()
+  for(const {key,row} of records()){
+   current.add(key)
+   if(saved.has(key))continue
+   const group=new T.Group(),mat=fill.clone(),wire=edge.clone()
+   group.userData.committedArea=key
+   v.space.add(group);saved.set(key,group)
+   draw(row.area,true,group,mat,wire)
+   mat.color.set(0x76dcef);mat.opacity=.07;wire.color.set(0x76dcef);wire.opacity=.32
+  }
+  for(const key of saved.keys())if(!current.has(key))discard(key)
   for(const [uid,obj] of remote)if(!allowed(obj.t)||!game.users.get(uid)?.active||canvas.tokens.get(obj.t.id)!==obj.t)remove(uid)
  }
  game.socket.on('userActivity',(uid,data)=>{
@@ -71,6 +122,7 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   remote.set(uid,{group,t,timer:setTimeout(()=>remove(uid),15000)})
  })
  function reset(){
+  for(const key of saved.keys())discard(key)
   cancel()
   for(const uid of remote.keys())remove(uid)
  }
@@ -173,10 +225,13 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   if(!result)return
   const targets=[...hits]
   const record={...result,scene:canvas.scene.id,source:caster.id,targets,override:!result.check.valid}
-  const msg=message
+  const source=caster.document,includeSelf=self.checked,msg=message
   cancel()
   for(const old of [...game.user.targets])if(!targets.includes(old.id))old.setTarget(false,{releaseOthers:false})
   for(const tokenId of targets)canvas.tokens.get(tokenId)?.setTarget(true,{releaseOthers:false})
+  try{
+   await source.update({['flags.'+id+'.areas.'+foundry.utils.randomID()]:{scene:record.scene,area:record.area,threshold:result.threshold,self:includeSelf}})
+  }catch{ui.notifications.warn('Area selected but could not be saved.')}
   if(msg){
    try{await msg.setFlag(id,'area',record)}
    catch(err){console.error(err);ui.notifications.warn('Targets selected. Could not attach the area to this Chat message.')}
@@ -204,5 +259,5 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   e.preventDefault();e.stopImmediatePropagation()
   begin(t,msg)
  },true)
- return {prune,reset,begin,cancel,move,hits,get active(){return !!caster},click(e){if(!caster)return false;commit(e);return true}}
+ return {manage,prune,reset,begin,cancel,move,hits,get active(){return !!caster},click(e){if(!caster)return false;commit(e);return true}}
 }

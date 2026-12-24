@@ -17,6 +17,27 @@ function segmentGap(a,b,c,d){
  if(cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0)return 0
  return Math.min(pointGap(a,c,d),pointGap(b,c,d),pointGap(c,a,b),pointGap(d,a,b))
 }
+// Allocation-free capsule intersection for repeated sight / effect rays.
+// Match segmentGap including tangencies, vertical rays and zero-length leaves.
+function within(x,z,u,v,w,h,r2){
+ const dx=w-u,dz=h-v
+ const t=Math.max(0,Math.min(1,((x-u)*dx+(z-v)*dz)/(dx*dx+dz*dz||1)))
+ const a=x-u-dx*t,b=z-v-dz*t
+ return a*a+b*b<=r2
+}
+function blocks(a,b,lo,hi,e){
+ const x=a.x+(b.x-a.x)*lo,z=a.z+(b.z-a.z)*lo
+ const u=a.x+(b.x-a.x)*hi,v=a.z+(b.z-a.z)*hi
+ const p=e.a.x,q=e.a.z,s=e.b.x,t=e.b.z
+ const dx=u-x,dz=v-z,du=s-p,dv=t-q
+ const l=dx*(q-z)-dz*(p-x),r=dx*(t-z)-dz*(s-x)
+ const f=du*(z-q)-dv*(x-p),g=du*(v-q)-dv*(u-p)
+ if(l*r<0&&f*g<0)return true
+ const r2=(e.r+eps)**2
+ if(l*r>0&&Math.min(l*l,r*r)>r2*(dx*dx+dz*dz))return false
+ if(f*g>0&&Math.min(f*f,g*g)>r2*(du*du+dv*dv))return false
+ return within(x,z,p,q,s,t,r2)||within(u,v,p,q,s,t,r2)||within(p,q,x,z,u,v,r2)||within(s,t,x,z,u,v,r2)
+}
 function inside(p,poly){
  let hit=false
  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
@@ -36,7 +57,7 @@ export function geometry(map){
  const edges=[],floors=[],flights=[],bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){
-  const value={a,b,r,base,top,type}
+  const value={a,b,r,base,top,type,left:Math.min(a.x,b.x)-r-eps,right:Math.max(a.x,b.x)+r+eps,front:Math.min(a.z,b.z)-r-eps,back:Math.max(a.z,b.z)+r+eps}
   edges.push(value)
   for(let x=Math.floor((Math.min(a.x,b.x)-r)/10);x<=Math.floor((Math.max(a.x,b.x)+r)/10);x++)
    for(let z=Math.floor((Math.min(a.z,b.z)-r)/10);z<=Math.floor((Math.max(a.z,b.z)+r)/10);z++){
@@ -86,7 +107,12 @@ export function geometry(map){
    solid(last,len);offset+=len
   }
  }
- for(const d of map.doors)if(!d.open)edge(d.hinge,d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
+ function doors(list){
+  for(let i=edges.length-1;i>=0;i--)if(edges[i].type==='door')edges.splice(i,1)
+  for(const group of bins.values())for(let i=group.length-1;i>=0;i--)if(group[i].type==='door')group.splice(i,1)
+  for(const d of list)if(!d.open)edge(d.hinge,d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
+ }
+ doors(map.doors)
  for(const f of map.fixtures){
   if(f.rail)for(const {p,q,post} of railRuns(map.objects,f,map.fixtures)){
    if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,'rail')
@@ -107,13 +133,48 @@ export function geometry(map){
   }
   return y
  }
- function clear(a,b,sight=false){
+ function bundle(a,b){
+  const x0=Math.min(a.x-a.radius,b.x-b.radius),x1=Math.max(a.x+a.radius,b.x+b.radius)
+  const z0=Math.min(a.z-a.radius,b.z-b.radius),z1=Math.max(a.z+a.radius,b.z+b.radius)
+  const r=Math.max(a.radius,b.radius)
+  const dx=b.x-a.x,dz=b.z-a.z
+  const length=Math.hypot(dx,dz)
+  const near=[]
+  const low=b.height?Math.min(a.y,b.y):-Infinity,high=b.height?Math.max(a.y+a.height,b.y+b.height):Infinity
   for(const e of edges){
+   if(e.left>x1||e.right<x0||e.front>z1||e.back<z0||e.base>high||e.top<low||e.type==='void')continue
+   const limit=length*(r+e.r+eps)
+   const u=(e.a.x-a.x)*dz-(e.a.z-a.z)*dx,v=(e.b.x-a.x)*dz-(e.b.z-a.z)*dx
+   if(Math.max(u,v)>=-limit&&Math.min(u,v)<=limit)near.push(e)
+  }
+  const fn=(u,v,sight)=>test(u,v,sight,near)
+  fn.glass=near.some(e=>e.type==='glass')
+  return fn
+ }
+ clear.plan=plan
+ clear.rays=0
+ clear.bundle=bundle
+ function clear(a,b,sight=false){
+  // Reuse the collision index for dense eye and area queries.
+  const x0=Math.floor(Math.min(a.x,b.x)/10),x1=Math.floor(Math.max(a.x,b.x)/10)
+  const z0=Math.floor(Math.min(a.z,b.z)/10),z1=Math.floor(Math.max(a.z,b.z)/10)
+  let near=edges
+  if((x1-x0+1)*(z1-z0+1)<edges.length/2){
+   near=new Set()
+   for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++)
+    for(const e of bins.get(x+':'+z)??[])near.add(e)
+  }
+  return test(a,b,sight,near)
+ }
+ function test(a,b,sight,near){
+  clear.rays++
+  for(const e of near){
    if(e.type==='void'||(sight&&e.type==='glass'))continue
    const dy=b.y-a.y
    if(Math.min(a.y,b.y)>e.top||Math.max(a.y,b.y)<e.base)continue
+   if(Math.min(a.x,b.x)>e.right||Math.max(a.x,b.x)<e.left||Math.min(a.z,b.z)>e.back||Math.max(a.z,b.z)<e.front)continue
    const t=dy?(e.base-a.y)/dy:0,u=dy?(e.top-a.y)/dy:1
-   if(segmentGap(mix(a,b,Math.max(0,Math.min(t,u))),mix(a,b,Math.min(1,Math.max(t,u))),e.a,e.b)<=e.r+eps)return false
+   if(blocks(a,b,Math.max(0,Math.min(t,u)),Math.min(1,Math.max(t,u)),e))return false
   }
   for(const f of floors){
    const t=(f.y-a.y)/(b.y-a.y)
@@ -215,7 +276,7 @@ export function geometry(map){
   }
   return null
  }
- return {surface,walk,clear,plan,edges,landings}
+ return {surface,walk,clear,plan,edges,landings,doors}
 }
 export function actions(legs,speed){
  const result=[]

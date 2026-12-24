@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Preview runtime 0.2.5 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
+Preview runtime 0.3.0 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
 
 Foundry manifest URL
 
@@ -31,6 +31,13 @@ https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.js
 | Stride or Step in combat | Preview, then left-click to move. Ctrl-click for a waypoint, right-click to undo, Esc to cancel. Change movement type at a pin. |
 | Ctrl+Shift+A | Place a manual area with one owned caster selected |
 | Ctrl+wheel during placement | Adjust origin or aim height. Click to commit. Red indicates blocked or excessive range. Click to override. |
+| Hold left mouse | Ping a visible location. GM Shift-hold also aligns cameras of eligible players. |
+| Ctrl+Shift+D | Ruler. Click two floors or miniatures. Ctrl-wheel changes elevation. Esc clears. |
+| GM left drag / Ctrl-wheel over a token | Place without path or action limits / rotate by 15°. Ctrl-wheel during drag adjusts elevation. |
+| Ctrl+Shift+M | GM miniature configuration for one selected token |
+| Ctrl+Shift+X / V | GM exploration controls / toggle selected-token sight preview |
+| Ctrl+Shift+Z | Retarget occupants of a committed area or remove one |
+| Ctrl+Shift+J | Export local performance counters |
 | Ctrl+Shift+3 | Toggle native 2D and 3D |
 | Ctrl+Shift+U, Ctrl+Shift+R, Ctrl+Shift+B | Cycle floors, toggle roofs, change resolution |
 
@@ -38,7 +45,7 @@ Rebind shortcuts in Configure Controls if the browser reserves one. For narrow s
 
 ## Encounter walkthrough
 
-Select an owned miniature. On its pinned ring click the HP bar and enter -6 for final damage, +6 for healing or =20 for a direct edit. Signed damage uses native PF2e handling and consumes temporary HP first. In combat, click diamonds or the reaction arrow to spend and restore them. Walking charges completed actions. Other expenditure is manual. A gold ring identifies the active turn.
+Select an owned miniature. On its pinned ring click the HP bar and enter -6 for final damage, +6 for healing or =20 for a direct edit. Signed damage uses native PF2e handling and consumes temporary HP first. In combat, click diamonds or the reaction arrow to spend and restore them. Each encounter move spends its action when it starts. Other expenditure is manual. A gold ring identifies the active turn.
 
 Use two allies on opposite sides of a defender. Turquoise sectors show the approach to valid flanking positions. The fill extends to the miniature base. Your token center still needs full clearance. Actual rolls check 3D positions, obstruction and reach. With an attacker selected the GM can pin the defender and cycle Auto, Flank and No flank. Reset it to Auto after adjudication. PF2e supplies contextual Off-Guard.
 
@@ -52,11 +59,25 @@ PF2e Undetected and Unnoticed conditions suppress the miniature for non-owners. 
 
 ## Scope and rollback
 
-The local test used token vision off. This is a trusted-table preview. Do not rely on geometry to protect secret information. The floor art has no separate 2D background. Switch to 2D for native repositioning and unsupported workflows. Disabling the module and reloading removes the 3D runtime. Native token, Actor and encounter changes persist. Restore a pre-test backup to undo world changes.
+The local test used token vision off. This is a trusted-table preview. Do not rely on geometry to protect secret information. The floor art has no separate 2D background. Use native 2D for unsupported workflows. Disabling the module and reloading removes the 3D runtime. Native token, Actor and encounter changes persist. Restore a pre-test backup to undo world changes.
 
-The [runtime contract](API.md) documents the scene recipe. Private scenes and game content stay outside the repository. Three.js 0.181.2 and OrbitControls are included under [MIT](three-license.txt).
+The [runtime contract](API.md) documents the scene recipe. Private scenes and game content stay outside the repository. Three.js 0.181.2, OrbitControls, GLTFLoader, SkeletonUtils and BufferGeometryUtils are included under [MIT](three-license.txt).
 
 ## Release notes
+
+### Changes in 0.3.0
+
+The v1 scene format remains compatible with Editor 0.1.4. With published room volumes, players see a dark shroud over unexplored rooms. Previously explored interiors are grey. Entering a room or seeing through a clear portal reveals its group. Windows require the same eye to be within 10 feet. Select one owned observer to inspect its creature vision. Deselect to combine owned observers. The GM can reveal, force shroud, clear an override or reset knowledge for one player or the party. A reset permits immediate rediscovery. Keep ordinary native permissions in place. These are display rules for trusted players.
+
+Moving observers check sight from the central eye every 5 feet along the actual path. Reached waypoints and stops use five eyes, including after short movement. Stationary observers keep five. An observer can see more at a corner when stopped. New rooms and miniatures fade in over one second. Selection, visibility and rules do not wait for the animation.
+
+The shield on another miniature explains the directional cover suggestion. The GM can pin that defender and cycle the cover ruling. Use the native PF2e cover effect or roll adjustment once. Kars never adds its own AC modifier. A transparent window can permit sight while blocking a spell.
+
+For a model use a self-contained GLB 2.0 up to 32 MiB, for example assets/figures/scout.glb under Data. Use simple names with letters, digits, underscores and hyphens. Set scale, orientation and a round, square or hex base. Clips containing idle, combat or prone supply static poses at their midpoint. Otherwise the model leans or lies down as needed. Missing assets leave the normal cylinder. Models are optional and no figure art is included.
+
+The ruler shows horizontal, vertical and direct distances. Range uses creature volumes. Walk cost estimates a path around terrain using the first token's dimensions or Medium for a point. It excludes other creatures. The movement planner checks actual blockers. Committed areas remain at their placed coordinates on the source token's flags. Select current occupants with Ctrl+Shift+Z. The owner or GM can remove an area there. Deleting its source removes the area.
+
+Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configure Settings. Reload after changing antialiasing. Ctrl+Shift+J exports active frame intervals, render time, heap where available, geometry, asset and query counts. It excludes user, scene and token data.
 
 ### Changes in 0.2.5
 - On a supported 3D board, clean up a pending native status-text scroll when changing scenes. The module uses Foundry’s animation API during canvas teardown. It leaves the core installation and scrolling preference unchanged.
@@ -70,5 +91,5 @@ Back up your world and old module before updating. Return all users to Setup and
 ### Known issues
 - Foundry 14.371 can still report Pixi errors during a rapid change outside an active 3D scene. Wait for floating text to finish on native 2D boards. Reload an affected client if needed.
 - Use Up and Down to inspect levels on stairs. Camera cutaways and targeting do not guarantee line of sight. Cover and per-observer stealth still need GM adjudication.
-- Reaction attacks are manual. Reloading during a pause does not resume a route. Check the last position and replan after reconnect.
-- Performance depends on hardware and scene complexity. Short integrated GPU samples averaged about 30 fps in balanced mode. Frame times varied and larger scenes can be slower.
+- Reaction attacks are manual. Reloading during a pause does not resume a route. Resolve the pending prompt or allow two minutes for expiry. Replan from the saved position. Check the action ring before resuming. The interruption may have spent an action without moving. GM and player should agree who answers.
+- Performance depends on hardware and scene complexity. Loading a large scene or running several clients on one GPU may cause stalls. Frame times varied and larger scenes can be slower.

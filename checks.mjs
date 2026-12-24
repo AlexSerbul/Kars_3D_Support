@@ -89,3 +89,79 @@ assert.equal(cliffMap.walk(q,q,.1,1),false)
 assert.equal(terrainHeight(terrain,p(1,0,.4)),4)
 assert.equal(terrainHeight(terrain,p(.375,0,0)),1.5)
 console.log('PASS shared trimmed roof aperture, obstruction, duplicate coverage and profiled cliff samples')
+
+import {discover,knowledge} from './exploration.mjs'
+for(const [n,value] of [[2,'Blocked'],[3,'Greater'],[5,'Greater'],[6,'Standard'],[15,'Standard'],[16,'Lesser'],[20,'Lesser'],[21,'']])assert.equal(math.grade(n,25),value)
+const glass=math.observe(a,cylinder(20),(u,v,sight)=>sight,[cylinder(10)])
+assert.deepEqual([glass.visible,glass.effect,glass.cover,glass.creature],[25,0,'Lesser',true])
+const volume=(id,x)=>({id,group:id,y:0,top:10,points:[{x,y:-10},{x:x+10,y:-10},{x:x+10,y:10},{x,y:10}]})
+const aperture=(from,to,x,offset=0)=>({id:from+to,opening:from+to,from,to,y:0,height:8,points:[{x,y:offset-2},{x,y:offset+2}]})
+const hall={rooms:[volume('a',0),volume('b',10),volume('c',20)],doors:[],portals:[aperture('a','b',10),aperture('b','c',20)]}
+const visible=()=>true,observer=cylinder(4)
+assert.deepEqual([...discover(hall,observer,visible)],['a','b','c'])
+assert.deepEqual([...discover(hall,observer,()=>false)],['a'])
+const memory=knowledge(hall,[['pawn',observer]],visible).memory
+hall.portals[1]=aperture('b','c',20,16)
+assert.deepEqual([...discover(hall,observer,visible)],['a','b'])
+hall.portals[1]={...aperture('b','c',20),window:true}
+assert.deepEqual([...discover(hall,observer,visible)],['a','b'])
+assert.equal(discover(hall,cylinder(8),visible).has('c'),true)
+hall.doors=[{opening:'ab',open:false}]
+assert.deepEqual([...knowledge(hall,[['pawn',observer]],visible,memory).states.values()],[2,1,1])
+assert.deepEqual([...knowledge(hall,[['pawn',observer]],visible).states.values()],[2,0,0])
+assert.deepEqual([...knowledge(hall,[['pawn',observer]],visible,memory,{b:'hide'}).states.values()],[2,0,1])
+console.log('PASS sight, cover thresholds, glass, rooms, continuous portals, windows and memory')
+
+import {measure} from './tools.mjs'
+assert.deepEqual(measure(a,cylinder(8,9)),{horizontal:8,vertical:9,direct:Math.hypot(8,9),range:10})
+assert.equal(measure(a,p(14.5,10)).range,13)
+assert.equal(measure(p(),p(3,4)).range,5)
+console.log('PASS separate point, token and elevation range')
+
+hall.doors.push({opening:'ab',open:true})
+assert.equal(discover(hall,observer,visible).has('b'),true)
+assert.equal(discover(hall,observer,()=>false).has('b'),false)
+console.log('PASS half-open double leaf permits only clear rays')
+
+import {queries,scheduler} from './queries.mjs'
+const query=queries(hall,visible)
+const input={bodies:new Map([['a',a],['b',cylinder(5)],['c',cylinder(35)]]),own:['a'],pairs:[['a','b'],['a','c']]}
+assert.equal(query(input).computed,3)
+input.bodies.set('c',cylinder(40))
+assert.equal(query(input).reused,2)
+const packets=[],fake={postMessage(m){packets.push(m)},terminate(){}}
+let calls=0
+const queue=scheduler(()=>calls++,()=>fake)
+for(const key of ['one','two','three'])queue.request(hall,visible,key,input)
+assert.equal(packets.length,2)
+fake.onmessage({data:{seq:packets[1].seq,result:{}}})
+assert.equal(calls,0);assert.equal(queue.stats.stale,1);assert.equal(packets.length,3)
+fake.onmessage({data:{seq:packets[2].seq,result:query(input)}})
+assert.equal(calls,1)
+assert.equal(queue.request(hall,visible,'three',input).reused,3)
+queue.reset()
+fake.onmessage({data:{seq:packets[2].seq,result:{}}})
+assert.equal(calls,1)
+console.log('PASS selective pair reuse, latest-only updates and stale reply rejection')
+
+import {tracking,advance,reached} from './tracking.mjs'
+const stepper=tracking(cylinder(0))
+advance(stepper,cylinder(3),{waypoint:true})
+advance(stepper,cylinder(3,0,7),{waypoint:true})
+advance(stepper,cylinder(4,0,7),{end:true})
+assert.deepEqual(stepper.trail.map(s=>[s.point.x,s.point.z,s.count]),[[3,0,5],[3,2,1],[3,7,5],[4,7,5]])
+assert.equal(advance(stepper,cylinder(4,0,7),{end:true}),0)
+const halted=tracking(cylinder(0))
+halted.path=[{...cylinder(9),explicit:true}]
+reached(halted,cylinder(6));reached(halted,cylinder(6),true)
+assert.deepEqual(halted.trail.map(v=>[v.point.x,v.count]),[[5,1],[6,5]])
+const modes=queries(hall,visible)({...input,own:['a','c'],counts:new Map([['a',1],['c',5]]),trail:new Map([['a',[{point:cylinder(24),count:5}]]])})
+assert.deepEqual(modes.eyeCounts,{one:1,five:1})
+assert.ok(modes.history.get('a').has('c'))
+console.log('PASS independent moving eyes, carry through turns, short stop, coalesced pin, reached-only memory')
+
+const atFive=tracking(cylinder(0))
+atFive.path=[cylinder(5)]
+reached(atFive,cylinder(5),true)
+assert.deepEqual(atFive.trail.map(x=>x.count),[5])
+console.log('PASS final native endpoint coincident with interval')

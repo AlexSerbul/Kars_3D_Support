@@ -56,3 +56,22 @@ A Patch may carry `roof.openingPath`, an ordered array of at least three origina
 On terrain with one-foot samples, an entry in `terrain.faces` with mode Cliff can specify profile 0–0.45, bandScale 0.1–200, bandAngle in degrees and shade 0, 1 or 2. Nonzero profiles subdivide a cell into 8 by 8 quads with original heights on every perimeter edge. Terrain height queries interpolate the same triangles. Navigation rejects cliffs. The detailed mesh guard is 1,250,000 total quads counting 64 per profiled cell. Default flat or unprofiled terrain needs no new fields.
 
 Diagnostics also include moving and pixelRatio. Balanced rendering lowers pixel count only while the camera changes. All projected input and overlays stay in CSS pixels. Full resolution remains available through the existing binding.
+
+## Support 0.3.0 · client integration
+
+No migration required. Published v1 rooms keep their ordered footprints, y inclusive, top exclusive and group identity. Multiple volumes may share one group. Portal links use live room IDs or outside, with explicit endpoint overrides first. Geometry must allow the same continuous ray. A disabled, orphaned or ambiguous portal does not grant discovery. Closed leaves obstruct their own spans only. Polygon vertices narrow a rectangular aperture.
+
+Listen with Hooks.on after initialization. These local signals describe observations from a client. They must never authorize operations, trigger duplicate rule changes or be treated as a secure server feed. Filter by sceneId. Rebuild from the current snapshot after reconnect.
+
+| Hook | Additional payload |
+| --- | --- |
+| kars3dReady | revision after recipe load or publication |
+| kars3dMove | tokenId and point in world feet from a native token update |
+| kars3dTarget | userId, tokenId, on boolean |
+| kars3dCombat | action create/update/delete, combatId, round, turn |
+| kars3dDoor | doorId and open boolean when a visible leaf changes |
+| kars3dExploration | states keyed by group, 0 concealed, 1 remembered, 2 bright |
+
+Token flags in the module namespace include miniature {asset,scale,yaw,base}, directional cover and flank by attacker ID, committed areas, current turn budget and interruption markers. Use registerAssets(pack,entries) with a local GLB and set miniature.asset to pack:key. Distinct instances share source model geometry and textures. Do not edit transient travel or answer records from other modules.
+
+The worker builds a spatial index from a snapshot and reuses unchanged observer queries. A leaf-only revision updates dynamic edges and invalidates intersecting sightlines. Replies are accepted only for the current request. A browser denying worker startup uses local computation. api.performance() returns aggregate counters without camera coordinates. api.diagnostics() remains available locally and includes camera state. Use the performance report for sharing.

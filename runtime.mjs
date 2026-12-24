@@ -1,3 +1,6 @@
+import {leavesOnly} from './queries.mjs'
+import {tools} from './tools.mjs'
+import {movement,stats,cached,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
@@ -9,7 +12,7 @@ import * as spatial from './spatial.mjs'
 import {paint} from './ring.mjs'
 import {melee,guides} from './melee.mjs'
 import {templates} from './area.mjs'
-let area,map,loaded,walk,combatSpace,hints
+let kit,area,map,loaded,walk,combatSpace,hints
 function basis(){return recipe.coordinates(canvas.dimensions.sceneRect,canvas.grid,map.origin)}
 function body(t){
  const width=t.document.width*canvas.grid.distance
@@ -19,7 +22,8 @@ const supported=()=>game.version==='14.371' && game.system?.id==='pf2e' && game.
 const sceneOK=()=>supported()&&canvas.ready&&canvas.scene.getFlag('kars-3d-support','scene')?.version===1&&canvas.grid.isGridless
 let root,v,down,hover,queued=false,visible=false,loading,pinned,alt=false
 const labels=new Map()
-const allowed=t=>!!(t?.actor&&t.isVisible&&!t.document.hidden&&(t.isOwner||!t.actor.hasCondition?.("undetected")&&!t.actor.hasCondition?.("unnoticed")))
+const allowed=t=>native(t)&&detectedByUser(t)
+const native=t=>!!(t?.actor&&(game.user.isGM||t.isVisible&&!t.document.hidden)&&(t.isOwner||!t.actor.hasCondition?.("undetected")&&!t.actor.hasCondition?.("unnoticed")))
 const controlled=()=>canvas.tokens.controlled.filter(allowed)
 const one=arr=>arr.length===1?arr[0]:null
 const selected=()=>one(controlled())
@@ -62,29 +66,35 @@ function refresh(){if(editing)return
  requestAnimationFrame(()=>{queued=false;if(visible&&sceneOK())sync()})
 }
 const observations=new Map()
-function perspective(a,b){
- if(!a||a===b||!a.actor.isOfType('creature')||!b.actor.isOfType('creature'))return null
- const others=canvas.tokens.placeables.filter(t=>allowed(t)&&t!==a&&t!==b).map(body)
+function recordFor(a,b){
+ if(cached(a,b))return cached(a,b)
+ const others=canvas.tokens.placeables.filter(t=>native(t)&&!t.document.hidden&&t!==a&&t!==b).map(body)
  const from=body(a),to=body(b)
  const key=JSON.stringify([a.id,b.id,from,to,others,map.revision])
  if(!observations.has(key)){
   if(observations.size>100)observations.clear()
-  observations.set(key,spatial.observe(from,to,walk.clear,others))
+  observations.set(key,spatial.observe(from,to,walk.geometry().clear.bundle(from,to),others))
  }
- const record=observations.get(key)
+ return observations.get(key)
+}
+function perspective(a,b){
+ if(!a||a===b||!a.actor.isOfType('creature')||!b.actor.isOfType('creature'))return null
+ const record=recordFor(a,b)
  const reverse=game.user.isGM||a.isOwner&&b.isOwner
  const state=b.actor.hasCondition('undetected')?'Undetected':b.actor.hasCondition('hidden')?'Hidden':record.sees?'':'Unseen'
  const flank=a.isFlanking(b)
- return {cover:record.cover,state,flank,reverse:reverse?walk.clear(spatial.center(to),spatial.center(from),true):null,ruling:b.document.getFlag(recipe.id,'flank')?.[a.id]}
+ const rulingCover=b.document.getFlag(recipe.id,'cover')?.[a.id]
+ return {record,rulingCover,cover:rulingCover??record.cover,state,flank,reverse:reverse?recordFor(b,a).sees:null,ruling:b.document.getFlag(recipe.id,'flank')?.[a.id]}
 }
 let seenDoors=''
 function hiddenOpenings(){
  if(game.user.isGM||!map.doors.some(d=>d.secret))return []
- const eyes=canvas.tokens.placeables.filter(t=>allowed(t)&&t.isOwner).map(body)
+ const eyes=canvas.tokens.placeables.filter(t=>native(t)&&t.isOwner).map(body)
  return map.doors.filter(d=>hiddenDoor(map,d,eyes,game.user.id)).map(d=>d.opening)
 }
 function sync(){if(editing)return
  if(!game.user.isGM&&hiddenOpenings().join(',')!==seenDoors){loaded=canvas.scene.id+':visibility';start();return}
+ vision({map,v,native,body,clear:walk.clear,refresh})
  area.prune()
  const a=selected(), b=target(),list=new Map()
  combatSpace.update(canvas.tokens.placeables)
@@ -92,7 +102,7 @@ function sync(){if(editing)return
  for(const t of canvas.tokens.placeables.filter(allowed)){
   const id=t.id,team=t.actor.type==='npc'?2:t.isOwner?0:1
   const shape=body(t)
-  list.set(id,{team,diameter:shape.radius*2,height:shape.height,point:shape})
+  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model:t.document.getFlag(recipe.id,"miniature"),pose:t.actor.hasCondition?.("prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
    const el=document.createElement('div')
    el.className='pawn-label';root.append(el);labels.set(id,el)
@@ -100,7 +110,9 @@ function sync(){if(editing)return
   const el=labels.get(id),isTarget=game.user.targets.has(t)
   el.classList.toggle('selected',sel.has(id));el.classList.toggle('targeted',isTarget)
   if(id===pinned&&!t.isOwner)pinned=null
+  el.classList.toggle('pinned',id===pinned)
   if(id===pinned||id===hover?.id||alt)paint(el,t,a,body,id===pinned,perspective(a,t))
+  else if(el.childElementCount)el.replaceChildren()
  }
  for(const [id,el] of labels)if(!list.has(id)){el.remove();labels.delete(id)}
  v.sync(list,sel)
@@ -171,10 +183,12 @@ async function mount(){
  board.after(root)
 
  v=await import('./view.js')
- hints=guides({v,body,allowed})
- combatSpace=melee({body,allowed,clear:(a,b)=>walk.clear(a,b)})
- walk=(await import('./walk.mjs')).walking({root,v,selected,allowed,body,basis,levelAt,refresh})
- area=templates({root,v,body,allowed,selected,walk,refresh})
+ const playing=t=>allowed(t)&&!t.document.hidden
+ hints=guides({v,body,allowed:playing})
+ combatSpace=melee({body,allowed:playing,clear:(a,b)=>walk.clear(a,b)})
+ walk=(await import('./walk.mjs')).walking({root,v,selected,allowed:playing,body,basis,levelAt,refresh})
+ area=templates({root,v,body,allowed:playing,selected,walk,refresh})
+ kit=tools({v,root,body,pick,basis,levelAt,getMap:()=>map,walk,area,allowed})
  for(const event of ['drop','pointermove','pointerdown','pointerup','dblclick']){
   root.addEventListener(event,e=>{
    if(!editing||e.button===1||e.buttons===4)return
@@ -243,15 +257,22 @@ async function start(){if(editing)return
   const key=canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision
   const wasLoaded=loaded?.split(":")[0]===canvas.scene.id
   if(key!==loaded){
-     map=recipe.snapshot(canvas.scene)
+     const prior=wasLoaded?map:null
+     map=recipe.snapshot(canvas.scene);observations.clear()
     const concealed=hiddenOpenings()
+    const dynamic=prior&&leavesOnly(prior,map)&&seenDoors===concealed.join(',')
+    if(!dynamic)resetVision(!wasLoaded)
     seenDoors=concealed.join(',')
     const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
-    v.refreshDraft({...map,objects,native:true},loaded?.split(':')[0]===canvas.scene.id)
+    if(!dynamic)v.refreshDraft({...map,objects,native:true},loaded?.split(':')[0]===canvas.scene.id)
     v.doors(map.doors.filter(d=>!concealed.includes(d.opening)).map(d=>({...d,tip:d.open?d.swung:d.closed})))
     v.teamBases(true)
-    hints.clear();walk.load(map)
+    hints.clear();walk.load(map,dynamic)
     loaded=key
+    if(prior)for(const d of map.doors){
+     const old=prior.doors.find(o=>o.id===d.id)
+     if(old&&old.open!==d.open&&!concealed.includes(d.opening))signal('Door',{doorId:d.id,open:d.open})
+    }
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
   if(linked())v.floor(v.upstairs(canvas.level.elevation.bottom))
@@ -266,11 +287,17 @@ async function start(){if(editing)return
  }catch(e){stop();console.error('KARS',e);ui.notifications.error('Kars 3D failed to load. Native board restored.')}
 }
 function stop(){if(editing)v?.roof(true,false);editing=false;if(root)delete root.dataset.editing;
- area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
+ kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
 Hooks.once('init',()=>{
  const id=recipe.id
+ for(const [key,name,value,range] of [
+  ['aa','3D antialiasing (reload)',true],['shadows','3D shadows',true],
+  ['resolution','3D resolution (%)',100,{min:40,max:100,step:5}],
+  ['distance','3D draw distance (ft)',900,{min:160,max:1500,step:20}],
+  ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
+ ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>v?.quality()})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
  game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>on?start():stop()})
@@ -278,6 +305,7 @@ Hooks.once('init',()=>{
   name:'Cancel active 3D interaction',editable:[{key:'Escape'}],
   precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
   onDown:()=>{
+   if(visible&&kit?.active){kit.cancel();return true}
    if(!visible||!area.active&&!walk.active()&&!pinned)return false
    area.cancel();walk.cancel();pinned=null;refresh()
    return true
@@ -317,12 +345,23 @@ Hooks.once('init',()=>{
    onUp:()=>visible||switching
   })
  }
+ bind('Configure miniature','KeyM',async()=>{const {configure}=await import('./models.mjs');configure(selected())})
+ bind('3D ruler','KeyD',()=>kit.toggle())
+ bind('Preview selected token sight','KeyV',()=>{previewVision();refresh()})
+ bind('Room exploration','KeyX',()=>controlRooms(map))
+ bind('Export 3D performance report','KeyJ',()=>{
+  const a=document.createElement('a')
+  a.download='kars-performance.json'
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({...v.report(),queries:stats(),routes:walk?.routeStats()},null,2)],{type:'application/json'}))
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ })
+ bind('Retarget or remove committed areas','KeyZ',()=>area.manage())
  bind('Place 3D area','KeyA',()=>area.begin())
  bind('Toggle roof','KeyR',()=>v.toggleRoof())
  bind('Toggle balanced resolution','KeyB',()=>v.toggleScale())
 })
 Hooks.once('ready',()=>{if(!supported())return
- game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
+ game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
  if(sceneOK()&&!visible)start()
 })
 Hooks.on('canvasReady',()=>{if(game.ready&&sceneOK())start()})
@@ -376,3 +415,18 @@ const authoring={
  project:p=>v.project(p.x,p.y,p.z),overlay:fn=>v.onOverlay(fn),
  close:async()=>{if(editing){const id=canvas.scene?.id;v.roof(true,false);stop();loaded=id+':draft';await start()}}
 }
+
+function signal(kind,details={}){
+ if(visible&&!editing&&sceneOK())Hooks.callAll('kars3d'+kind,{sceneId:canvas.scene.id,...details})
+}
+Hooks.on('targetToken',(user,t,on)=>{if(allowed(t))signal('Target',{userId:user.id,tokenId:t.id,on})})
+Hooks.on('moveToken',(doc,move)=>{
+ if(visible&&!editing&&doc.parent===canvas.scene)movement(doc,move,basis(),body,refresh)
+})
+Hooks.on('updateToken',(doc,changes)=>{
+ if(canvas.scene!==doc.parent||!visible||editing||!allowed(doc.object))return
+ if(['x','y','elevation','level'].some(k=>Object.hasOwn(changes,k)))signal('Move',{tokenId:doc.id,point:body(doc.object)})
+})
+for(const action of ['create','update','delete'])Hooks.on(action+'Combat',combat=>{
+ if(combat.scene?.id===canvas.scene?.id)signal('Combat',{action,combatId:combat.id,round:combat.round,turn:combat.turn})
+})

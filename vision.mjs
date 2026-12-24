@@ -1,0 +1,147 @@
+import {tracking,reached} from './tracking.mjs'
+import {scheduler} from './queries.mjs'
+import {knowledge} from './exploration.mjs'
+import {roomAt} from './rooms.mjs'
+import {id} from './scene.mjs'
+let asPlayer=false,runner,records
+export function stats(){return {...runner?.stats}}
+export function cached(a,b){return records?.get(a.id+':'+b.id)}
+export function previewVision(){if(game.user.isGM){asPlayer=!asPlayer;resetVision();ui.notifications.info(asPlayer?'Previewing selected token vision':'GM view')}}
+const saves=new Map()
+function persist(user,store,next){
+ const state=saves.get(store)??{}
+ state.next=next;saves.set(store,state)
+ if(state.saving)return
+ state.saving=true
+ ;(async()=>{
+  try{
+   while(state.next){
+    const payload=state.next
+    state.next=null;state.current=payload
+    await user.setFlag(id,store,payload)
+   }
+  }catch{ui.notifications.warn('Could not save room exploration.')}
+  finally{saves.delete(store)}
+ })()
+}
+let last,states=new Map(),detected=null
+const checkpoints=new Map()
+export function movement(doc,move,basis,body,refresh){
+ const t=doc.object
+ if(!t||!move.passed?.waypoints?.length||!checkpoints.has(t.id))return
+ const entry=checkpoints.get(t.id),shape=body(t)
+ const center=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
+ const path=move.passed.waypoints.map(q=>({...shape,...basis.fromBoard(q.x+center.x,q.y+center.y,q.elevation),explicit:q.explicit}))
+ entry.path=path;entry.moving=true
+ const done=()=>{if(entry.path===path&&t.document.parent===canvas.scene){
+  entry.moving=false;reached(entry,body(t),true);entry.path=null;refresh()
+ }}
+ queueMicrotask(()=>Promise.resolve(t.movementAnimationPromise).then(done,done))
+}
+function sample(t,body){
+ const now=body(t)
+ let entry=checkpoints.get(t.id)
+ if(!entry||entry.point.radius!==now.radius||entry.point.height!==now.height){
+  entry=tracking(now);checkpoints.set(t.id,entry)
+ }else if(entry.moving)reached(entry,now)
+ else if(Math.hypot(now.x-entry.last.x,now.y-entry.last.y,now.z-entry.last.z)>.001){
+  // A direct GM placement or document correction is not traversed space.
+  entry=tracking(now);checkpoints.set(t.id,entry)
+ }
+ return entry.point
+}
+export function resetVision(terminate=true){
+ checkpoints.clear()
+ if(terminate)runner?.reset();records=null;last=null;states=new Map();detected=null}
+export function lit(map,p){
+ return (states.get(roomAt(map,p))??2)===2
+}
+export function detectedByUser(t){return !detected||detected.has(t.id)}
+export function vision({map,v,native,body,clear,refresh}){
+ if(!map.rooms?.some(r=>!r.orphan)||game.user.isGM&&!asPlayer){
+  if(last!==map){resetVision();last=map;v.exploration(null)}
+  return
+ }
+ const scene=canvas.scene,uid=game.user.id
+ const all=canvas.tokens.placeables.filter(t=>native(t)&&(!asPlayer||!t.document.hidden)),own=all.filter(t=>asPlayer?t.controlled:t.isOwner)
+ const selection=own.filter(t=>t.controlled)
+ const observers=selection.length?selection:own
+ const settings=scene.getFlag(id,'exploration')?.[uid]??{}
+ const bodies=new Map(all.map(t=>[t.id,sample(t,body,refresh)]))
+ const counts=new Map(all.map(t=>[t.id,checkpoints.get(t.id).count]))
+ const key=JSON.stringify([scene.id,map.revision,all.map(t=>[t.id,t.isOwner,t.controlled,bodies.get(t.id),counts.get(t.id),checkpoints.get(t.id).serial]),settings])
+ if(last===key)return
+ runner??=scheduler(refresh)
+
+ const pairs=observers.flatMap(a=>all.filter(t=>a!==t).map(t=>[a.id,t.id]))
+ const trail=new Map(own.map(t=>[t.id,checkpoints.get(t.id).trail.slice(0,-1)]))
+ const ready=runner.request(map,clear,key,{bodies,own:own.map(t=>t.id),pairs,counts,trail})
+ if(!ready){
+  records=null
+  if(last==null){
+   states=new Map(map.rooms.filter(r=>!r.orphan).map(r=>[r.group,0]))
+   detected=new Set(own.map(t=>t.id))
+   v.exploration(map,states)
+  }
+  return
+ }
+ for(const e of checkpoints.values())e.trail=[]
+ records=ready.records
+ const store='rooms.'+scene.id
+ const prior=saves.get(store)?.next??saves.get(store)?.current??game.user.getFlag(id,store)??{}
+ const memory=(prior.epoch??null)===(settings.epoch??null)?structuredClone(prior):{}
+ for(const [room,nonce] of Object.entries(settings.reset??{})){
+  if(memory.reset?.[room]===nonce)continue
+  memory.rooms=memory.rooms?.filter(r=>r!==room)
+  for(const [token,list] of Object.entries(memory.tokens??{}))memory.tokens[token]=list.filter(r=>r!==room)
+ }
+ // Transfer only the discoveries of this specific placed token.
+ for(const t of own){
+  const priorTokens=memory.tokens??={}
+  const rooms=new Set(priorTokens[t.id])
+  for(const group of ready.history.get(t.id)??[])if(settings.policy?.[group]!=='hide')rooms.add(group)
+  for(const u of game.users){
+   if(u.isGM||u.id===uid)continue
+   const past=u.getFlag(id,store)
+   for(const room of past?.tokens?.[t.id]??[]){
+    if((past.stamp?.[room]??0)>Math.max(settings.reset?.[room]??0,settings.epoch??0))rooms.add(room)
+   }
+  }
+  priorTokens[t.id]=[...rooms]
+ }
+ const result=knowledge(map,own.map(t=>[t.id,bodies.get(t.id)]),clear,memory,settings.policy,ready.discoveries)
+ last=key;states=result.states
+ detected=new Set(all.filter(t=>own.includes(t)||lit(map,bodies.get(t.id))&&observers.some(a=>cached(a,t)?.sees)).map(t=>t.id))
+ for(const t of [...game.user.targets])if(!detected.has(t.id))t.setTarget(false,{releaseOthers:false})
+ v.exploration(map,states)
+ const stamp={...memory.stamp}
+ for(const [room,state] of states)if(state===2&&(stamp[room]??0)<=Math.max(settings.epoch??0,settings.reset?.[room]??0))stamp[room]=Date.now()
+ const next={...result.memory,stamp,epoch:settings.epoch??null,reset:settings.reset??{}}
+ if(!asPlayer&&JSON.stringify(prior)!==JSON.stringify(next)){
+  persist(game.user,store,next)
+ }
+ Hooks.callAll('kars3dExploration',{sceneId:scene.id,states:Object.fromEntries(states)})
+}
+export async function controlRooms(map){
+ if(!game.user.isGM)return
+ const rooms=[...new Map(map.rooms?.filter(r=>!r.orphan).map(r=>[r.group,r.name||r.group])).entries()]
+ if(!rooms.length)return ui.notifications.info('This scene has no published rooms.')
+ const users=game.users.filter(u=>!u.isGM)
+ const options=items=>items.map((label,i)=>new Option(label,String(i)).outerHTML).join('')
+ const result=await foundry.applications.api.DialogV2.prompt({window:{title:'Room exploration'},content:
+  '<label>Observer <select name="user"><option value="-1">All players</option>'+options(users.map(u=>u.name))+'</select></label>'+
+  '<label>Volume <select name="room"><option value="-1">Whole map</option>'+options(rooms.map(r=>r[1]))+'</select></label>'+
+  '<select name="mode"><option value="reveal">Reveal</option><option value="hide">Force shroud</option><option value="auto">Clear override</option><option value="reset">Reset exploration</option></select>',
+  ok:{label:'Apply',callback:(e,b)=>Object.fromEntries(new FormData(b.form))},rejectClose:false})
+ if(!result)return
+ const changes={}
+ for(const u of users.filter((u,i)=>result.user==='-1'||i===Number(result.user))){
+  const prefix='flags.'+id+'.exploration.'+u.id+'.'
+  if(result.mode==='reset'&&result.room==='-1')changes[prefix+'epoch']=Date.now()
+  for(const [group] of rooms.filter((r,i)=>result.room==='-1'||i===Number(result.room))){
+   changes[prefix+'policy.'+group]=result.mode
+   if(result.mode==='reset')changes[prefix+'reset.'+group]=Date.now()
+  }
+ }
+ if(Object.keys(changes).length)await canvas.scene.update(changes)
+}

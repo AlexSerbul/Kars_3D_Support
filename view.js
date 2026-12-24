@@ -1,10 +1,14 @@
+import {dress,release,assetStats} from './models.mjs'
+import {tickRooms,known,shroud,maskFloor,shade} from './shroud.mjs'
 import {footprint} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
 import {makeRoof} from './roofs.js'
 import {railRuns} from './rails.js'
 import * as T from './three.module.js'
 import {OrbitControls} from './orbit.js'
-const V=T.Vector3, renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'})
+const setting=(k,d)=>globalThis.game?.settings?.get('kars-3d-support',k)??d
+const intervals=[],costs=[]
+const V=T.Vector3, renderer=new T.WebGLRenderer({antialias:setting('aa',true),powerPreference:'high-performance'})
 const canvas=renderer.domElement
 document.querySelector('#kars3d').append(canvas)
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(48,1,.2,900),controls=new OrbitControls(cam,canvas)
@@ -14,6 +18,7 @@ controls.mouseButtons={LEFT:null,MIDDLE:T.MOUSE.ROTATE,RIGHT:T.MOUSE.PAN}
 controls.zoomSpeed=Math.log(.88)/Math.log(.95)
 controls.screenSpacePanning=false
 // OrbitControls has no damping. A static scene needs no frame loop.
+let priorFrame=-Infinity
 let pending=false,last=-Infinity,moving=false,settle,again=false
 export function frames(){return renderer.info.render.frame}
 export function invalidate(){
@@ -23,34 +28,46 @@ export function invalidate(){
 }
 function draw(time){
   if(document.hidden){pending=false;return}
-  const interval=1000/30; if(time-last<interval-1){requestAnimationFrame(draw);return}
+  const interval=1000/setting('fps',30); if(time-last<interval-1){requestAnimationFrame(draw);return}
   last=Math.max(time-interval*.48,last+interval)
   again=false
   if(turnMarker.visible)turnMarker.rotation.y=time*.0014
+  const start=performance.now()
   render()
+  if(time-priorFrame<500){
+   intervals.push(time-priorFrame);costs.push(performance.now()-start)
+   if(intervals.length>180){intervals.shift();costs.shift()}
+  }
+  priorFrame=time
   pending=false
   if(turnMarker.visible||again)invalidate()
 }
-controls.addEventListener('change',()=>{
+controls.addEventListener('change',motion)
+function motion(){
  invalidate()
  if(full)return
  if(!moving){moving=true;resize()}
  clearTimeout(settle)
- settle=setTimeout(()=>{moving=false;resize()},180)
-})
+ settle=setTimeout(()=>{moving=false;resize();dirtyShadows()},220)
+}
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',invalidate)
 let full=false;export function toggleScale(){full=!full;resize();return full}
-function resize(){controls.rotateSpeed=innerHeight*.23/360;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();const ratio=full?1:Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight)))
+function resize(){controls.rotateSpeed=innerHeight*.23/360;cam.far=setting("distance",900);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();const ratio=full?1:setting("resolution",100)/100*Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight)))
  if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio)
  if(canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))renderer.setSize(innerWidth,innerHeight);invalidate()}
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 scene.add(new T.HemisphereLight(0xfff4e4,0x9593ad,1.45))
-renderer.shadowMap.enabled=true
+renderer.shadowMap.enabled=setting("shadows",true)
 renderer.shadowMap.type=T.PCFShadowMap
 renderer.shadowMap.autoUpdate=false
-function dirtyShadows(){renderer.shadowMap.needsUpdate=true}
+let shadowStamp=-Infinity
+function dirtyShadows(animated=false){
+ const now=performance.now()
+ if(animated&&moving&&now-shadowStamp<100)return
+ shadowStamp=now;renderer.shadowMap.needsUpdate=true
+}
 let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=true
 sun.shadow.mapSize.set(2048,2048)
 sun.shadow.bias=-.00018
@@ -521,7 +538,12 @@ export function build(a,qa,retainCamera=false){
 }
 export function upstairs(y){return y>=upperY-.0005}
 function updateLevel(p){p.visible=!levels[1].userData.cutaway||!upstairs(p.position.y)}
+export function exploration(source,states){
+ shroud(scene,source,states)
+ maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
+}
 export function floor(up){
+ maskFloor(up,upperY)
  invalidate()
 
  cutaway(levels[1],!up)
@@ -546,17 +568,44 @@ export function teamBases(all,id){
  for(const p of pawns.values())colorBase(p)
  invalidate()
  }
+const reveals=new Map()
+function revealPawns(now){
+ for(const [pawn,start] of reveals){
+  const progress=Math.min(1,Math.max(0,(now-start)/1000))
+  const alpha=progress*progress*(3-2*progress)
+  for(const part of pawn.children.slice(0,3)){
+   part.material.transparent=progress<1
+   part.material.opacity=alpha
+  }
+  // The GLB is shared between instances, so fade a private group by
+  // substituting per-instance materials only during this transition.
+  const model=pawn.children.find(m=>m.userData.figure)
+  model?.traverse(m=>{
+   if(!m.isMesh)return
+   if(progress<1){
+    if(!m.userData.normal){
+     m.userData.normal=m.material;m.material=m.material.clone();m.material.transparent=true
+    }
+    m.material.opacity=alpha
+   }else if(m.userData.normal){
+    m.material.dispose();m.material=m.userData.normal;delete m.userData.normal
+   }
+  })
+  if(progress>=1||!pawn.parent)reveals.delete(pawn)
+  else again=true
+ }
+}
 export function sync(list,selected){
  invalidate()
  for(let [id,p] of pawns)if(!list.has(id)){
   dirtyShadows();scene.remove(p)
-  p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
+  release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
   pawns.delete(id)
  }
  for(let [id,t] of list){
  let p=pawns.get(id)
  if(p&&(p.userData.height!==t.height||p.userData.diameter!==t.diameter||p.userData.team!==t.team)){
-   p.removeFromParent();p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
+   p.removeFromParent();release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
    p=null
  }
  if(!p){
@@ -564,13 +613,17 @@ export function sync(list,selected){
  for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
  let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xfff5d9}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
- scene.add(p);pawns.set(id,p)}
+ scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,performance.now())}
  if(p.userData.team!==t.team||!p.userData.ready){
    p.userData.id=id
    p.userData.team=t.team
    colorBase(p)
  }
- if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready)dirtyShadows()
+ if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready){
+   if(p.userData.ready)motion()
+   dirtyShadows(p.userData.ready)
+ }
+ dress(p,t,()=>{dirtyShadows();invalidate()})
  p.userData.ready=true
  p.position.set(t.point.x,t.point.y,-t.point.z);updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
  }}
@@ -600,7 +653,7 @@ export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clien
 export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).position.clone().sub(controls.target);cam.position.add(delta);controls.target.add(delta);controls.update();invalidate()}
 const overlays=new Set()
 export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
-export function render(){stepCamera();controls.update();updateReveal();ceiling();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
+export function render(){if(tickRooms(performance.now()))again=true;revealPawns(performance.now());stepCamera();controls.update();updateReveal();ceiling();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
 
 function treadHit(ray,t,hit){
  if(!t.angle)return ray.intersectBox(t.bounds,hit)
@@ -613,6 +666,10 @@ function treadHit(ray,t,hit){
 }
 export function walkPoint(e,y,options){return groundPoint(e,y,true,options)}
 export function groundPoint(e,y,walking=false,{preferStairs=e.shiftKey}={}){
+  const p=hitPoint(e,y,walking,preferStairs)
+  return p&&known(p)?p:null
+}
+function hitPoint(e,y,walking,preferStairs){
   const ray=new T.Raycaster()
   ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
   const hits=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway&&(!walking||!m.userData.noWalk)),false).filter(h=>h.object.userData.terrain||h.face.normal.y>.99)
@@ -724,12 +781,12 @@ for(const s of [-.5,.5])shell.push(s,-.5,0,s,.5,0)
 const cage=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(shell,3))
 export function outline(id,color){
  const p=pawns.get(id)
- let lines=p.children[4]
+ let lines=p.userData.outline
  if(color===null){if(lines)lines.visible=false;return}
  if(!lines){
   lines=new T.LineSegments(cage,new T.LineBasicMaterial({depthTest:false,transparent:true,depthWrite:false}))
   lines.scale.set(miniDiameter(p.userData),p.userData.height,miniDiameter(p.userData))
-  lines.position.y=p.userData.height/2;lines.renderOrder=9;p.add(lines)
+  lines.position.y=p.userData.height/2;lines.renderOrder=9;p.add(lines);p.userData.outline=lines
  }
  lines.visible=true;lines.material.color.set(color)
  lines.onBeforeRender=()=>{lines.rotation.y=Math.atan2(cam.position.x-p.position.x,cam.position.z-p.position.z)}
@@ -804,6 +861,7 @@ function applyReveal(mesh){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true
   mat.onBeforeCompile=shader=>{
+   shade(shader)
    shader.uniforms.karsMini={value:mini}
    shader.fragmentShader='uniform vec4 karsMini;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
     #include <clipping_planes_fragment>
@@ -843,8 +901,17 @@ export function focusAt(p){
  const d=new V(p.x,p.y,-p.z).sub(controls.target)
  controls.target.add(d);cam.position.add(d);controls.update();invalidate()
 }
+export function quality(){full=false;resize();renderer.shadowMap.enabled=setting('shadows',true);dirtyShadows();invalidate()}
+export function report(){
+ const avg=xs=>xs.reduce((a,b)=>a+b,0)/Math.max(1,xs.length)
+ return {samples:intervals.length,fps:intervals.length?1000/avg(intervals):null,frameMs:avg(intervals),
+  p95Ms:[...intervals].sort((a,b)=>a-b)[Math.ceil(.95*intervals.length)-1]??null,cpuMs:avg(costs),
+  heapBytes:performance.memory?.usedJSHeapSize??null,geometry:renderer.info.memory.geometries,textures:renderer.info.memory.textures,
+  calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,assets:assetStats(),cap:setting('fps',30),
+  shadows:renderer.shadowMap.enabled,aa:renderer.getContext().getContextAttributes()?.antialias,ratio:renderer.getPixelRatio()}
+}
 export function diagnostics(){
- return {pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
+ return {assets:assetStats(),pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
   upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
   hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
   camera:cam.position.toArray(),focus:controls.target.toArray()}

@@ -51,13 +51,15 @@ export function reactions({root,body,allowed,clear}){
      const b=document.createElement('button')
      b.textContent=label
      b.onclick=async()=>{
+      if(other.document.getFlag(id,'answer')===pending.key||pending.expires<Date.now())return
+      for(const btn of el.querySelectorAll('button'))btn.disabled=true
       if(t.document.getFlag(id,'interrupt')?.key!==pending.key)return
       const data={['flags.'+id+'.answer']:pending.key}
       if(label==='Use reaction'&&ready(other)){
        data['flags.'+id+'.budget']={...budget(other),reaction:false}
        other.actor.sheet.render(true,{token:other.document})
       }
-      await other.document.update(data)
+      try{await other.document.update(data)}catch{for(const btn of el.querySelectorAll('button'))btn.disabled=false;ui.notifications.warn('Reaction not saved. Try again.')}
      }
      el.append(b)
     }
@@ -77,7 +79,7 @@ export function reactions({root,body,allowed,clear}){
   await t.document.setFlag(id,'interrupt',pending)
   try{
    while(!unknown(t)&&reactors.some(r=>allowed(r)&&ready(r)&&r.document.getFlag(id,'answer')!==key)){
-    if(!game.combat?.started||game.combat.id!==pending.combat||root.hidden||Date.now()>pending.expires||t.document.getFlag(id,'interrupt')?.key!==key)return false
+    if(!game.socket.connected||!game.combat?.started||game.combat.id!==pending.combat||root.hidden||Date.now()>pending.expires||t.document.getFlag(id,'interrupt')?.key!==key)return false
     await new Promise(resolve=>setTimeout(resolve,120))
    }
    return !!t.actor.canAct&&length(body(t),group.p)<.15&&!game.paused

@@ -12,7 +12,8 @@ export function portalGraph(map){
  const resolve=id=>id==='outside'?id:map.rooms?.find(r=>!r.orphan&&r.id===id)?.group
  return (map.portals??[]).filter(p=>!p.orphan&&!p.disabled).map(p=>{
   const from=resolve(p.fromOverride??p.from),to=resolve(p.toOverride??p.to)
-  const closed=p.opening&&map.doors.some(d=>d.opening===p.opening&&!d.open)
+  const leaves=p.opening?map.doors.filter(d=>d.opening===p.opening):[]
+  const closed=leaves.length>0&&leaves.every(d=>!d.open)
   return {id:p.id,from,to,ambiguous:!from||!to||from===to,transmitsLight:!closed,window:!!p.window}
  })
 }
