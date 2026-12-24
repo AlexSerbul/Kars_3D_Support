@@ -306,6 +306,18 @@ function stop(){restoreStage();if(editing)v?.roof(true,false);editing=false;if(r
  v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
+// The core setting redraws an already-ready canvas. Apply it during
+// initialization only, when the next scene is known but not yet drawn.
+// An explicitly stored value, even Foundry's own default, always wins.
+Hooks.on('canvasInit',board=>{
+ if(!supported()||board.ready||editing||!board.scene?.grid.isGridless||
+    board.scene.getFlag(recipe.id,'scene')?.version!==1||!game.settings.get(recipe.id,'enabled'))return
+ try{
+  const settings=game.settings,option=settings.settings.get('core.maxFPS')
+  if(option?.scope!=='client'||settings.storage.get('client')?.getItem(option.id)!==null)return
+  settings.set('core','maxFPS',30).catch(err=>console.warn('Kars 3D could not set the initial frame cap',err))
+ }catch(err){console.warn('Kars 3D could not read the native frame preference',err)}
+})
 Hooks.once('init',()=>{
  const id=recipe.id
  for(const [key,name,value,range] of [
