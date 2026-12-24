@@ -73,7 +73,7 @@ export function geometry(map){
   }
   return {y:r.top,poly:polygon(r),holes}
  }):[]
- const edges=[],floors=[],flights=[],bins=new Map()
+ const edges=[],floors=[],flights=[],widths=new Map(),bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){
   const value={a,b,r,base,top,type,left:Math.min(a.x,b.x)-r-eps,right:Math.max(a.x,b.x)+r+eps,front:Math.min(a.z,b.z)-r-eps,back:Math.max(a.z,b.z)+r+eps}
@@ -95,7 +95,10 @@ export function geometry(map){
    floors.push({base:o.y-(o.depth>0?o.depth:.5),y:o.y,noWalk:o.noWalk,poly:polygon(o),cuts})
    for(const cut of cuts)cut.forEach((a,i)=>edge(a,cut[(i+1)%cut.length],0,o.y,o.y+.1,'void'))
   }
-  if(o.stairs)flights.push(o.stairs.stops)
+  if(o.stairs){
+   flights.push(o.stairs.stops)
+   widths.set(o.stairs.stops,o.width??o.stairs.steps?.[0]?.depth)
+  }
   if(o.roof&&o.openings?.length)for(const {u,v,lo,hi,A,B,glass} of infill(o).strips){
    edge({x:u.x,y:lo,z:u.y},{x:v.x,y:hi,z:v.y},.5,Math.min(lo,hi),Math.max(A,B),glass?'glass':'solid')
   }
@@ -236,12 +239,46 @@ export function geometry(map){
   }
   return !others.some(t=>t.y<Math.max(a.y,b.y)+h&&t.y+t.height>Math.min(a.y,b.y)&&pointGap(t,a,b)<r+t.radius-eps)
  }
- function landings(stops,r=2.5){
+ function landings(stops,r=2.5,h=5){
   const at=(p,q,y)=>{
-   const scale=(r+.55)/flat(p,q)
-   return {x:p.x+(p.x-q.x)*scale,z:p.z+(p.z-q.z)*scale,y}
+   const point=extra=>mix({...p,y},{...q,y},-(r+.55+extra)/flat(p,q))
+   const nominal=point(0)
+   // At a stair mouth the parallel trim may still overlap a nominal
+   // landing. Extend along the flight axis until a full-size token fits.
+   if(!walk(nominal,nominal,r,h))for(let extra=.25;extra<=r;extra+=.25){
+    const next=point(extra)
+    if(Math.abs((surface(next)??Infinity)-y)<eps&&walk(next,next,r,h))return next
+   }
+   return nominal
   }
   return [at(stops[0],stops[1],Math.floor(stops[0].y)),at(stops.at(-1),stops.at(-2),stops.at(-1).y)]
+ }
+ // Only an authored stair chain can use the nominal square between
+ // wall centrelines. The approach and departure still use full walk().
+ function stairClear(a,b,stops,r,h,others){
+  if(widths.get(stops)<2*r-eps)return false
+  const top=stops.at(-1),low=Math.min(a.y,b.y),high=Math.max(a.y,b.y)+h
+  for(const e of edges){
+   if(e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
+   const gap=segmentGap(a,b,e.a,e.b)
+   if(gap>=r+e.r-eps)continue
+   if(e.type==='solid'){
+    if(gap>=r-eps)continue
+    // A riser flush with the upper landing can support the last
+    // tread. Never allow the centre to cross a wall below its top.
+    if(Math.abs(e.top-top.y)<eps&&pointGap(top,e.a,e.b)<=.55&&gap>=e.r-eps)continue
+   }
+   return false
+  }
+  for(const t of others)if(t.y<high&&t.y+t.height>low&&pointGap(t,a,b)<r+t.radius-eps)return false
+  for(const f of floors){
+   if(f.base>=high-eps||f.y<=low+eps)continue
+   for(let i=0,n=Math.max(1,Math.ceil(flat(a,b)*2));i<=n;i++){
+    const p=mix(a,b,i/n)
+    if(f.y>p.y+eps&&f.base<p.y+h-eps&&inside(p,f.poly)&&!f.cuts.some(c=>inside(p,c)))return false
+   }
+  }
+  return true
  }
  let air
  function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
@@ -263,7 +300,7 @@ export function geometry(map){
    }
    return null
   }
-  const chainFor=stops=>{const [lo,hi]=landings(stops,r);return [lo,...stops,hi]}
+  const chainFor=stops=>{const [lo,hi]=landings(stops,r,h);return [lo,...stops,hi]}
   const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.01||flights.some(stops=>stairIndex(chainFor(stops),p)!==null)
   if(!grounded(a)||!grounded(b))return null
   const valid=(x,y)=>legal(x,y)&&walk(x,y,r,h,others)
@@ -329,7 +366,7 @@ export function geometry(map){
   if((Math.abs(a.y-b.y)<=1.01||map.terrain?.samples&&terrainHeight(map.terrain,a)===a.y&&terrainHeight(map.terrain,b)===b.y)&&surface(a)===a.y&&surface(b)===b.y)return horizontal(a,b)
   for(const stops of flights){
    const first=stops[0],last=stops.at(-1)
-   const [low,high]=landings(stops,r)
+   const [low,high]=landings(stops,r,h)
    const chain=[low,...stops,high]
    function attach(p){
     const i=stairIndex(chain,p)
@@ -342,6 +379,8 @@ export function geometry(map){
    if(!left||!right)continue
    const run=chain.slice(Math.floor(Math.min(left.index,right.index))+1,Math.ceil(Math.max(left.index,right.index)))
    if(left.index>right.index)run.reverse()
+   const crossing=[left.path.at(-1),...run,right.path.at(-1)]
+   if(crossing.length>1&&crossing.some((p,i)=>i&&!stairClear(crossing[i-1],p,stops,r,h,others)))continue
    const result=[...left.path,...run,...right.path.reverse()]
    if(result.every((p,i)=>!i||legal(result[i-1],p)))return result
   }

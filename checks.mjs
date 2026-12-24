@@ -286,3 +286,43 @@ assert.ok(math.affected(stackBlast,aboveDeck,()=>true,.25))
 assert.ok(!math.affected(stackBlast,aboveDeck,ascent.clear,.25))
 assert.ok(math.affected(stackBlast,math.samples(cylinder(12,0)),ascent.clear,.25))
 console.log('PASS upper slab blocks underlying burst')
+
+{
+ const stops=Array.from({length:12},(_,i)=>p(i-5.5,(i+1)/2))
+ const wall=(x,y,X,Y)=>({kind:'Wall',points:[{x,y},{x:X,y:Y}],openings:[],y:0,rise:12})
+ const run={kind:'Stairs',width:5,stairs:{stops}},top={kind:'Floor',id:'top',y:6,points:[{x:6,y:-10},{x:20,y:-10},{x:20,y:10},{x:6,y:10}]}
+ const scene=landing()
+ scene.objects.push(run,top,wall(-7,-2.5,6,-2.5),wall(-7,2.5,6,2.5))
+ const g=geometry(scene),from=p(-12),to=p(12,6)
+ for(const step of [...stops,to]){
+  assert.ok(g.plan(from,step))
+  assert.ok(g.plan(step,from))
+ }
+ assert.equal(g.walk(p(),p(),2.5,5),false)
+ assert.equal(g.plan(from,to,5),null)
+ assert.equal(g.plan(from,to,2.5,5,[cylinder(0,3,0)]),null)
+ g.doors([{hinge:p(0,0,-3),closed:p(0,0,3),height:10}])
+ assert.equal(g.plan(from,to),null)
+ g.doors([])
+ assert.ok(g.plan(from,to))
+ for(const barrier of [wall(0,-3,0,3),wall(-5,2.4,5,2.4),{...top,y:5,points:scene.objects[0].points}]){
+  assert.equal(geometry({...scene,objects:[...scene.objects,barrier]}).plan(from,to),null)
+ }
+ run.width=4.9
+ assert.equal(geometry(scene).plan(from,to),null)
+ console.log('PASS one-square stair clearance, treads, return, doors, blockers, overhead and narrow flights')
+}
+
+{
+ const points=[{x:-8,y:-8},{x:8,y:-8},{x:8,y:8},{x:-8,y:8}]
+ const hall={objects:[{id:'deck',kind:'Floor',y:8,points},{stairs:{slab:'deck',cuts:[{west:-2,east:2,north:2,south:-2}],stops:[p(0,5),p(0,6,1)]}}],
+ rooms:[{group:'low',y:0,top:8,points},{group:'high',y:8,top:16,points}],doors:[],fixtures:[],underground:true}
+ const sees=(at,clear=geometry(hall).clear)=>[...discover(hall,at,clear,1)]
+ assert.deepEqual(sees(cylinder(0,0,0)),['low'])
+ assert.deepEqual(sees(cylinder(0,5,0)),['low','high'])
+ assert.deepEqual(sees(cylinder(0,8,0)),['high','low'])
+ assert.deepEqual(sees(cylinder(0,5,0),()=>false),['low'])
+ hall.objects[1].stairs.cuts=[]
+ assert.deepEqual(sees(cylinder(0,5,0)),['low'])
+ console.log('PASS stairwell discovery requires physical opening, elevation and clear sight')
+}

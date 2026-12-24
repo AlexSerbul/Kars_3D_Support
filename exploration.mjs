@@ -26,10 +26,49 @@ function crossing(a,b,p){
  const y=a.y+t*(b.y-a.y)
  if(t>=0&&t<=1.00001&&s>=0&&s<=1&&y>=p.y&&y<=p.y+p.height)return insideAperture(p,s,y)?t:-1
 }
+// A stairwell connects rooms only where an authored tread lies inside
+// a corresponding slab cut. Sight still needs a clear physical ray.
+function stairOpenings(map){
+ const result=[]
+ for(const {stairs:s} of map.objects??[]){
+  if(!s?.cuts?.length)continue
+  const floor=map.objects.find(o=>o.id===s.slab&&o.kind==='Floor')
+  if(!floor)continue
+  for(const c of s.cuts){
+   const points=c.points??[{x:c.west,y:c.south},{x:c.east,y:c.south},{x:c.east,y:c.north},{x:c.west,y:c.north}]
+   const aperture={rooms:[{group:true,points,y:-Infinity,top:Infinity}]}
+   for(const t of s.stops){
+    if(!roomAt(aperture,t))continue
+    const low={...t,y:floor.y-.5},high={...t,y:floor.y+.5}
+    const below=roomAt(map,low),above=roomAt(map,high)
+    if(below&&above&&below!==above)result.push({aperture,low,high,below,above,y:floor.y})
+   }
+  }
+ }
+ return result
+}
+function seeStairs(origin,found,body,eye,openings,clear){
+ for(const {aperture,low,high,below,above,y} of openings){
+  const up=origin===below,other=up?above:below
+  if((!up&&origin!==above)||found.has(other))continue
+  if(up&&eye.y<y)continue
+  const target=up?high:low
+  // On a tread the eye can already be upstairs while the feet are below.
+  const start=up?body:eye
+  if(start.y===target.y)continue
+  const k=(y-start.y)/(target.y-start.y)
+  if(k<0||k>1)continue
+  const hit={x:start.x+k*(target.x-start.x),z:start.z+k*(target.z-start.z),y}
+  if(!roomAt(aperture,hit))continue
+  if(up&&(!roomAt(aperture,body)||!roomAt(aperture,eye)||!clear(body,eye,true)))continue
+  if(clear(eye,target,true))found.add(other)
+ }
+}
 export function apertures(map){
  const index=new Map(map.portals?.map(p=>[p.id,p]))
  const list=portalGraph(map).filter(g=>!g.ambiguous&&g.transmitsLight).map(g=>({...index.get(g.id),...g}))
  Object.defineProperty(list,"courts",{value:courtOpenings(map)})
+ Object.defineProperty(list,"stairs",{value:stairOpenings(map)})
  return list
 }
 // Every eye-to-sample segment lies in the strip about the center ray.
@@ -56,6 +95,7 @@ export function discover(map,body,clear,count=5,portals=apertures(map)){
   }
  }
  for(const eye of eyes(body).slice(0,count)){
+  if(portals.stairs?.length)seeStairs(origin,found,body,eye,portals.stairs,clear)
   const usable=portals.filter(p=>!p.window||windowGap(eye,p.points,p.y,p.height)<=10+1e-7)
   for(const end of courts){
    if(found.has(end.to)||eye.y<=end.top)continue

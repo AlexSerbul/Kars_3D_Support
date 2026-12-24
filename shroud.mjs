@@ -50,11 +50,23 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  epoch=performance.now();until=0;elapsed.value=0
  if(!source){fading.clear();firstFrame=false}
  for(const [id,value] of status){
-  if(value!==2)fading.delete(id)
-  else if(states?.get(id)<2){
-   firstFrame=true
-   fading.set(id,{start:epoch,prior:states.get(id)})
+  const prior=states?.get(id)
+  // Only known surfaces can recede into memory. Unknown is an immediate
+  // cut, including reset, revocation, or removal during a transition.
+  if(!value||prior==null||!prior&&value===1){fading.delete(id);continue}
+  if(value===prior)continue
+  const prev=fading.get(id)
+  let light=Number(prior===2),black=Number(!prior)
+  if(prev){
+   // Resume from the currently mixed colour, even for a reversal
+   // during the initial black-to-visible reveal.
+   const t=Math.max(0,Math.min(1,(epoch-prev.start)/1000))
+   const remain=1-t*t*(3-2*t)
+   light+=(prev.light-light)*remain
+   black=prev.black*remain
   }
+  firstFrame=true
+  fading.set(id,{start:epoch,light,black})
  }
  for(const [id,item] of fading)if(!status.has(id)||epoch>=item.start+1000)fading.delete(id)
  else until=Math.max(until,item.start+1000)
@@ -107,7 +119,12 @@ export function shroud(scene,source,status=new Map(),width=2.5){
   const list=rooms.filter(r=>r.y<=y&&r.top>y).reverse()
   const colors=list.map(r=>{
    const transition=fading.get(r.group)
-   return transition?'rgb(255,'+Math.round((epoch-transition.start)*.255)+','+(transition.prior?128:0)+')':['#000000','#808080','#ffffff'][states.get(r.group)]
+   const state=states.get(r.group)
+   if(!transition)return ['#000000','#7fff00','#ffffff'][state]
+   // R high bit selects the goal, low bits encode the starting
+   // non-black fraction. G is elapsed time and B starts in full colour.
+   const red=(state===2?255:127)-Math.round(transition.black*95)
+   return 'rgb('+red+','+Math.round((epoch-transition.start)*.255)+','+Math.round(transition.light*255)+')'
   })
   const hidden=list.map(r=>states.get(r.group)===0)
   const boundary=ramp&&hidden.includes(true)?JSON.stringify([softness,
@@ -287,8 +304,12 @@ export function shade(shader,ground=true){
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(volumeCount>0||karsInterior){
   vec4 maskState=visibilityAt((cameraPosition-vViewPosition*mat3(viewMatrix))*vec3(1.,1.,-1.));
-  vec3 prior=maskState.b<.25?(karsInterior?vec3(.00518,.00605,.01033):vec3(.006)):vec3(dot(outgoingLight,vec3(.06,.12,.02)));
-  outgoingLight=maskState.r<.75?prior:mix(prior,outgoingLight,smoothstep(0.,1.,maskState.g+revealTime));
+  vec3 dark=karsInterior?vec3(.00518,.00605,.01033):vec3(.006);
+  vec3 grey=vec3(dot(outgoingLight,vec3(.06,.12,.02)));
+  bool lit=maskState.r>.5;
+  float black=clamp(((lit?255.:127.)-maskState.r*255.)/95.,0.,1.);
+  vec3 prior=mix(grey,outgoingLight,maskState.b)+(dark-grey)*black;
+  outgoingLight=maskState.r<.1?dark:mix(prior,lit?outgoingLight:grey,smoothstep(0.,1.,maskState.g+revealTime));
   outgoingLight=mix(outgoingLight,vec3(.00518,.00605,.01033),maskState.a);
  }
  #include <opaque_fragment>`)

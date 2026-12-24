@@ -1,8 +1,14 @@
-# Kars 3D Support 0.4.15
+# Kars 3D Support 0.4.17
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
 **Upgrading from 0.4.2 in a PF2e world?** Install and enable [Kars PF2ePlus](https://github.com/AlexSerbul/Kars_PF2ePlus) alongside Support to retain system-specific movement costs, flanking, HP, reaction prompts and spell card integration. Plus requires Pathfinder Second Edition 8 or later. Support runs independently for manual play. The scene format and editor API remain at version 1.
+
+## Changes in 0.4.17
+
+Foundry controls remain available as the protected board loads. Explored rooms gradually turn grey when sight is lost. Returning to Play rebuilds the wall cutaways used by the selected miniature.
+
+On an authored stair flight a token can use one full square between parallel wall centers. Click a tread partway up to see through a real stairwell before continuing to an unexplored landing. Solid obstructions and GM visibility restrictions still apply.
 
 ## Door state and visibility in 0.4.15
 
@@ -25,7 +31,7 @@ In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [late
 
 ## Changes in 0.4.13
 
-- The 3D board stays covered during scene loading. Use the recovery controls if loading fails.
+- During loading, the board stays black while Foundry’s sidebar, Chat and windows remain available. The board fades in over one second after the first protected frame. Reduced motion skips this fade. Use the recovery controls if loading fails.
 - Select Underground in a compatible editor to use invisible room ceilings and dark unassigned space. Assign rooms around all playable floors and define openings. GM overview and Build remain unrestricted.
 - The token ring scales down at a distance. Add to Encounter uses native permissions. Initiative and encounter start are separate actions.
 - During exploration the destination circle shows occupied space. Right-click again to redirect or press Escape to interrupt. A nearby legal stop may replace a blocked destination.
@@ -82,7 +88,7 @@ The light on the ground, walls and scenery is a visual guide. The renderer cache
 
 For a 30 FPS cap, open **Game Settings → Configure Settings** on each client. Set Foundry's **Maximum Framerate** and the module's **3D FPS cap** to 30 and save. On the first enabled 3D scene load, the module initializes Foundry’s browser-wide cap to 30 only if no value has been saved. Explicit choices, including 60, are preserved. This native preference also applies to other boards on the same browser and origin. You can change it at any time. **Skip covered 2D drawing in 3D** reduces work on boards without native token vision. Disable it if another module needs to draw the underlying board. The native ticker and document updates remain active. Frame rate depends on hardware and scene complexity.
 
-Under Configure Settings, adjust **3D fog softness (ft)** for this browser. The default is 2.5 ft on the visible side of undiscovered rooms. Set it to zero for hard edges or increase it to 5 ft. The stationary contour follows the scene. Hidden rooms retain an opaque core. The setting affects appearance only. Discovery, targeting, remembered rooms and the one-second reveal keep their existing rules.
+Under Configure Settings, adjust **3D fog softness (ft)** for this browser. The default is 2.5 ft on the visible side of undiscovered rooms. Set it to zero for hard edges or increase it to 5 ft. Explored room surfaces turn grey over one second when sight is lost. Creatures and targets lose visibility immediately, and unexplored rooms stay black. The stationary contour follows the scene. Hidden rooms retain an opaque core. The setting affects appearance only. Discovery, targeting, remembered rooms and the one-second reveal keep their existing rules.
 
 - **3D resolution (%)** sets your scale from 40 to 100, default 100. **Adaptive 3D resolution** defaults on. At 16:9, it caps the 3D buffer at 1920 × 1080 at rest and about 1066 × 600 in motion before applying your scale. Turn it off to use the chosen percentage of the viewport throughout. At 2560 × 1440, 100% gives the full viewport and 75% gives 1920 × 1080. Ctrl+Shift+B toggles the adaptive setting for this client. Native sheets, token labels and route text keep their normal resolution.
 
