@@ -1,3 +1,4 @@
+import {transit} from './transit.mjs'
 import {roomAt} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
@@ -652,7 +653,41 @@ export function reset(){controls.target.set(...home);cam.position.copy(controls.
 // The tabletop cylinder is narrower than its gameplay space. Never use
 // miniature dimensions for navigation, distance, adjacency or melee reach.
 export function miniDiameter(t){return (t.diameter||5)*3/5}
-const pawns=new Map()
+const pawns=new Map(),flights=new Map()
+export function holdFlight(id,allowed,speed){
+ const pawn=pawns.get(id)
+ if(!pawn||!allowed())return
+ const {x,y,z}=pawn.position
+ flights.set(id,{allowed,track:transit({x,y,z:-z},speed),selected:pawn.children[3].visible})
+}
+export function releaseFlight(id){
+ if(id)flights.delete(id)
+ else flights.clear()
+ invalidate()
+}
+export function flySegment(id,points){
+ flights.get(id)?.track.append(points,performance.now())
+ invalidate()
+}
+export function landed(id){return flights.get(id)?.track.done(performance.now())??true}
+function pilot(id){
+ const f=flights.get(id)
+ if(!f||f.allowed())return f
+ flights.delete(id)
+ return null
+}
+function animateFlights(now){
+ for(const [id,f] of flights){
+  const p=pawns.get(id)
+  if(!p)continue
+  if(!pilot(id)){p.visible=false;continue}
+  const q=f.track.sample(now)
+  p.position.set(q.x,q.y,-q.z);p.visible=true
+  p.children[3].visible=f.selected
+  if(turnId===id){turnMarker.position.copy(p.position);turnMarker.position.y+=.14}
+  if(!f.track.done(now)){motion();dirtyShadows(true);again=true}
+ }
+}
 const teamColors=['#22d5f4','#f3cf69','#ff594b']
 export function teamColor(team){return teamColors[team]??'#ffffff'}
 let showTeams=false,teamHover
@@ -696,7 +731,7 @@ function revealPawns(now){
 }
 export function sync(list,selected){
  invalidate()
- for(let [id,p] of pawns)if(!list.has(id)){
+ for(let [id,p] of pawns)if(!list.has(id)&&!pilot(id)){
   dirtyShadows();scene.remove(p)
   release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
   pawns.delete(id)
@@ -725,7 +760,8 @@ export function sync(list,selected){
  }
  dress(p,t,()=>{dirtyShadows();invalidate()})
  p.userData.ready=true
- p.position.set(t.point.x,t.point.y,-t.point.z);updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
+ if(!pilot(id))p.position.set(t.point.x,t.point.y,-t.point.z)
+ updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
  }}
 let highlighted
 export function highlight(id){
@@ -756,7 +792,7 @@ export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(dr
 export function render(){
  const before=performance.now()
  if(tickRooms(before))again=true
- revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
+ animateFlights(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
  renderer.render(scene,cam)
  const drawn=performance.now()
  roomFrameDrawn(before,drawn)
@@ -875,7 +911,9 @@ for(let i=0;i<3;i++){
  turnMarker.add(part)
 }
 turnMarker.visible=false;scene.add(turnMarker)
+let turnId
 export function turn(id){
+ turnId=id
  const p=pawns.get(id)
  turnMarker.visible=!!p?.visible
  if(p){

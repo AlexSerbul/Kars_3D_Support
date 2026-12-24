@@ -285,7 +285,9 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      const nativePath=waypoints(safe),doc=t.document
      const crosses=nativePath.some(p=>p.level!==doc._source.level)
      const origin=canvas.level.id,target=nativePath.at(-1)
+     const bridge=crosses&&action.mode==='fly'
      if(crosses)transferring=doc.parent
+     if(bridge)v.holdFlight(doc.id,()=>doc.parent?.tokens.get(doc.id)===doc&&doc.isOwner&&!doc.hidden&&game.socket.connected,canvas.grid.distance*1.5)
      if(!await doc.move(nativePath,{showRuler:false,autoRotate:false,animation:{movementSpeed:1.5}}))return false
      if(crosses){
       // The native move, the animation, and Foundry's auto-view change
@@ -302,6 +304,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
        if(canvas.loading||!canvas.ready)return {wait:'canvas not ready'}
        if(canvas.scene!==scene)return {abort:'scene changed'}
        if(follows&&canvas.level.id===origin)return {wait:'waiting for destination level'}
+       if(bridge&&!v.landed(doc.id))return {wait:'finishing flight animation'}
        const token=canvas.tokens.get(doc.id)
        if(!token||token.destroyed||token.document!==doc)return {wait:'waiting for miniature'}
        if(!token.isOwner||receipt&&budget(token)?.turn!==receipt.turn)return {abort:'turn or ownership changed'}
@@ -312,6 +315,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
        ui.notifications.warn('Movement stopped at level change ('+result.reason+'). Check the miniature before continuing.')
        return false
       }
+      if(bridge)v.releaseFlight(doc.id)
       t=actor=result.token
       if(!t.controlled)t.control({releaseOthers:true})
       refresh()
@@ -344,6 +348,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    }
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}
   finally{
+   v.releaseFlight(t.id)
    transferring=null
    if(previousLimit!=null&&canvas.ready&&canvas.scene===t.document.parent){
     previousLimit=null

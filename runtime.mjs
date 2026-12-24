@@ -288,7 +288,7 @@ async function start(){if(editing)return
  }catch(e){stop();console.error('KARS',e);ui.notifications.error('Kars 3D failed to load. Native board restored.')}
 }
 function stop(){if(editing)v?.roof(true,false);editing=false;if(root)delete root.dataset.editing;
- kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
+ v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
 Hooks.once('init',()=>{
@@ -426,7 +426,13 @@ function signal(kind,details={}){
 }
 Hooks.on('targetToken',(user,t,on)=>{if(allowed(t))signal('Target',{userId:user.id,tokenId:t.id,on})})
 Hooks.on('moveToken',(doc,move)=>{
- if(visible&&!editing&&doc.parent===canvas.scene)movement(doc,move,basis(),body,refresh)
+ if(!visible||editing||doc.parent!==canvas.scene)return
+ if(walk?.transfer()===doc.parent&&move.passed?.waypoints?.length){
+  const origin=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
+  const transform=basis()
+  v.flySegment(doc.id,move.passed.waypoints.map(p=>transform.fromBoard(p.x+origin.x,p.y+origin.y,p.elevation)))
+ }
+ movement(doc,move,basis(),body,refresh)
 })
 Hooks.on('updateToken',(doc,changes)=>{
  if(canvas.scene!==doc.parent||!visible||editing||!allowed(doc.object))return

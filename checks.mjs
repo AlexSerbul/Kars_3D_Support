@@ -262,3 +262,18 @@ ticks=0
 assert.equal((await settleLanding(()=>({wait:'no token'}),clock)).reason,'no token')
 assert.equal(ticks,12)
 console.log('PASS delayed native redraw, replaced token, saved endpoint, interrupted handoff, timeout')
+
+import {transit} from './transit.mjs'
+const animation=transit(p(),7.5)
+assert.deepEqual(animation.sample(100),p())
+animation.append([p(0,6)],100)
+assert.deepEqual(animation.sample(500),p(0,3))
+animation.append([p(0,21)],850)
+assert.deepEqual(animation.sample(900),p(0,6))
+animation.append([p(10,21)],2840)
+assert.deepEqual(animation.sample(2900),p(0,21))
+assert.ok(Math.abs(animation.sample(3300).x-3)<1e-8)
+assert.ok(!animation.done(4000))
+assert.deepEqual(animation.sample(4300),p(10,21))
+assert.ok(animation.done(4300))
+console.log('PASS committed flight interpolation with early native completion and delayed replacement')

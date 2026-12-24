@@ -82,7 +82,7 @@ Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configur
 
 ### Changes in 0.4.1
 
-The route planner checks the committed native waypoint and waits for the current token on the destination level before resuming a mixed route. An interrupted move is never replayed. A level handoff that cannot settle within 15 seconds stops the route. Check the token and remaining actions before continuing.
+While a controlled miniature crosses levels, its visible 3D body follows accepted Fly waypoints, even if the native token leaves the current canvas. The route planner checks the committed native waypoint and waits for the current token on the destination level before resuming a mixed route. An interrupted move is never replayed. A level handoff that cannot settle within 15 seconds stops the route. Check the token and remaining actions before continuing.
 
 Update in Foundry Setup with the world stopped. Reload all browsers. To roll back, reinstall the [0.4.0 manifest](https://github.com/AlexSerbul/Kars_3D_Support/releases/download/v0.4.0/module.json).
 
