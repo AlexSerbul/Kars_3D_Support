@@ -34,9 +34,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  const pad=document.createElement('div')
  pad.className='kars-path'
  pad.hidden=true
- pad.innerHTML='<strong></strong><button data-mode="stride">Stride</button><button data-mode="step">Step</button><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
+ pad.innerHTML='<strong></strong><button data-mode="stride">Stride</button><button data-mode="step">Step</button><button data-mode="fly" title="Ctrl + wheel adjusts altitude by 1 ft">Fly</button><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
  root.append(pad)
  const note=pad.querySelector('output')
+ let altitude=null,previewCache
+ const flySpeed=t=>t?.actor?.system.movement?.speeds?.fly?.value??0
  let map,geo,mode,actor,busy=false,legs=[],labels=[],frame,event
  const reaction=reactions({root,body,allowed,clear:(a,b)=>geo.clear(a,b)})
  const active=()=>busy||!!mode
@@ -87,7 +89,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   v.invalidate()
  }
  function cancel(){
-  share(null,null);mode=actor=event=null;legs=[]
+  share(null,null);altitude=mode=actor=event=null;legs=[]
   if(!busy)clear()
   refresh()
   note.textContent=''
@@ -108,9 +110,10 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   pad.hidden=!game.combat?.started||!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)
   if(t?.isOwner)recover(t)
   const budgetNow=t&&budget(t)
-  if(!pad.hidden)pad.querySelector('strong').textContent=(t.actor.system.movement?.speeds?.land?.value??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(3-budgetNow.actions):'')
+  if(!pad.hidden)pad.querySelector('strong').textContent=(mode==='fly'?flySpeed(t):t.actor.system.movement?.speeds?.land?.value??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(3-budgetNow.actions):'')
   for(const b of pad.querySelectorAll('button')){
    b.setAttribute('aria-pressed',String(b.dataset.mode===mode))
+   if(b.dataset.mode==='fly')b.hidden=!flySpeed(t)
    b.disabled=busy||b.dataset.mode==='cancel'&&!mode||!!mode&&b.dataset.mode!==mode&&b.dataset.mode!=='cancel'&&!legs.length
   }
  }
@@ -119,8 +122,10 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(choice==='cancel'){cancel();return}
   const t=selected()
   if(!t?.isOwner)return
-  mode=choice;actor=t;refresh()
-  note.textContent='Left-click to move · Ctrl-click for waypoint · Right-click to undo'
+  if(choice==='fly'&&!flySpeed(t))return
+  altitude=choice==='fly'?(legs.at(-1)?.path.at(-1).y??body(t).y):null
+  mode=choice;actor=t;event=null;refresh()
+  note.textContent=choice==='fly'?'Ctrl + wheel · 1 ft altitude · Ctrl-click to pin':'Left-click to move · Ctrl-click for waypoint · Right-click to undo'
   update()
  }
  pad.onclick=e=>{if(e.target.dataset.mode)choose(e.target.dataset.mode)}
@@ -134,11 +139,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(label.startsWith('Pin'))el.classList.add('pin')
   if(label.includes('◆')){
    el.classList.add('action-stop')
-   const step=label.includes('Step')
+   const step=label.includes('Step'),fly=label.includes('Fly')
    const icon=document.createElement('i')
-   icon.className='fa-solid '+(step?'fa-shoe-prints':'fa-person-walking')
+   icon.className='fa-solid '+(fly?'fa-feather-pointed':step?'fa-shoe-prints':'fa-person-walking')
    const cost=document.createElement('b');cost.textContent='◆'
-   el.replaceChildren(icon,document.createTextNode(step?'Step':'Stride'),cost,document.createTextNode(label.split('◆')[1].trim()))
+   el.replaceChildren(icon,document.createTextNode(fly?'Fly':step?'Step':'Stride'),cost,document.createTextNode(label.split('◆')[1].trim()))
   }
   el.point=p;labels.push(el);root.append(el)
  }
@@ -162,21 +167,29 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(!game.combat?.started&&mode){cancel();return}
   const unit=body(t)
   const from=legs.at(-1)?.path.at(-1)??unit
-  const dest=v.walkPoint(e,0)
+  const dest=kind==='fly'?v.plane(e,altitude??from.y):v.walkPoint(e,0)
   const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
   const speed=t.actor.system.movement?.speeds?.land?.value??0
-  const route=[from,dest,unit.radius,unit.height,others]
+  const route=[from,dest,unit.radius,unit.height,others,kind]
+  const key=JSON.stringify(route)
   let path
-  if(dest&&hover){
-   const reply=routes.request(map,geo.clear,JSON.stringify(route),{route})
+  if(dest&&previewCache?.geo===geo&&previewCache.key===key)path=previewCache.path
+  else if(dest&&hover){
+   const reply=routes.request(map,geo.clear,key,{route})
    if(!reply)return
    path=reply.path
+   previewCache={geo,key,path}
   }else if(dest)path=geo.plan(...route)
   const leg={mode:kind,path}
-  const plan=path&&(mode?actions([...legs,leg],speed):[leg])
+  // A blocker may have moved onto a pinned leg while the pointer was elsewhere.
+  if(!hover&&legs.some(l=>contactPath({...l.path[0],radius:unit.radius,height:unit.height},l.path,others)!==l.path)){
+   cancel();ui.notifications.warn('Route blocked. Choose new waypoints.');return
+  }
+  const plan=path&&(mode?actions([...legs,leg],speed,flySpeed(t)):[leg])
   clear()
   if(mode)destination(dest,unit,!!plan?.length)
-  if(!plan?.length){share(null,null);note.textContent='No valid '+kind+' route';return}
+  const height=kind==='fly'?' · ↑ '+altitude.toFixed(1)+' ft · Ctrl + wheel':''
+  if(!plan?.length){share(null,null);note.textContent='No valid '+kind+' route'+height;return}
   let feet=0
   for(const move of plan){
    for(const group of reaction.events(t,move))marker(group.p,'!'+(group.reactors.length>1?' ×'+group.reactors.length:''))
@@ -184,14 +197,23 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    line.userData.segment=true
    marks.add(line)
    feet+=pathLength(move.path)
-   if(mode)marker(move.path.at(-1),(move.mode==='step'?'⇥ Step':'➜ Stride')+' ◆  '+feet.toFixed(1)+' ft')
+   if(mode)marker(move.path.at(-1),(move.mode==='fly'?'Fly':move.mode==='step'?'⇥ Step':'➜ Stride')+' ◆  '+(move.cost??Math.ceil(feet))+' ft')
   }
-  for(const [i,l] of legs.entries())marker(l.path.at(-1),'Pin '+(i+1))
-  note.textContent=feet.toFixed(1)+' ft · '+plan.length+' action'+(plan.length===1?'':'s')
+  for(const [i,l] of legs.entries())marker(l.path.at(-1),'Pin '+(i+1)+(l.mode==='fly'?' ↑ '+l.path.at(-1).y.toFixed(1)+' ft':''))
+  note.textContent=feet.toFixed(1)+' ft · '+(mode?plan.reduce((s,p)=>s+p.cost,0)+' spent · ':'')+plan.length+' action'+(plan.length===1?'':'s')+height
   project()
   if(mode)share(t,plan)
   return {leg,plan,t}
  }
+ function wheel(e){
+  if(root.hidden||!mode||busy||!e.ctrlKey)return
+  e.preventDefault();e.stopImmediatePropagation()
+  if(mode!=='fly')return
+  altitude-=Math.sign(e.deltaY)
+  move(e)
+ }
+ // The canvas and its input handlers persist across native level changes.
+ v.surface.addEventListener('wheel',wheel,{capture:true,passive:false})
  function move(e){
   if(!mode||busy)return
   event=e
@@ -209,6 +231,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   const transform=basis(),initialGeometry=geo
   const point=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
   ghost.visible=false
+  for(const el of labels)if(el.classList.contains('pin')||el.classList.contains('action-stop'))el.remove()
+  labels=labels.filter(el=>el.isConnected)
   marker(plan.at(-1).path.at(-1),'Destination',true)
   try{
    for(const [i,action] of plan.entries()){
@@ -224,7 +248,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
     }
     const waypoints=points=>points.map(p=>{
      const q=transform.toBoard(p)
-     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),snapped:false,checkpoint:true,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
+     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),action:action.mode==='fly'?'fly':'walk',snapped:false,checkpoint:true,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
     })
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()
@@ -238,7 +262,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      const safe=contactPath(body(t),points,blockers)
      const stopped=safe!==points
      if(stopped&&!safe.length){ui.notifications.info('Movement blocked at contact.');return false}
-     if(!await t.document.move(waypoints(safe),{showRuler:false,autoRotate:false}))return false
+     if(!await t.document.move(waypoints(safe),{showRuler:false,autoRotate:false,animation:{movementSpeed:1.5}}))return false
      await t.movementAnimationPromise
      if(stopped){
       if(receipt)await t.document.unsetFlag(id,"travel")
@@ -303,7 +327,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  function click(e,t){
   if(busy)return e.button!==0||!t
   if(mode&&e.button===2){
-   if(legs.length){mode=legs.pop().mode;preview(e,mode);update()}else cancel()
+   if(legs.length){mode=legs.pop().mode;altitude=mode==='fly'?(legs.at(-1)?.path.at(-1).y??body(actor).y):null;preview(e,mode);update()}else cancel()
    return true
   }
   if(!mode&&e.button===0&&!t){

@@ -59,7 +59,7 @@ function spans(a,b,p,triangles,emit){
  }
 }
 
-export function makeRoof(objects){
+export function makeRoof(objects,collision=false){
  const panels=[],walls=[],glass=[]
  const vertex=(q,y)=>[q.x,y,-q.y]
  let count=0
@@ -93,6 +93,7 @@ export function makeRoof(objects){
   const quad=(p,q,r,s)=>out.push(...p,...q,...r,...p,...r,...s)
   quad(a,b,f,e);quad(c,d,h,g);quad(e,f,g,h);quad(a,d,c,b);quad(a,e,h,d);quad(b,c,g,f)
  }
+ if(collision)return [...panels,...walls,...glass]
  if(!count)return null
  const geometry=new T.BufferGeometry()
  geometry.setAttribute('position',new T.Float32BufferAttribute([...panels,...walls,...glass],3))

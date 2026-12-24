@@ -1,3 +1,4 @@
+import {airspace} from './flight.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {infill} from './roofs.js'
 import {railRuns} from './rails.js'
@@ -73,7 +74,7 @@ export function geometry(map){
     if(c.points)cuts.push(c.points.map(p=>({x:p.x,z:p.y,y:o.y})))
     else cuts.push([[c.west,c.south],[c.west,c.north],[c.east,c.north],[c.east,c.south]].map(([x,z])=>({x,z,y:o.y})))
    }
-   floors.push({y:o.y,noWalk:o.noWalk,poly:polygon(o),cuts})
+   floors.push({base:o.y-(o.depth>0?o.depth:.5),y:o.y,noWalk:o.noWalk,poly:polygon(o),cuts})
    for(const cut of cuts)cut.forEach((a,i)=>edge(a,cut[(i+1)%cut.length],0,o.y,o.y+.1,'void'))
   }
   if(o.stairs)flights.push(o.stairs.stops)
@@ -217,9 +218,36 @@ export function geometry(map){
   }
   return [at(stops[0],stops[1],Math.floor(stops[0].y)),at(stops.at(-1),stops.at(-2),stops.at(-1).y)]
  }
- function plan(a,b,r=2.5,h=5,others=[]){
+ let air
+ function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
+ function plan(a,b,r=2.5,h=5,others=[],mode='stride'){
+  if(mode==='fly')return flight().plan(a,b,r,h,others)
+  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.01||flights.some(stops=>stops.some(t=>length(p,t)<.09))
+  if(!grounded(a)||!grounded(b))return null
   const valid=(x,y)=>walk(x,y,r,h,others)
   function horizontal(start,end){
+   const path=search(start,end)
+   if(!path)return null
+   const result=[start]
+   for(let i=1;i<path.length;i++){
+    const a=path[i-1],b=path[i],n=Math.ceil(length(a,b))
+    let prev=a
+    for(let j=1;j<n;j++){
+     const p=mix(a,b,j/n)
+     p.y=surface(p)
+     if(p.y==null)return null
+     if(Math.abs(p.y-prev.y)>.0005){
+      if(result.at(-1)!==prev)result.push(prev)
+      result.push(p)
+     }
+     prev=p
+    }
+    if(Math.abs(b.y-prev.y)>.0005&&prev!==result.at(-1))result.push(prev)
+    result.push(b)
+   }
+   return result
+  }
+  function search(start,end){
    if(!valid(start,start)||!valid(end,end))return null
    if(valid(start,end))return [start,end]
    const open=[],best=new Map()
@@ -248,7 +276,7 @@ export function geometry(map){
      return path
     }
     for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){
-     const q={x:(Math.round(p.x/1.25)+x)*1.25,y:p.y,z:(Math.round(p.z/1.25)+z)*1.25}
+     const q={x:Math.round(p.x)+x,y:p.y,z:Math.round(p.z)+z}
      q.y=surface(q)
      if(q.y===null||flat(p,q)<eps||Math.abs(q.y-p.y)>1.01||!valid(p,q))continue
      push(q,node.g+length(p,q),node)
@@ -276,28 +304,34 @@ export function geometry(map){
   }
   return null
  }
- return {surface,walk,clear,plan,edges,landings,doors}
+ return {surface,walk,clear,plan,flight,edges,landings,doors}
 }
-export function actions(legs,speed){
+// Accumulate unrounded distance across pins. Only the displayed movement
+// debit rounds up to a whole foot. Split at the exact last affordable point.
+export function actions(legs,speed,fly=0){
  const result=[]
  for(const leg of legs){
-  if(!['step','stride'].includes(leg.mode)||speed<=0||leg.mode==='step'&&speed<10)return null
+  const mode=leg.mode,max=mode==='step'?5:mode==='stride'?speed:mode==='fly'?fly:0
+  if(!Number.isFinite(max)||max<=0||mode==='step'&&speed<10)return null
   let prior=result.at(-1)
-  if(!prior||prior.mode!==leg.mode)result.push(prior={mode:leg.mode,path:[leg.path[0]]})
+  const begin=start=>result.push(prior={mode,path:[start],spent:0})
+  if(prior?.mode!==mode)begin(leg.path[0])
   for(const p of leg.path.slice(1)){
    let start=prior.path.at(-1)
-   const max=leg.mode==='step'?5:speed
-   while(pathLength(prior.path)+length(start,p)>max+eps){
-    if(leg.mode==='step')return null
-    const remaining=max-pathLength(prior.path)
+   const rate=mode!=='fly'?1:p.y>start.y+eps?2:p.y<start.y-eps&&flat(start,p)<eps?.5:1
+   while(prior.spent+length(start,p)*rate>max+eps){
+    if(mode==='step')return null
+    const remaining=(max-prior.spent)/rate
     if(remaining>eps)prior.path.push(mix(start,p,remaining/length(start,p)))
+    prior.spent=max
     start=prior.path.at(-1)
-    result.push(prior={mode:leg.mode,path:[start]})
+    begin(start)
    }
+   prior.spent+=length(start,p)*rate
    prior.path.push(p)
   }
  }
- return result.filter(x=>pathLength(x.path)>eps)
+ return result.filter(x=>pathLength(x.path)>eps).map(x=>({...x,cost:Math.ceil(x.spent-eps)}))
 }
 
 export function atDistance(path,feet){
