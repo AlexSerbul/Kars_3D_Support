@@ -1,10 +1,14 @@
 # Kars 3D Support 0.4.3
 
-Private compatibility candidate for Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players. This build has no update channel.
+For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
+
+**Upgrading from 0.4.2 in a PF2e world?** Install and enable [Kars PF2ePlus](https://github.com/AlexSerbul/Kars_PF2ePlus) alongside Support to retain system-specific movement costs, flanking, HP, reaction prompts and spell card integration. Plus requires Pathfinder Second Edition 8 or later. Support runs independently for manual play. The scene format and editor API remain at version 1.
 
 ## Installation
 
-1. Back up the world. With Foundry stopped, place the module folder at Data/modules/kars-3d-support. Move earlier copies outside Data/modules.
+In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [latest manifest URL](https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.json). For a manual installation, use the ZIP on the [release page](https://github.com/AlexSerbul/Kars_3D_Support/releases/tag/v0.4.3).
+
+1. Back up the world before installing. For manual installation with Foundry stopped, place the module folder at Data/modules/kars-3d-support. Move earlier copies outside Data/modules.
 2. Start Foundry. Enable Kars 3D Support in Manage Modules and reload all clients.
 3. Import a compatible gridless scene with a v1 Kars recipe into a blank scene. Use feet and a grid distance of 5. No maps or actors are bundled.
 4. Drag actors onto clear ground. Token dimensions come from Foundry. Set ownership, unpause and double-click a miniature for its native sheet.
