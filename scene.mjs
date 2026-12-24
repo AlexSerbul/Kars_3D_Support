@@ -16,6 +16,7 @@ export function validate(s){
  if(s?.version!==version)return ['Unsupported scene version']
  if(!Number.isSafeInteger(s.revision)||s.revision<1)errors.push('Invalid revision')
  if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
+ if(s.underground!=null&&typeof s.underground!=='boolean')errors.push('Invalid underground mode')
  const t=s.terrain
  if(t?.samples&&(!Number.isInteger(t.w)||!Number.isInteger(t.h)||t.w<1||t.h<1||t.w>600||t.h>600||!Array.isArray(t.samples)||t.samples.length!==(t.w+1)*(t.h+1)||!t.samples.every(number)))errors.push('Invalid terrain samples')
  if(t?.faces&&(!Array.isArray(t.faces)||t.faces.length>t.w*t.h||t.faces.some(f=>!f||typeof f.cell!=='string'||
@@ -47,13 +48,13 @@ export function snapshot(scene){
  return structuredClone(data)
 }
 const publishing=new WeakSet()
-export async function publish(scene,data,expected){
+export async function publish(scene,data,expected,size){
  if(publishing.has(scene))throw Error('Scene update pending. Wait for the current revision.')
  publishing.add(scene)
- try{return await commit(scene,data,expected)}
+ try{return await commit(scene,data,expected,size)}
  finally{publishing.delete(scene)}
 }
-async function commit(scene,data,expected){
+async function commit(scene,data,expected,size){
  if(!game.user.isGM||game.users.activeGM?.id!==game.user.id)throw Error('Only the active GM may publish')
  const prior=snapshot(scene)
  if((prior?.revision??0)!==expected)throw Error('Scene changed. Reload before publishing.')
@@ -61,6 +62,22 @@ async function commit(scene,data,expected){
  if(prior)for(const key of Object.keys(prior))if(!(key in next))next[key]=null
  const issues=validate(next)
  if(issues.length)throw Error(issues.join(', '))
+ const patch={['flags.'+id+'.scene']:next}
+ if(size&&(size.width!==scene.width||size.height!==scene.height)){
+  const {width,height}=size
+  if(![width,height].every(n=>Number.isSafeInteger(n)&&n>0)||!scene.grid.isGridless)throw Error('Expected gridless scene dimensions in pixels')
+  const draft=scene.clone({width,height})
+  const a=scene.getDimensions().sceneRect,b=draft.getDimensions().sceneRect
+  const scale=scene.grid.size/scene.grid.distance
+  const dx=b.x+b.width/2-a.x-a.width/2+((prior?.origin.x??next.origin.x)-next.origin.x)*scale
+  const dy=b.y+b.height/2-a.y-a.height/2-((prior?.origin.z??next.origin.z)-next.origin.z)*scale
+  Object.assign(patch,{width,height})
+  if(scene.tokens.size&&(dx||dy))patch.tokens=scene.tokens.map(t=>{
+   const x=Math.round(t.x+dx),y=Math.round(t.y+dy)
+   if(!b.contains(x+t.width*scene.grid.size/2,y+t.height*scene.grid.size/2))throw Error('Move tokens inside the new scene bounds before resizing')
+   return {_id:t.id,x,y}
+  })
+ }
  // One Scene update keeps a new Level and the recipe in the same revision.
  if(next.nativeLevels&&scene.levels?.size===1){
   const upper=Math.min(...next.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
@@ -68,8 +85,9 @@ async function commit(scene,data,expected){
   const ground=scene.levels.sorted[0].toObject()
   const levels=[{...ground,elevation:{...ground.elevation,top:upper}},
    {_id:foundry.utils.randomID(),name:'Upper floor',elevation:{bottom:upper,top:upper+40},visibility:{levels:[ground._id]},sort:ground.sort+100000}]
-  await scene.update({levels,['flags.'+id+'.scene']:next})
- }else await scene.setFlag(id,'scene',next)
+  patch.levels=levels
+ }
+ await scene.update(patch,{autoReposition:false})
  return next.revision
 }
 export function coordinates(rect,grid,origin){

@@ -1,17 +1,19 @@
+import {known} from './shroud.mjs'
+import {lockedGroups,routeAllowed} from './vision.mjs'
 import {rules} from './rules.mjs'
 import {settleLanding,matchesWaypoint} from './handoff.mjs'
 import {stroke,strokeMaterial} from './stroke.mjs'
 import {scheduler} from './queries.mjs'
 import * as T from './three.module.js'
 import {reserved,overlay,badge} from './ink.mjs'
-import {contactPath,geometry,actions,advisory,length,pointGap} from './navigation.mjs'
+import {geometry,nearby,approachPoints,contactPath,actions,advisory,length,pointGap} from './navigation.mjs'
 import {reactions} from './reaction.mjs'
 import {budget} from './ring.mjs'
 import {pathLength} from './spatial.mjs'
 import {concealed} from './rooms.mjs'
 import {publish,id} from './scene.mjs'
 
-export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
+export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,levelAt,refresh}){
  const ink=overlay(root,v)
  const leaders=ink.line('leader',false)
  const marks=new T.Group()
@@ -22,6 +24,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  const invalid=new T.MeshBasicMaterial({color:0xff4444,transparent:true,depthWrite:false})
  const white=new T.MeshBasicMaterial({color:0xffffff,transparent:true,depthWrite:false})
  const footprint=new T.RingGeometry(.94,1,64).rotateX(-Math.PI/2)
+ function circle(p,unit){
+  const m=new T.Mesh(footprint,white)
+  m.scale.setScalar(unit.radius);m.position.set(p.x,p.y+.12,-p.z)
+  m.userData.destination=true;marks.add(m);v.invalidate()
+ }
  function destination(p,unit,valid){
   if(!p)return
   const m=new T.Mesh(footprint,valid?white:invalid)
@@ -97,9 +104,10 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   labels=[];leaders('')
   v.invalidate()
  }
- let pendingDoor
+
  function cancel(){
-  pendingDoor=null
+  if(journey){interrupt();return}
+  dismiss()
   if(previousLimit!=null)v.setLimit(previousLimit)
   previousLimit=null
   share(null,null);altitude=mode=actor=event=null;legs=[]
@@ -117,6 +125,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  }
  function update(){
   reaction.sync()
+  for(const [key,{t,p}] of remoteStops)if(!remoteAllowed(t,p))removeRemote(key)
+  if(journey&&game.combat?.started&&!journey.next)interrupt()
   for(const [id,plan] of shared)if(!allowed(plan.t)||!game.combat?.started)forget(id)
   const t=selected()
   if(actor&&actor!==t&&!busy){cancel();return}
@@ -139,7 +149,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(choice==='fly')previousLimit??=v.floorLimit()
   altitude=choice==='fly'?(legs.at(-1)?.path.at(-1).y??body(t).y):null
   if(altitude!=null)v.floorAt(altitude)
-  pendingDoor=null
+  dismiss()
   mode=choice;actor=t;event=null;refresh()
   note.textContent=choice==='fly'?'Ctrl + wheel · 1 ft altitude · Ctrl-click to pin':'Left-click to move · Ctrl-click for waypoint · Right-click to undo'
   update()
@@ -165,6 +175,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   el.point=p;labels.push(el);root.append(el)
  }
  function project(){
+  if(ticket)location()
   if(!labels.length)return
   const used=reserved(root,v)
   let links=''
@@ -201,7 +212,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   }
   const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
   const speed=rules?.speed(t,'land')??0
-  const route=[from,dest,unit.radius,unit.height,others,kind]
+  const route=[from,dest,unit.radius,unit.height,others,kind,lockedGroups(map)]
   const key=JSON.stringify(route)
   let path
   if(dest&&previewCache?.geo===geo&&previewCache.key===key)path=previewCache.path
@@ -211,6 +222,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    path=reply.path
    previewCache={geo,key,path}
   }else if(dest)path=geo.plan(...route)
+  if(!mode&&dest&&!path)path=nearby(geo,unit,dest,others,lockedGroups(map),known,levelAt)
   const leg={mode:kind,path}
   // A blocker may have moved onto a pinned leg while the pointer was elsewhere.
   if(!hover&&legs.some(l=>contactPath({...l.path[0],radius:unit.radius,height:unit.height},l.path,others)!==l.path)){
@@ -221,7 +233,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   clear()
   if(mode)destination(dest,unit,!!plan?.length)
   const height=kind==='fly'?' · ↑ '+altitude.toFixed(1)+' ft · Ctrl + wheel':''
-  if(!plan?.length){share(null,null);note.textContent='No valid '+kind+' route'+height;return}
+  if(!plan?.length){if(!mode)ui.notifications.info('No reachable destination.');share(null,null);note.textContent='No valid '+kind+' route'+height;return}
+  if(!mode)return {leg,plan,t}
   const advice=mode&&advisory(t,routeLegs,speed,flight)
   let feet=0
   for(const move of plan){
@@ -254,10 +267,121 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  // The canvas and its input handlers persist across native level changes.
  v.surface.addEventListener('wheel',wheel,{capture:true,passive:false})
  function move(e){
+  hoverDoor(e)
   if(!mode||busy)return
   event=e
   if(!frame)frame=requestAnimationFrame(()=>{frame=null;if(mode&&event&&!busy)preview(event,mode,true)})
  }
+ // A native move is saved before its animation completes. Serialize a
+ // correction to the rendered pose before submitting a replacement route.
+ // Only the latest validated intent survives the round-trip.
+ let journey=null
+ function runnable(job){
+  const t=job.token
+  return journey===job&&!root.hidden&&!root.dataset.editing&&canvas.ready&&
+   canvas.scene===t.document.parent&&canvas.tokens.get(t.id)===t&&t.isOwner&&allowed(t)&&game.socket.connected
+ }
+ function drawStop(t,end){
+  clear()
+  if(end)circle(end,body(t))
+ }
+ function pathTo(t,end){
+  const p=body(t),others=canvas.tokens.placeables.filter(o=>o!==t&&allowed(o)).map(body)
+  const path=geo.plan(p,end,p.radius,p.height,others,'walk',lockedGroups(map))
+  return path?.length>1?path:null
+ }
+ function redirect(job,end,required=false){
+  if(!runnable(job))return false
+  if(end&&!pathTo(job.token,end)){
+   const t=job.token,other=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
+   const fit=!required&&nearby(geo,body(t),end,other,lockedGroups(map),known,levelAt)
+   if(fit)return redirect(job,fit.at(-1))
+   if(!required){ui.notifications.info('No reachable destination.');return false}
+   end=null
+  }
+  job.next={end}
+  drawStop(job.token,end)
+  if(!job.fixing)job.fixing=correct(job)
+  return true
+ }
+ async function correct(job){
+  try{
+   if(job.saving)await job.saving
+   if(!runnable(job))return
+   const t=job.token,d=t.document,at=body(t)
+   if(job.target&&!matchesWaypoint(d._source,job.target))return
+   if(t.movementAnimationPromise){
+    const q=basis().toBoard(at)
+    const center=d.getCenterPoint({x:0,y:0,elevation:0,width:d.width,height:d.height,shape:d.shape})
+    const snap={x:Math.round(q.x-center.x),y:Math.round(q.y-center.y),elevation:at.y,level:levelAt(at.y)}
+    t.stopAnimation({reset:false})
+    await d.update(snap,{animate:false,karsRedirect:job.next?.end?'turn':true})
+   }
+   if(!runnable(job)||game.combat?.started||!job.next?.end||game.paused&&!game.user.isGM)return
+   const path=pathTo(t,job.next.end)
+   if(!path){ui.notifications.info('No reachable destination.');return}
+   journey=null
+   return travel({plan:[{path,mode:'walk'}],t})
+  }catch(e){console.error('Kars redirect',e);ui.notifications.warn('Unable to redirect this movement.')}
+  finally{
+   if(journey===job){journey=null;busy=false;cancel()}
+  }
+ }
+ function interrupt(){
+  const job=journey
+  if(!job)return
+  if(!runnable(job)){journey=null;busy=false;clear();return}
+  redirect(job,null,true)
+ }
+ Hooks.on('userConnected',()=>{
+  routes.reset();previewCache=null
+  const job=journey
+  if(job&&!game.users.activeGM&&!game.user.isGM&&runnable(job)&&!routeAllowed(map,job.path))
+   redirect(job,job.next?.end??job.path.at(-1),true)
+ })
+ const remoteStops=new Map()
+ function removeRemote(key){
+  const prior=remoteStops.get(key)
+  if(prior){clearTimeout(prior.handoff);prior.mesh.removeFromParent();remoteStops.delete(key);v.invalidate()}
+ }
+ function remoteAllowed(t,p){
+  return !root.hidden&&!root.dataset.editing&&!game.combat?.started&&t?.document?.parent===canvas.scene&&
+   canvas.tokens.get(t.id)===t&&allowed(t)&&!!v.point(t.id)&&p.y<v.floorLimit()&&(game.user.isGM||known(p))
+ }
+ Hooks.on('updateToken',(doc,changes,options,userId)=>{
+  if(!options.karsRedirect||userId===game.user.id||root.hidden||canvas.scene!==doc.parent||!allowed(doc.object))return
+  const q=doc.getCenterPoint({x:doc._source.x,y:doc._source.y,elevation:doc._source.elevation,width:doc.width,height:doc.height,shape:doc.shape})
+  v.redirectPose(doc.id,basis().fromBoard(q.x,q.y,doc._source.elevation))
+  // Keep the previous authorized stop until the next native move
+  // supplies its replacement. Never transmit a proposed destination.
+  const prior=remoteStops.get(doc.id)
+  if(prior&&options.karsRedirect==='turn'&&remoteAllowed(prior.t,prior.p)){
+   clearTimeout(prior.handoff)
+   prior.handoff=setTimeout(()=>{if(remoteStops.get(doc.id)===prior)removeRemote(doc.id)},500)
+  }else removeRemote(doc.id)
+ })
+ Hooks.on('moveToken',(doc,move,operation,user)=>{
+  // A corrective native position update also emits a moveToken hook.
+  if(operation?.karsRedirect==='turn')return
+  removeRemote(doc.id)
+  if(!operation?.karsTravel||user?.isSelf||user===game.user.id||doc.parent!==canvas.scene)return
+  const t=doc.object,end=move.passed?.waypoints?.at(-1)
+  if(!t||!end||!allowed(t))return
+  const center=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
+  const p=basis().fromBoard(end.x+center.x,end.y+center.y,end.elevation)
+  if(!remoteAllowed(t,p))return
+  const mesh=new T.Mesh(footprint,white)
+  mesh.scale.setScalar(body(t).radius);mesh.position.set(p.x,p.y+.12,-p.z)
+  mesh.userData.destination=true;v.space.add(mesh);v.invalidate()
+  remoteStops.set(t.id,{t,p,mesh})
+  queueMicrotask(()=>{
+   const done=()=>{
+    const current=remoteStops.get(t.id)
+    if(current?.mesh===mesh&&!current.handoff)removeRemote(t.id)
+   }
+   Promise.resolve(t.movementAnimationPromise).then(done,done)
+  })
+ })
  async function travel({plan,t}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
   if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
@@ -266,13 +390,16 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    const reactor=canvas.tokens.get(r)
    return reactor&&budget(reactor)?.reaction&&reactor.document.getFlag(id,'answer')!==pending.key
   }))return ui.notifications.warn('Resolve the pending reaction before moving.')
+  const job=mode?null:journey={token:t,path:plan[0].path}
   share(null,null);actor=t;busy=true;update()
   const transform=basis(),initialGeometry=geo
+  const pace=Math.min(100,Math.max(5,Math.round(game.settings.get(id,'movementSpeed')/5)*5))
   const point=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
   ghost.visible=false
   for(const el of labels)if(el.classList.contains('pin')||el.classList.contains('action-stop'))el.remove()
   labels=labels.filter(el=>el.isConnected)
-  marker(plan.at(-1).path.at(-1),'Destination',true)
+  if(mode)marker(plan.at(-1).path.at(-1),'Destination',true)
+  else drawStop(t,plan.at(-1).path.at(-1))
   try{
    for(const [i,action] of plan.entries()){
     if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM)break
@@ -285,9 +412,12 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      await t.document.update({['flags.'+id+'.travel']:receipt,['flags.'+id+'.budget']:rules.changeBudget(before,-1,false)})
      if(t.document.getFlag(id,'travel')?.key!==receipt.key)break
     }
+    // All samples remain on the native path. In exploration, separate
+    // server checkpoints at every tread would defer redirection until
+    // the entire movement promise resolves. Retain encounter interrupts.
     const waypoints=points=>points.map(p=>{
      const q=transform.toBoard(p)
-     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),action:action.mode==='fly'?'fly':'walk',snapped:false,checkpoint:true,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
+     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),action:action.mode==='fly'?'fly':'walk',snapped:false,checkpoint:!job,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
     })
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()
@@ -297,6 +427,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
       ui.notifications.warn('Scene changed. Replan from the current position.')
       return false
      }
+     if(!routeAllowed(map,[body(t),...points]))return false
      const blockers=canvas.tokens.placeables.filter(o=>o!==t&&o.actor&&o.isVisible&&!o.document.hidden&&!allowed(o)).map(body)
      const safe=contactPath(body(t),points,blockers)
      const stopped=safe!==points
@@ -306,8 +437,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      const origin=canvas.level.id,target=nativePath.at(-1)
      const bridge=crosses&&action.mode==='fly'
      if(crosses)transferring=doc.parent
-     if(bridge)v.holdFlight(doc.id,()=>doc.parent?.tokens.get(doc.id)===doc&&doc.isOwner&&!doc.hidden&&game.socket.connected,canvas.grid.distance*1.5)
-     if(!await doc.move(nativePath,{showRuler:false,autoRotate:false,animation:{movementSpeed:1.5}}))return false
+     if(bridge)v.holdFlight(doc.id,()=>doc.parent?.tokens.get(doc.id)===doc&&doc.isOwner&&!doc.hidden&&game.socket.connected,pace)
+     const save=doc.move(nativePath,{showRuler:false,autoRotate:false,karsTravel:!!job,animation:{movementSpeed:pace/canvas.grid.distance}})
+     if(job){job.saving=save;job.target=target}
+     if(!await save||job&&(journey!==job||job.next))return false
+     if(job)job.saving=null
      if(crosses){
       // The native move, the animation, and Foundry's auto-view change
       // have separate lifetimes. A destroyed sprite may still report the
@@ -365,8 +499,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
     for(const line of [...marks.children])if(line.userData.segment){line.removeFromParent();line.geometry.dispose();break}
     v.invalidate()
    }
+   return !!job&&!job.next&&journey===job&&length(body(t),job.path.at(-1))<.15
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}
   finally{
+   if(job&&(job.next||journey!==job))return
+   if(job)journey=null
    v.releaseFlight(t.id)
    transferring=null
    if(previousLimit!=null&&canvas.ready&&canvas.scene===t.document.parent){
@@ -378,8 +515,17 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  }
  function adjacent(t,d){
   if(!t||t.document.hidden||!d)return false
-  const p=body(t)
-  return p.y<d.hinge.y+d.height&&p.y+p.height>d.hinge.y&&pointGap(p,d.hinge,d.closed)<=p.radius+5
+  const p=body(t),a=d.hinge,b=d.closed
+  if(p.y>=a.y+d.height||p.y+p.height<=a.y||pointGap(p,a,b)>p.radius+5)return false
+  return reachableHandle(p,d)
+ }
+ function reachableHandle(p,d){
+  const a=d.hinge,b=d.closed,dx=b.x-a.x,dz=b.z-a.z
+  const k=Math.min(.85,Math.max(.15,((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz||1)))
+  const x=a.x+dx*k,z=a.z+dz*k,dist=Math.hypot(p.x-x,p.z-z)
+  if(dist<.8)return true
+  const y=Math.min(a.y+d.height*.5,p.y+p.height*.5)
+  return geo.clear({...p,y},{x:x+(p.x-x)*.75/dist,y,z:z+(p.z-z)*.75/dist})
  }
  Hooks.on('updateToken',(doc,changes,options,userId)=>{
   if(!changes.flags?.[id]?.doorRequest?.nonce)return
@@ -387,53 +533,131 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(!request||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
   const user=game.users.get(userId)
   const leaf=map.doors.find(d=>d.id===request.door)
-  if(!leaf||root.dataset.editing||!user||!doc.object||concealed(map,leaf,[body(doc.object)],userId)||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
+  if(!leaf||leaf.locked||request.open!==!leaf.open||root.dataset.editing||!user||!doc.object||concealed(map,leaf,[body(doc.object)],userId)||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
   door(leaf)
  })
- // A request is valid only for this view, selection and door snapshot.
- // The provider receives no recipe, door identifier or privileged flags.
- function offerDoor(hit){
-  pendingDoor=null
-  const scene=canvas.scene,token=selected(),user=game.user,original=map
-  const revision=map.revision,open=hit.open,key=hit.id
-  const document=token?.document,actor=token?.actor
-  const prior=JSON.stringify(map.doors.find(d=>d.id===key))
-  function current(){
-   if(active()||root.hidden||root.dataset.editing||!canvas.ready||canvas.scene!==scene||
-      game.user!==user||game.paused||!game.socket.connected||map!==original||
-      !game.users.activeGM||user.isGM&&game.users.activeGM!==user)return
-   if(!token||!actor||selected()!==token||!token.controlled||!token.isOwner||!allowed(token)||
-      !v.point(key)||!v.point(token.id)||canvas.tokens.get(token.id)!==token||token.document!==document||token.actor!==actor||
-      document.parent!==scene||!document.canUserModify(user,'update')||!actor.testUserPermission(user,'OWNER'))return
+ // Only Play owns these controls. Never forward a pointer through a disabled icon.
+ const panel=document.createElement('div')
+ panel.className='kars-door'
+ panel.hidden=true
+ panel.innerHTML='<button type="button" data-door="toggle"><img alt=""></button><button type="button" data-door="lock" aria-disabled="true"><img alt=""><i class="fa-solid fa-lock-open"></i></button><button type="button" data-door="pick" aria-label="Pick lock" aria-disabled="true"><i class="fa-solid fa-screwdriver-wrench"></i></button>'
+ root.append(panel)
+ const [toggle,lock,pickLock]=panel.children
+ // The mounted view survives scene teardown. Dismiss its ticket while retaining the controls.
+ const capture={capture:true}
+ let ticket,leaveTimer
+ function dismiss(){
+  clearTimeout(leaveTimer)
+  if(!ticket)return
+  ticket=null
+  panel.hidden=true
+  v.highlightDoor?.(null)
+ }
+ function leave(){clearTimeout(leaveTimer);leaveTimer=setTimeout(dismiss,220)}
+ function eligible(d,t){
+  if(!d||active()||!doorPlay()||root.hidden||root.dataset.editing||!canvas.ready||!game.socket.connected)return false
+  const user=game.user
+  if(user.isGM)return true
+  const a=d.hinge,b=d.closed,w=Math.hypot(b.x-a.x,b.z-a.z)
+  if(!w||![-.7,.7].some(r=>known({x:(a.x+b.x)/2+r*(b.z-a.z)/w,y:a.y+.1,z:(a.z+b.z)/2-r*(b.x-a.x)/w})))return false
+  return t?.controlled&&t.isOwner&&allowed(t)&&!t.document.hidden&&t.document.parent===canvas.scene&&
+   canvas.tokens.get(t.id)===t&&t.document.canUserModify(user,'update')&&t.actor?.testUserPermission(user,'OWNER')&&
+   !concealed(map,d,[body(t)],user.id)
+ }
+ function location(){
+  if(!ticket)return
+  const {d,scene,user,token,revision}=ticket
+  if(scene!==canvas.scene||game.user!==user||revision!==map.revision||selected()!==token||!eligible(d,token))return dismiss()
+  const point=v.doorAnchor(d)
+  if(!point)return dismiss()
+  panel.style.left=point[0]+'px';panel.style.top=point[1]+'px'
+  return true
+ }
+ function hoverDoor(e){
+  if(active()||!doorPlay()||!map?.doors?.length)return dismiss()
+  const hit=v.pickFrame?.(e)??v.pickDoor(e)
+  if(!hit||v.pick?.(e)){if(ticket)leave();return}
+  clearTimeout(leaveTimer)
+  if(ticket?.d.id===hit.id)return
+  dismiss()
+  const d=map.doors.find(x=>x.id===hit.id),token=selected(),user=game.user
+  if(!eligible(d,token))return
+  ticket={d,scene:canvas.scene,user,token,revision:map.revision}
+  if(!location())return
+  const icons=CONFIG.controlIcons,locked=user.isGM&&d.locked
+  const path=d.open?icons.doorOpen:locked?icons.doorLocked:user.isGM&&d.secret?icons.doorSecret:icons.doorClosed
+  toggle.querySelector('img').src=foundry.utils.getRoute(path)
+  toggle.setAttribute('aria-label',d.open?'Close door':'Open door')
+  lock.setAttribute('aria-label',locked?'Unlock door':'Lock door')
+  lock.querySelector('img').src=foundry.utils.getRoute(icons.doorLocked)
+  lock.querySelector('img').hidden=!!locked
+  lock.querySelector('i').hidden=!locked
+  lock.hidden=pickLock.hidden=true
+  panel.hidden=false
+  v.highlightDoor?.(d.id)
+ }
+ panel.addEventListener('pointerover',()=>clearTimeout(leaveTimer))
+ panel.addEventListener('pointerleave',leave)
+ for(const name of ['pointerdown','pointerup','dblclick','contextmenu','click','auxclick']){
+  panel.addEventListener(name,e=>{
+   e.preventDefault();e.stopPropagation()
+   if(!ticket||!toggle.contains(e.target)||!location())return
+   if(name==='contextmenu'){lock.hidden=pickLock.hidden=!lock.hidden;return}
+   if(name!=='click'||e.button!==0)return
+   const {d,scene,revision}=ticket
+   dismiss()
    const live=scene.getFlag(id,'scene')
-   if(live?.revision!==revision||map.revision!==revision)return
-   const d=live.doors.find(x=>x.id===key)
-   if(!d||d.open!==open||!adjacent(token,d)||concealed(live,d,[body(token)],user.id))return
-   const local=map.doors.find(x=>x.id===key)
-   if(local&&JSON.stringify(local)===prior&&JSON.stringify(d)===prior)return local
+   if(live?.revision!==revision||JSON.stringify(live.doors.find(x=>x.id===d.id))!==JSON.stringify(d))return
+   interact(d).catch(()=>ui.notifications.warn('Door request failed. Check the current scene.'))
+  })
+ }
+ window.addEventListener('keydown',e=>{
+  if(ticket&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();dismiss()}
+ },capture)
+ window.addEventListener('pointerdown',e=>{
+  if(!ticket||panel.contains(e.target))return
+  if(!lock.hidden&&e.target===v.surface){e.stopImmediatePropagation();e.preventDefault()}
+  dismiss()
+ },capture)
+ window.addEventListener('blur',dismiss,capture)
+
+ async function interact(d){
+  if(game.user.isGM)return door(d)
+  if(!game.users.activeGM||game.paused||!game.socket.connected){
+   ui.notifications.info('A GM must be present and play unpaused.');return false
   }
-  if(!current())return
-  const ticket={}
-  pendingDoor=ticket
-  async function confirm(){
-   if(pendingDoor!==ticket)return false
-   pendingDoor=null
-   const d=current()
-   if(!d)return false
-   try{return await door(d)===true}
-   catch{ui.notifications.warn('Door request failed. Check the current scene.');return false}
+  const t=selected(),doc=t?.document,user=game.user,scene=canvas.scene,rev=map.revision
+  function permitted(){
+   return t&&t===selected()&&t.controlled&&allowed(t)&&!doc.hidden&&t.isOwner&&doc.parent===scene&&
+    canvas.ready&&canvas.scene===scene&&canvas.tokens.get(t.id)===t&&map.revision===rev&&
+    doc.canUserModify(user,'update')&&t.actor?.testUserPermission(user,'OWNER')&&
+    game.users.activeGM&&!game.paused&&game.socket.connected&&!root.hidden&&!root.dataset.editing&&
+    !d.locked&&!concealed(map,d,[body(t)],user.id)
   }
-  try{
-   if(rules.doorMenu(Object.freeze({open,token,confirm}))===true)return
-  }catch{ui.notifications.warn('Door menu unavailable.')}
-  if(pendingDoor===ticket)pendingDoor=null
+  if(!permitted())return false
+  if(adjacent(t,d))return door(d)
+  if(d.open||game.combat?.started||busy||mode)return false
+  const unit=body(t)
+  for(const end of approachPoints(unit,d)){
+   if(!known(end)||!geo.walk(end,end,unit.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
+   const path=pathTo(t,end)
+   if(!path)continue
+   if(!await travel({plan:[{mode:'walk',path}],t}))return false
+   if(game.combat?.started||!permitted()||!adjacent(t,d))return false
+   const current=scene.getFlag(id,'scene')
+   const live=current?.doors.find(x=>x.id===d.id)
+   if(current?.revision!==rev||!live||live.open||live.locked)return false
+   return door(live)
+  }
+  ui.notifications.info('No reachable approach to this door.')
+  return false
  }
  async function door(d){
   if(!game.user.isGM){
    const t=selected()
    if(!game.users.activeGM||game.paused)return ui.notifications.info('A GM must be present and play unpaused.')
    if(!adjacent(t,d))return ui.notifications.info('Select an owned miniature near this doorway.')
-   await t.document.setFlag(id,'doorRequest',{door:d.id,revision:map.revision,nonce:foundry.utils.randomID()})
+   await t.document.setFlag(id,'doorRequest',{door:d.id,open:!d.open,revision:map.revision,nonce:foundry.utils.randomID()})
    return true
   }
   const next=structuredClone(map),leaf=next.doors.find(x=>x.id===d.id)
@@ -448,19 +672,25 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   try{await publish(canvas.scene,next,map.revision);return true}catch(e){ui.notifications.warn(e.message);return false}
  }
  function click(e,t){
-  if(busy)return e.button!==0||!t
+  if(busy){
+   if(journey&&e.button===2&&!t&&!game.combat?.started&&!transferring){
+    const end=v.walkPoint(e,0)
+    if(end)redirect(journey,end)
+    else ui.notifications.info('No reachable destination.')
+   }
+   return e.button!==0||!t
+  }
   if(mode&&e.button===2){
    if(legs.length){mode=legs.pop().mode;altitude=mode==='fly'?(legs.at(-1)?.path.at(-1).y??body(actor).y):null;if(previousLimit!=null)v.floorAt(altitude??legs.at(-1)?.path.at(-1).y??body(actor).y);preview(e,mode);update()}else cancel()
    return true
   }
-  if(!mode&&e.button===2&&!t&&typeof rules?.doorMenu==='function'){
-   const hit=v.pickDoor(e)
-   if(hit){offerDoor(hit);return true}
-  }
-  pendingDoor=null
-  if(!mode&&e.button===0&&!t){
-   const d=v.pickDoor(e)
-   if(d){door(d);return true}
+  if(!mode&&!t&&(e.button===2||e.button===0)){
+   const hit=v.pickDoor(e)??v.pickFrame?.(e)
+   if(hit){
+    const d=map.doors.find(x=>x.id===hit.id)
+    if(e.button===0&&eligible(d,selected()))interact(d)
+    return true
+   }
   }
   const explore=!mode&&e.button===2&&!t&&!game.combat?.started&&selected()?.isOwner
   if(!explore&&!(mode&&e.button===0))return false
@@ -471,5 +701,5 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   }
   return true
  }
- return {transfer:()=>transferring,dispose:()=>{pendingDoor=null;routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
+ return {transfer:()=>transferring,dispose:()=>{for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
 }

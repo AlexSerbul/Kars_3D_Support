@@ -28,6 +28,8 @@ let priorFrame=-Infinity
 let pending=false,last=-Infinity,moving=false,continuous=false,settle,again=false
 let displayFrames=0,restoreTimer,soften,restoreDetail=false
 const quietMs=1000
+let painted
+export function afterPaint(fn){painted=fn;invalidate()}
 export function frames(){return displayFrames}
 export function invalidate(){
   if(pending||document.hidden)return
@@ -133,7 +135,7 @@ function lightBounds(map){
  sun.shadow.camera.updateProjectionMatrix()
  dirtyShadows()
 }
-const levels=[new T.Group(),new T.Group(),new T.Group()]
+let levels=[new T.Group(),new T.Group(),new T.Group()]
 scene.add(...levels)
 // Keep architecture in the shadow pass. A cutaway writes neither color nor depth.
 // Match each caster's sidedness so refreshing the light map cannot shift a shadow.
@@ -179,7 +181,7 @@ function covers(part,p){
 function ceiling(){
  const p=pawns.get(observed)
  const at=p?.visible?p.position:controls.target
- const signature=[roofEnabled,at.x,at.y,at.z,cam.position.x,cam.position.y,cam.position.z].join(':')
+ const signature=[roofEnabled,storeyLimit,at.x,at.y,at.z,cam.position.x,cam.position.y,cam.position.z].join(':')
  if(signature===roofSignature)return
  roofSignature=signature
  const roofs=levels[2].children
@@ -198,7 +200,7 @@ function ceiling(){
      areaFocus&&m.userData.base>areaFocus.y+.2&&covers(m,areaFocus))hide.add(m.userData.group)
  }
  for(const m of roofs){
-  const hidden=!roofEnabled||!forceRoof&&hide.has(m.userData.group)
+  const hidden=!roofEnabled||m.userData.base>=storeyLimit-.0005||!forceRoof&&hide.has(m.userData.group)
   if(m.userData.cutaway!==hidden)cutaway(m,hidden)
  }
 }
@@ -222,8 +224,8 @@ const cube=new T.BoxGeometry()
 const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
 shapes.quad.rotateX(-Math.PI/2)
 let batches=new Map(),level=0,groundBatch=false
-let sides=null,wallStatus,wallKey
-const partitions=[],openingSides=new Map(),wallRuns=new Map()
+let partHost=null,sides=null,wallStatus,wallKey
+let partitions=[],openingSides=new Map(),wallRuns=new Map()
 function trackPartition(mesh){
  if(!sides)return
  mesh.userData.sides=sides
@@ -251,7 +253,7 @@ function updatePartitions(status){
 }
 function inside(map,x,y,z){
  const group=roomAt(map,{x,y,z})
- return group?[group,group]:null
+ return group||map.underground?[group,group]:null
 }
 function emit(type,color,x,y,z,w,h,d,r=0){
  const k=level+'_'+type+'_'+color+'_'+groundBatch
@@ -260,6 +262,7 @@ function emit(type,color,x,y,z,w,h,d,r=0){
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
  m.scale(new V(w,h,d)).setPosition(x,y,z)
+ if(partHost)m.host=partHost
  if(sides)m.sides=sides
  batches.get(k).transforms.push(m)
 }
@@ -270,6 +273,7 @@ function flush(){
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
  if(transforms.some(m=>m.sides)){b.userData.parts=transforms;partitions.push(b)}
+ if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
  b.userData.ground=groundBatch
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
  transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
@@ -285,7 +289,7 @@ function gradient(color,add){
 }
 const glows={shade:gradient('#170b0bee',false)}
 function disc(x,y,z,w,d=w,type='shade'){emit('quad',type,x,y+.04,z,w,1,d)}
-const surfaces=[],treads=[]
+let surfaces=[],treads=[]
 function slab(o,holes,cuts=[]){
  function surface(points,inner=points===o.points?cuts:[]){
    const s=new T.Shape(points.map(p=>new T.Vector2(p.x,p.y)))
@@ -377,21 +381,41 @@ function wall(o,qa,map){
  let last=0
  function run(a,b){
  if(b<=a)return
- // Overlap the half-foot wall ends at right-angle corners, leaving jambs flush.
+ // At square joins the incoming span owns the corner. The outgoing
+ // span butts into it. Keep the overlap needed by oblique joins.
  const joins=(before,after)=>before&&after&&Math.abs((q.x-p.x)*(after.y-before.y)-(q.y-p.y)*(after.x-before.x))>.0001
  const prev=o.points[i-1]??(o.closed?o.points.at(-1):null)
  const next=o.points[i+2]??(o.closed?o.points[(i+2)%o.points.length]:null)
- if(a===0&&joins(prev,p))a-=.5
+ if(a===0&&joins(prev,p)){
+  const square=Math.abs((q.x-p.x)*(p.x-prev.x)+(q.y-p.y)*(p.y-prev.y))<.00001
+  a+=square&&b>.55?.5:-.5
+ }
  if(b===L&&joins(q,next))b+=.5
  let mid=(a+b)/2,w=b-a
- if(o.front!=null)line(o.front,mid,H,w,.015,0,.507)
- if(o.back!=null)line(o.back,mid,H,w,.015,0,-.507)
- line(o.tint??(qa?0x897e70:0xd6bb90),mid,H,w,1)
- line(0x462b24,mid,.42,w,1.02,H-.42)
- line(0x65402c,mid,.5,w,1.02)
- const post=Math.min(.55,w)
- for(let j=a+post/2;j<=b-post/2;j+=7)line(0x563427,j,H,post,1.08)
- if(w>post)line(0x563427,b-post/2,H,post,1.08)
+ // Build distinct vertical spans. Coplanar plaster and timber caps
+ // shimmer in motion, even with identical depth and shadow settings.
+ const base=.5,top=.42,panel=H-base-top
+ line(0x462b24,mid,top,w,1.04,H-top)
+ line(0x65402c,mid,base,w,1.04)
+ const post=Math.min(.55,w),first=a+post/2
+ line(0x563427,first,panel,post,1.08,base)
+ if(w<=post)return
+ const lastStart=Math.max(a+post,b-post)
+ let cursor=a+post
+ function fill(to){
+  if(to<=cursor)return
+  const width=to-cursor,t=(to+cursor)/2
+  line(o.tint??(qa?0x897e70:0xd6bb90),t,panel,width,1,base)
+  if(o.front!=null)line(o.front,t,panel,width,.015,base,.507)
+  if(o.back!=null)line(o.back,t,panel,width,.015,base,-.507)
+ }
+ for(let j=first+7;j+post/2<lastStart;j+=7){
+  fill(j-post/2)
+  line(0x563427,j,panel,post,1.08,base)
+  cursor=j+post/2
+ }
+ fill(lastStart)
+ line(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
  }
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
  const t=op.distance-at;run(last,t-op.width/2);last=t+op.width/2
@@ -547,6 +571,7 @@ export function setLimit(limit){
 }
 let landscapeGrid
 export function refreshDraft(map,retain=true){
+  ghost(null)
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled
   for(const group of levels){
     cutaway(group,false)
@@ -565,7 +590,7 @@ export function refreshDraft(map,retain=true){
     }
   }
   for(const leaf of leaves.values()){leaf.removeFromParent();leaf.geometry.dispose()}
-  leaves.clear()
+  highlightDoor(null);leaves.clear()
   for(const level of levels)level.clear()
   surfaces.length=0
   treads.length=0
@@ -578,6 +603,52 @@ export function refreshDraft(map,retain=true){
   build(map,false,retain)
   floor(retain&&up)
   if(hasRoof)roof(!retain||showRoof)
+}
+function assemble(a,qa){
+ for(let o of a.objects){level=storeyGroup(o.y)
+ if(['Floor','Foundation'].includes(o.kind)){
+  groundBatch=true
+  slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
+  groundBatch=false
+ }
+ if(o.kind==='Wall')wall(o,qa||a.native,a)
+ if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
+   sides=inside(a,t.x,t.y-.05,t.z)
+   box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
+   sides=null
+   treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
+ else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
+ }
+ const supports=new Map(a.objects.map(o=>[o.id,o]))
+ for(let f of a.fixtures){
+   if(f.rail){
+     for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
+       level=storeyGroup(base)
+       const u=new V(p.x,p.y,-p.z),v=new V(q.x,q.y,-q.z)
+       const mid=u.clone().lerp(v,.5),length=u.distanceTo(v)
+       if(length<.001)continue
+       const axis=v.sub(u).normalize(),ref=Math.abs(axis.y)>.99?new V(0,0,1):new V(0,1,0)
+       const lateral=ref.cross(axis).normalize()
+       const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(axis,lateral,axis.clone().cross(lateral)))
+       sides=inside(a,mid.x,base+.05,-mid.z)
+       box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation)
+       sides=null
+     }
+   }else if(f.mount){
+     const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
+     level=storeyGroup(base)
+     let best=Infinity
+     for(const {p,q,L,pair} of wallRuns.get(f.host)??[]){
+      const u=(q.x-p.x)/L,v=(q.y-p.y)/L
+      const x=f.mount.center.x-p.x,z=f.mount.center.z-p.y
+      const t=Math.max(0,Math.min(L,x*u+z*v))
+      const d=Math.hypot(x-t*u,z-t*v)
+      if(d<best){best=d;sides=pair(t)}
+     }
+     if(!wallRuns.has(f.host)){const {x,y,z}=f.mount.center;sides=inside(a,x,y+.05,z)}
+     partHost=f.id;prop(f,a);partHost=null;sides=null
+   }
+ }
 }
 export function build(a,qa,retainCamera=false){
  geometryChanged()
@@ -638,50 +709,7 @@ export function build(a,qa,retainCamera=false){
  }
  if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
  }
- for(let o of a.objects){level=storeyGroup(o.y)
- if(['Floor','Foundation'].includes(o.kind)){
-  groundBatch=true
-  slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
-  groundBatch=false
- }
- if(o.kind==='Wall')wall(o,qa||a.native,a)
- if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
-   sides=inside(a,t.x,t.y-.05,t.z)
-   box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
-   sides=null
-   treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
- else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
- }
- const supports=new Map(a.objects.map(o=>[o.id,o]))
- for(let f of a.fixtures){
-   if(f.rail){
-     for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
-       level=storeyGroup(base)
-       const u=new V(p.x,p.y,-p.z),v=new V(q.x,q.y,-q.z)
-       const mid=u.clone().lerp(v,.5),length=u.distanceTo(v)
-       if(length<.001)continue
-       const axis=v.sub(u).normalize(),ref=Math.abs(axis.y)>.99?new V(0,0,1):new V(0,1,0)
-       const lateral=ref.cross(axis).normalize()
-       const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(axis,lateral,axis.clone().cross(lateral)))
-       sides=inside(a,mid.x,base+.05,-mid.z)
-       box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation)
-       sides=null
-     }
-   }else if(f.mount){
-     const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
-     level=storeyGroup(base)
-     let best=Infinity
-     for(const {p,q,L,pair} of wallRuns.get(f.host)??[]){
-      const u=(q.x-p.x)/L,v=(q.y-p.y)/L
-      const x=f.mount.center.x-p.x,z=f.mount.center.z-p.y
-      const t=Math.max(0,Math.min(L,x*u+z*v))
-      const d=Math.hypot(x-t*u,z-t*v)
-      if(d<best){best=d;sides=pair(t)}
-     }
-     if(!wallRuns.has(f.host)){const {x,y,z}=f.mount.center;sides=inside(a,x,y+.05,z)}
-     prop(f,a);sides=null
-   }
- }
+ assemble(a,qa)
  lighting=pool(emitters)
  for(const slot of lighting.slots)lamps.add(new T.PointLight(0,0,0,2))
  roofParts(a.objects)
@@ -695,7 +723,8 @@ export function updateFog(){
  maskFloor(false,storeyLimit);invalidate()
 }
 export function exploration(source,states){
- updatePartitions(source?states:null)
+ scene.background.setHex(source?.underground?0x10121a:0x12212a)
+ updatePartitions(source?.underground?new Map(states).set(null,0):source?states:null)
  shroud(scene,source,states,setting('fogSoftness',2.5))
  maskFloor(false,storeyLimit);invalidate()
 }
@@ -781,6 +810,29 @@ function revealPawns(now){
   else again=true
  }
 }
+// A remote seat may be a few frames ahead of the owner on an interrupted
+// move. Return along the old segment to the turn before catching up.
+// This temporary display state never feeds game geometry or exploration.
+const turning=new Map()
+export function redirectPose(id,p){
+ const pawn=pawns.get(id)
+ if(!pawn?.visible)return
+ const pivot=new V(p.x,p.y,-p.z)
+ if(pawn.position.distanceTo(pivot)<.05)return
+ turning.set(id,{pawn,start:pawn.position.clone(),pivot,goal:pivot.clone(),time:performance.now()})
+ invalidate()
+}
+function settleTurns(now){
+ for(const [id,t] of turning){
+  if(pawns.get(id)!==t.pawn||pilot(id)){turning.delete(id);continue}
+  const fraction=Math.min(1,(now-t.time)/140)
+  if(fraction<.5)t.pawn.position.lerpVectors(t.start,t.pivot,fraction*2)
+  else t.pawn.position.lerpVectors(t.pivot,t.goal,fraction*2-1)
+  updateLevel(t.pawn);dirtyShadows(true)
+  if(fraction>=1)turning.delete(id)
+  else again=true
+ }
+}
 export function sync(list,selected){
  invalidate()
  for(let [id,p] of pawns)if(!list.has(id)&&!pilot(id)){
@@ -812,7 +864,7 @@ export function sync(list,selected){
  }
  dress(p,t,()=>{dirtyShadows();invalidate()})
  p.userData.ready=true
- if(!pilot(id))p.position.set(t.point.x,t.point.y,-t.point.z)
+ if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
  updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
  }}
 let highlighted
@@ -845,13 +897,14 @@ export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(dr
 export function render(){
  const before=performance.now()
  if(tickRooms(before))again=true
- animateFlights(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
+ animateFlights(before);settleTurns(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling();reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  uploadFog(renderer)
  projectAreas(renderer,scene)
  const restore=prepareBuffer()
  renderer.render(scene,cam);displayFrames++
+ const done=painted;painted=null;done?.()
  // Animate only the newly rendered live canvas. No saved scene pixels,
  // intermediate WebGL sizes or additional draws for the transition.
  if(restore&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -909,6 +962,72 @@ function hitPoint(e,y,walking,preferStairs){
 }
 
 const leaves=new Map()
+// Intersect the leaf face with the frame projected onto it. A simple
+// perimeter on the outside edge disappears behind the jamb and lintel.
+const edgeInk=strokeMaterial(3,false),lastEye=new V()
+edgeInk.uniforms.tint.value.setHex(0xffdf95)
+let doorEdge
+function contour(leaf){
+ const {x:w,y:h}=leaf.scale,d=leaf.userData.state
+ const eye=cam.position.clone().sub(leaf.position).applyQuaternion(leaf.quaternion.clone().invert())
+ const side=eye.z<0?-1:1,z=.102*side
+ const inset=Math.min(.17,w*.07,h*.07),a=w/2-inset
+ const width=d.double?2*w:w
+ const rise=d.arch?Math.min(width/2,h*.4):0
+ const arc=d.double?Math.PI/2:Math.PI
+ const rim=[new V(-a,-h/2+.05,z)]
+ const count=d.arch?32:1
+ for(let i=0;i<=count;i++){
+  const angle=i*arc/count
+  rim.push(new V((d.double?a:0)-(d.double?2:1)*a*Math.cos(angle),
+   h/2-rise+(rise?Math.max(0,rise-inset)*Math.sin(angle):-inset),z))
+ }
+ rim.push(new V(a,-h/2+.05,z))
+ let loop=rim
+ if(!d.open&&Math.abs(eye.z)>.57){
+  const projection=(Math.abs(eye.z)-Math.abs(z))/(Math.abs(eye.z)-.56)
+  const frame=rim.map(p=>eye.clone().lerp(p,projection))
+  for(let i=0;i<frame.length&&loop.length;i++){
+   const p=frame[i],q=frame[(i+1)%frame.length]
+   const distance=v=>(q.y-p.y)*(v.x-p.x)-(q.x-p.x)*(v.y-p.y)
+   const clipped=[]
+   let prior=loop.at(-1),u=distance(prior)
+   for(const v of loop){
+    const t=distance(v)
+    if((u<0)!==(t<0))clipped.push(prior.clone().lerp(v,u/(u-t)))
+    if(t>=0)clipped.push(v)
+    prior=v;u=t
+   }
+   loop=clipped
+  }
+ }
+ for(const v of loop)v.divide(leaf.scale)
+ if(loop.length)loop.push(loop[0])
+ lastEye.copy(cam.position)
+ return strokeGeometry(loop)
+}
+function reprojectDoor(){
+ if(!doorEdge||lastEye.equals(cam.position))return
+ doorEdge.geometry.dispose()
+ doorEdge.geometry=contour(doorEdge.parent)
+}
+export function highlightDoor(id){
+ const leaf=leaves.get(id)
+ if(doorEdge?.parent===leaf)return
+ if(doorEdge){
+  original.delete(doorEdge)
+  doorEdge.removeFromParent()
+  doorEdge.geometry.dispose()
+  doorEdge=null
+ }
+ if(leaf){
+  doorEdge=stroke(contour(leaf),edgeInk)
+  doorEdge.userData.doorOutline=true
+  leaf.add(doorEdge)
+ }
+ invalidate()
+}
+
 const wood=new T.MeshStandardMaterial({color:0x783f28})
 const brass=new T.MeshStandardMaterial({color:0xe9b551})
 // Normalized geometry lets a moving leaf keep its hinge transform and picking mesh.
@@ -918,8 +1037,11 @@ function doorGeometry(state,width,height){
  for(let i=0;i<count;i++){
    const t=(i+.5)/count
    const h=crown(state.double?width*2:width,height,state.arch,1-t*(state.double?1:2))-.1
-   const size=count===1?1-.09/width:1/count
-   for(let j=0;j<attr.count;j++)verts.push(t-.5+attr.getX(j)*size,(attr.getY(j)+.5)*h/height-.5,attr.getZ(j))
+   // Share exact strip boundaries. Independently adding and subtracting
+   // half-widths leaves a subpixel crack, particularly around zero.
+   const left=count===1?-.5*(1-.09/width):i/count-.5
+   const right=count===1?-left:(i+1)/count-.5
+   for(let j=0;j<attr.count;j++)verts.push(attr.getX(j)<0?left:right,(attr.getY(j)+.5)*h/height-.5,attr.getZ(j))
  }
  cube.dispose()
  const g=new T.BufferGeometry()
@@ -959,8 +1081,52 @@ export function doors(states){
 export function pickDoor(e){
   const ray=new T.Raycaster()
   ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
-  const hits=ray.intersectObjects([...leaves.values()].filter(m=>m.visible&&!m.parent.userData.cutaway),false)
-  return hits[0]?.object.userData.state
+  const hits=ray.intersectObjects([...leaves.values()].filter(m=>m.visible&&m.parent.visible&&!m.parent.userData.cutaway),false)
+  const first=hits[0]
+  if(!first)return
+  if(clearClick(ray,first))return first.object.userData.state
+}
+function clearClick(ray,first){
+  // Door clicks use the same nearest visible solids as the scene.
+  // Exclude cutaway shadow casters and the leaf's own handle.
+  ray.far=first.distance-.001
+  const blockers=[]
+  for(const level of levels)if(!level.userData.cutaway)level.traverseVisible(m=>{
+   if(m.isMesh&&!m.userData.state&&m.parent!==first.object&&!original.has(m)&&!m.material.transparent)blockers.push(m)
+  })
+  return !ray.intersectObjects(blockers,false).length
+}
+
+// Use the authored opening even after the panel has swung away.
+// This is a pointer hit volume only. It never enters collision or sight.
+export function pickFrame(e){
+  const ray=new T.Raycaster()
+  ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+  const probe=new T.Ray(),box=new T.Box3(),hit=new V(),axis=new V(0,1,0)
+  let first
+  for(const m of leaves.values()){
+   if(!m.visible||!m.parent.visible||m.parent.userData.cutaway)continue
+   const d=m.userData.state,a=d.hinge,b=d.closed,h=d.height??8
+   const dx=b.x-a.x,dz=b.z-a.z,w=Math.hypot(dx,dz)
+   if(w<.01)continue
+   const angle=-Math.atan2(dz,dx)
+   probe.copy(ray.ray)
+   probe.origin.sub(new V(a.x,a.y,-a.z)).applyAxisAngle(axis,angle)
+   probe.direction.applyAxisAngle(axis,angle)
+   box.min.set(-.115,0,-.565);box.max.set(w+.115,h+.115,.565)
+   if(!probe.intersectBox(box,hit))continue
+   const u=1-Math.min(1,Math.max(0,hit.x/w))*(d.double?1:2)
+   if(hit.y>crown(d.double?w*2:w,h,d.arch,u)+.115)continue
+   const distance=probe.origin.distanceTo(hit)
+   if(!first||distance<first.distance)first={object:m,distance}
+  }
+  if(first&&clearClick(ray,first))return first.object.userData.state
+}
+export function doorAnchor(d){
+ const a=d.hinge,b=d.closed
+ const [clientX,clientY]=project((a.x+b.x)/2,a.y+(d.height??8)*.5,(a.z+b.z)/2)
+ if(clientX<0||clientY<0||clientX>=innerWidth||clientY>=innerHeight)return
+ if(pickFrame({clientX,clientY})?.id===d.id)return [clientX,clientY]
 }
 
 
@@ -1136,4 +1302,74 @@ export function diagnostics(){
   storeyLimit,upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
   hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
   camera:cam.position.toArray(),focus:controls.target.toArray()}
+}
+
+// Draft previews use the same mesh builders in a temporary, synchronous
+// assembly context. Their spatial lists never enter Play or author picking.
+let previewGroup
+export function ghost(data,map){
+ if(previewGroup){
+  previewGroup.removeFromParent()
+  previewGroup.traverse(m=>{
+   if(!m.isMesh)return
+   if(m.isInstancedMesh)m.dispose()
+   if(!Object.values(shapes).includes(m.geometry))m.geometry.dispose()
+   for(const mat of [m.material].flat())mat.dispose()
+  })
+  previewGroup=null;invalidate()
+ }
+ if(!data)return
+ const saved={levels,surfaces,treads,partitions,wallRuns,openingSides,batches,level,sides,groundBatch,partHost}
+ const lights=emitters.length
+ const objects=data.objects??[],fixtures=data.fixtures??[]
+ previewGroup=new T.Group()
+ try{
+  levels=levels.map(()=>new T.Group());surfaces=[];treads=[];partitions=[]
+  wallRuns=new Map();openingSides=new Map();batches=new Map()
+  assemble({...map,objects,fixtures,doors:data.doors??[]},true)
+  flush()
+  for(const o of objects)if(o.roof){
+   const m=makeRoof([o]);if(m)levels[2].add(m)
+  }
+  for(const d of data.doors??[]){
+   const a=d.hinge,b=d.tip??(d.open?d.swung:d.closed)
+   const w=Math.hypot(a.x-b.x,a.z-b.z),h=d.height??8
+   const leaf=new T.Mesh(doorGeometry(d,w,h),wood.clone())
+   leaf.position.set((a.x+b.x)/2,a.y+h/2,-(a.z+b.z)/2)
+   leaf.rotation.y=Math.atan2(b.z-a.z,b.x-a.x)
+   leaf.scale.set(w,h,.18);levels[0].add(leaf)
+  }
+  for(const g of levels)for(const m of [...g.children]){
+   if(m.material===glows.shade){m.dispose();continue}
+   for(const mat of [m.material].flat()){
+    mat.color?.lerp(new T.Color(0x71ffcc),.65)
+    mat.emissive?.setHex(0x12564a)
+    mat.transparent=true;mat.opacity=.62;mat.depthWrite=false
+   }
+   m.castShadow=m.receiveShadow=false
+   m.raycast=()=>{}
+   previewGroup.add(m)
+  }
+  scene.add(previewGroup);invalidate()
+ }finally{
+  emitters.length=lights
+  ;({levels,surfaces,treads,partitions,wallRuns,openingSides,batches,level,sides,groundBatch,partHost}=saved)
+ }
+}
+export function authorSurface(e){
+ const ray=new T.Raycaster()
+ ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+ const targets=levels.flatMap(g=>g.userData.cutaway?[]:g.children.filter(m=>m.visible&&(m.userData.hosts||surfaces.includes(m))))
+ const matrix=new T.Matrix4()
+ for(const hit of ray.intersectObjects(targets,false)){
+  const m=hit.object,host=m.userData.hosts?.[hit.instanceId]??null
+  if(!host&&m.isInstancedMesh)continue
+  if(host){m.getMatrixAt(hit.instanceId,matrix);matrix.premultiply(m.matrixWorld)}
+  else matrix.copy(m.matrixWorld)
+  const n=hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(matrix))
+  if(n.y<.01)continue
+  const {x,y,z}=hit.point
+  return {x,y,z:-z,host,normal:{x:n.x,y:n.y,z:-n.z}}
+ }
+ return null
 }

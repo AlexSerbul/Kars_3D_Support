@@ -2,12 +2,13 @@ import {sameBody} from './cover.mjs'
 import {tracking,reached} from './tracking.mjs'
 import {scheduler} from './queries.mjs'
 import {knowledge} from './exploration.mjs'
-import {roomAt} from './rooms.mjs'
+import {roomAt,crossesLocked} from './rooms.mjs'
 import {id} from './scene.mjs'
 let asPlayer=false,runner,records,pending=false
 export const previewing=()=>asPlayer
 export function acceptedBy(a,b){return !detected||!!records?.get(a.id+':'+b.id)?.sees}
 export function stats(){return {...runner?.stats}}
+export const visionReady=()=>!pending
 export function cached(a,b){return pending?null:records?.get(a.id+':'+b.id)}
 export function sightContext(a,b,from,to){
  const first=checkpoints.get(a.id),second=checkpoints.get(b.id)
@@ -57,12 +58,12 @@ function persist(user,store,next){
 }
 let authorized=new Set(),audience,ownership,last,states=new Map(),detected=null
 const checkpoints=new Map()
-export function movement(doc,move,basis,body,refresh){
+export function movement(doc,move,basis,body,refresh,exploration=false){
  const t=doc.object
  if(!t||!move.passed?.waypoints?.length||!checkpoints.has(t.id))return
  const entry=checkpoints.get(t.id),shape=body(t)
  const center=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
- const path=move.passed.waypoints.map(q=>({...shape,...basis.fromBoard(q.x+center.x,q.y+center.y,q.elevation),explicit:q.explicit}))
+ const path=move.passed.waypoints.map(q=>({...shape,...basis.fromBoard(q.x+center.x,q.y+center.y,q.elevation),explicit:exploration||q.explicit}))
  entry.path=path;entry.moving=true
  const done=()=>{if(entry.path===path&&t.document.parent===canvas.scene){
   entry.moving=false;reached(entry,body(t),true);entry.path=null;refresh()
@@ -85,15 +86,28 @@ export function resetVision(terminate=true){
  authorized.clear();audience=ownership=null;checkpoints.clear()
  if(terminate)runner?.reset();pending=false;records=null;last=null;states=new Map();detected=null}
 export function lit(map,p){
- return (states.get(roomAt(map,p))??2)===2
+ return (states.get(roomAt(map,p))??(map.underground?0:2))===2
 }
 export function detectedByUser(t){return !detected||detected.has(t.id)}
+let discoveryEnabled
+export function lockedGroups(map){
+ return game.user.isGM||game.users.activeGM?[]:[...new Set((map.rooms??[]).filter(r=>!r.orphan&&!states.get(r.group)).map(r=>r.group))]
+}
+export function routeAllowed(map,path){
+ if(game.user.isGM||game.users.activeGM)return true
+ return !crossesLocked(map.rooms,path,group=>!states.get(group))
+}
 export function vision({map,v,native,body,clear,refresh,changed}){
- if(!map.rooms?.some(r=>!r.orphan)||game.user.isGM&&!asPlayer){
+ if(!map.underground&&!map.rooms?.some(r=>!r.orphan)||game.user.isGM&&!asPlayer){
   if(last!==map){resetVision();last=map;v.exploration(null)}
   return
  }
  const scene=canvas.scene,uid=game.user.id
+ const online=!!game.users.activeGM
+ if(online!==discoveryEnabled){
+  discoveryEnabled=online
+  resetVision();changed?.()
+ }
  const all=canvas.tokens.placeables.filter(t=>native(t)&&(!asPlayer||!t.document.hidden)),own=all.filter(t=>asPlayer?t.controlled:t.isOwner)
  const selection=own.filter(t=>t.controlled)
  const observers=selection.length?selection:own
@@ -161,8 +175,12 @@ export function vision({map,v,native,body,clear,refresh,changed}){
    memory.rooms=memory.rooms?.filter(r=>r!==room)
    for(const [token,list] of Object.entries(memory.tokens??{}))memory.tokens[token]=list.filter(r=>r!==room)
   }
+  // Without a GM only this user's valid saved rooms can be lit.
+  // Never inherit another user's knowledge or save absent-GM trails.
+  const policy={...settings.policy}
+  if(!online)for(const r of map.rooms)if(!memory.rooms?.includes(r.group)&&policy[r.group]!=='reveal')policy[r.group]='hide'
   // Transfer only the discoveries of this specific placed token.
-  for(const t of own){
+  if(online)for(const t of own){
    const priorTokens=memory.tokens??={}
    const rooms=new Set(priorTokens[t.id])
    for(const group of ready.history.get(t.id)??[])if(settings.policy?.[group]!=='hide')rooms.add(group)
@@ -176,15 +194,29 @@ export function vision({map,v,native,body,clear,refresh,changed}){
    }
    priorTokens[t.id]=[...rooms]
   }
-  const result=knowledge(map,own.map(t=>[t.id,bodies.get(t.id)]),clear,memory,settings.policy,ready.discoveries)
+  const result=knowledge(map,own.map(t=>[t.id,bodies.get(t.id)]),clear,memory,policy,ready.discoveries)
   last=key;states=result.states
+  if(!online){
+   records=new Map(records)
+   for(const key of records.keys()){
+    const [from,to]=key.split(':').map(id=>bodies.get(id))
+    if(!from||!to||!routeAllowed(map,[from,to]))records.delete(key)
+   }
+  }
+  if(map.underground){
+   if(online)records=new Map(records)
+   for(const key of records.keys()){
+    const target=bodies.get(key.split(':')[1])
+    if(!target||!lit(map,target))records.delete(key)
+   }
+  }
   detected=new Set((own.length?all:[]).filter(t=>own.includes(t)||lit(map,bodies.get(t.id))&&observers.some(a=>cached(a,t)?.sees)).map(t=>t.id))
   for(const t of [...game.user.targets])if(!detected.has(t.id))t.setTarget(false,{releaseOthers:false})
   v.exploration(map,states)
   const stamp={...memory.stamp}
   for(const [room,state] of states)if(state===2&&(stamp[room]??0)<=Math.max(settings.epoch??0,settings.reset?.[room]??0))stamp[room]=Date.now()
   const next={...result.memory,stamp,generation,epoch:settings.epoch??null,reset:settings.reset??{}}
-  if(!asPlayer&&JSON.stringify(prior)!==JSON.stringify(next)){
+  if(online&&!asPlayer&&JSON.stringify(prior)!==JSON.stringify(next)){
    persist(game.user,store,next)
   }
   Hooks.callAll('kars3dExploration',{sceneId:scene.id,states:Object.fromEntries(states)})

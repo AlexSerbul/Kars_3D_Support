@@ -83,8 +83,8 @@ export function airspace(map,edges,floors,terrain,{inside,mix,gap,length}){
   }
   return true
  }
- function plan(a,b,r,h,others){
-  const valid=(p,q)=>free(p,q,r,h,others)
+ function plan(a,b,r,h,others,legal=()=>true){
+  const valid=(p,q)=>legal(p,q)&&free(p,q,r,h,others)
   if(!valid(a,a)||!valid(b,b))return null
   if(valid(a,b))return [a,b]
   // A deck lip often blocks a diagonal even with an open vertical shaft.

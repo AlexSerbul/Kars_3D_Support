@@ -26,7 +26,7 @@ export function wallSections(map,a,b,y){
   const t=(from+to)/2
   const side=k=>roomAt(map,{x:a.x+t*u+k*v,y,z:a.y+t*v-k*u})
   const left=side(-.6),right=side(.6)
-  const sides=left&&right?[left,right]:null
+  const sides=map.underground||left&&right?[left,right]:null
   const old=spans.at(-1)
   if(old&&old.sides?.[0]===sides?.[0]&&old.sides?.[1]===sides?.[1])old.to=to
   else spans.push({from,to,sides})

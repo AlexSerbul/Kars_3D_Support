@@ -8,6 +8,24 @@ const node=(parent,tag,cls,text='')=>{
  return el
 }
 
+// The pinned token is the sole subject, regardless of canvas selection.
+const adding=new WeakSet()
+function canJoin(t){
+ const d=t.document,c=game.combats.viewed
+ if(!t.isOwner||!t.actor||d.inCombat||d.parent!==canvas.scene||canvas.tokens.get(t.id)!==t)return false
+ if(!c)return game.user.isGM
+ if(c.scene&&c.scene!==canvas.scene||c.combatants.some(a=>a.tokenId===t.id&&a.sceneId===canvas.scene.id))return false
+ return t.actor.testUserPermission(game.user,'OWNER')
+}
+async function join(t,button){
+ const doc=t.document
+ if(!button.isConnected||adding.has(doc)||!canJoin(t))return
+ adding.add(doc);button.disabled=true
+ try{await doc.toggleCombatant({active:true})}
+ catch(e){console.warn('Kars encounter',e);ui.notifications.warn('Foundry could not add this token to the encounter.')}
+ finally{adding.delete(doc);button.disabled=false}
+}
+
 function turn(t){
  const c=game.combat
  if(!c?.started||!c.turns.length)return
@@ -80,7 +98,8 @@ export function paint(el,t,observer,body,pinned,view){
  const health=pct(hp?.value)
  const range=observer&&observer!==t?distance(body(observer),body(t)).toFixed(1)+' ft':''
  const b=budget(t)
- const signature=JSON.stringify([view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
+ const include=pinned&&canJoin(t)
+ const signature=JSON.stringify([include,view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
  rules?.signature(t)])
  if(el.signature===signature)return
  el.signature=signature
@@ -137,6 +156,13 @@ export function paint(el,t,observer,body,pinned,view){
     const key='flags.'+id+'.flank.'
     await t.document.update(view.ruling===false?{[key+'-='+observer.id]:null}:{[key+observer.id]:view.ruling===undefined})
    }
+  }
+  if(include){
+   const add=node(tools,'button','add-encounter')
+   add.title='Add to Encounter'
+   add.setAttribute('aria-label',add.title)
+   node(add,'i','fa-solid fa-swords')
+   add.onclick=()=>join(t,add)
   }
   const settings=node(tools,'button','settings','⚙')
   settings.title='Token settings'

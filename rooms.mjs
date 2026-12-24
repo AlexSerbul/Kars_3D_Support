@@ -40,3 +40,38 @@ export function concealed(map,d,eyes,userId){
   return eye.y>=p.y-1&&eye.y<p.y+p.height&&(d.secretSide==='from'?sign<0:sign>0)
  })
 }
+
+// Check every interval cut by room boundaries, including narrow slivers
+// between one-foot planner samples and vertical crossings during flight.
+export function crossesLocked(rooms,points,locked){
+ for(const room of rooms??[]){
+  if(room.orphan||!locked(room.group))continue
+  const single={rooms:[room]}
+  for(let i=1;i<points.length;i++){
+   const a=points[i-1],b=points[i]
+   if(Math.min(a.y,b.y)>=room.top||Math.max(a.y,b.y)<room.y)continue
+   const dx=b.x-a.x,dz=b.z-a.z,dy=b.y-a.y
+   const times=[0,1]
+   if(dy)for(const h of [room.y,room.top]){
+    const t=(h-a.y)/dy;if(t>0&&t<1)times.push(t)
+   }
+   let prev=room.points.at(-1)
+   for(const q of room.points){
+    const x=q.x-prev.x,z=q.y-prev.y,det=dx*z-dz*x
+    if(det){
+     const t=((prev.x-a.x)*z-(prev.y-a.z)*x)/det
+     const u=((prev.x-a.x)*dz-(prev.y-a.z)*dx)/det
+     if(t>0&&t<1&&u>=0&&u<=1)times.push(t)
+    }
+    prev=q
+   }
+   times.sort((a,b)=>a-b)
+   if(roomAt(single,b))return true
+   for(let j=1;j<times.length;j++){
+    const t=(times[j]+times[j-1])/2
+    if(roomAt(single,{x:a.x+t*dx,y:a.y+t*dy,z:a.z+t*dz}))return true
+   }
+  }
+ }
+ return false
+}

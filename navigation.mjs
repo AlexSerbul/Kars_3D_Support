@@ -1,3 +1,4 @@
+import {crossesLocked} from './rooms.mjs'
 import {rules} from './rules.mjs'
 import {airspace} from './flight.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
@@ -57,6 +58,21 @@ export function footprint(f){
 export function geometry(map){
  const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
  const blockedByRoof=roofBlocker(map.objects)
+ // Invisible underground lids participate in sight, never camera picking.
+ // An open top, floor cut or stairwell retains the authored aperture.
+ const lids=map.underground?(map.rooms??[]).filter(r=>!r.orphan&&!r.openTop).map(r=>{
+  const slabs=map.objects.filter(o=>o.kind==='Floor'&&Math.abs(o.y-r.top)<eps)
+  // A ceiling belongs only to the outer top of a group. A real floor
+  // still blocks below even where two room volumes share an open span.
+  const holes=map.rooms.filter(q=>!q.orphan&&q!==r&&q.group===r.group&&q.y<=r.top+eps&&q.top>r.top+eps).map(polygon)
+  for(const o of map.objects){
+   if(o.kind==='FloorCut'&&slabs.some(s=>s.id===o.floorOwner))holes.push(polygon(o))
+   if(o.stairs&&slabs.some(s=>s.id===o.stairs.slab))for(const c of o.stairs.cuts??[]){
+    holes.push(c.points?polygon(c):[[c.west,c.south],[c.west,c.north],[c.east,c.north],[c.east,c.south]].map(([x,z])=>({x,z})))
+   }
+  }
+  return {y:r.top,poly:polygon(r),holes}
+ }):[]
  const edges=[],floors=[],flights=[],bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){
@@ -151,7 +167,7 @@ export function geometry(map){
    if(Math.max(u,v)>=-limit&&Math.min(u,v)<=limit)near.push(e)
   }
   const fn=(u,v,sight)=>test(u,v,sight,near)
-  fn.glass=near.some(e=>e.type==='glass')
+  fn.glass=!!lids.length||near.some(e=>e.type==='glass')
   return fn
  }
  clear.plan=plan
@@ -172,6 +188,12 @@ export function geometry(map){
  function test(a,b,sight,near){
   clear.rays++
   if(blockedByRoof?.(a,b))return false
+  if(sight&&a.y!==b.y)for(const lid of lids){
+   const t=(lid.y-a.y)/(b.y-a.y)
+   if(t<=0||t>=1)continue
+   const hit=mix(a,b,t)
+   if(inside(hit,lid.poly)&&!lid.holes.some(poly=>inside(hit,poly)))return false
+  }
   for(const e of near){
    if(e.type==='void'||(sight&&e.type==='glass'))continue
    const dy=b.y-a.y
@@ -223,11 +245,28 @@ export function geometry(map){
  }
  let air
  function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
- function plan(a,b,r=2.5,h=5,others=[],mode='walk'){
-  if(mode==='fly')return flight().plan(a,b,r,h,others)
-  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.01||flights.some(stops=>stops.some(t=>length(p,t)<.09))
+ function plan(a,b,r=2.5,h=5,others=[],mode='walk',blocked=[]){
+  const denied=new Set(blocked)
+  const locked=blocked.length?map.rooms.filter(q=>denied.has(q.group)):[]
+  const legal=(u,v)=>!locked.length||!crossesLocked(locked,[u,v],()=>true)
+  if(mode==='fly')return flight().plan(a,b,r,h,others,legal)
+  // A native correction midway through a tread animation has a real
+  // interpolated elevation. Accept only points along the authored path.
+  function stairIndex(chain,p){
+   for(let i=0;i<chain.length;i++){
+    const a=chain[i],b=chain[i+1]
+    if(length(a,p)<.06)return i
+    if(!b)continue
+    const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z
+    const t=((p.x-a.x)*x+(p.y-a.y)*y+(p.z-a.z)*z)/(x*x+y*y+z*z)
+    if(t>0&&t<1&&length(mix(a,b,t),p)<.06)return i+t
+   }
+   return null
+  }
+  const chainFor=stops=>{const [lo,hi]=landings(stops,r);return [lo,...stops,hi]}
+  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.01||flights.some(stops=>stairIndex(chainFor(stops),p)!==null)
   if(!grounded(a)||!grounded(b))return null
-  const valid=(x,y)=>walk(x,y,r,h,others)
+  const valid=(x,y)=>legal(x,y)&&walk(x,y,r,h,others)
   function horizontal(start,end){
    const path=search(start,end)
    if(!path)return null
@@ -293,17 +332,18 @@ export function geometry(map){
    const [low,high]=landings(stops,r)
    const chain=[low,...stops,high]
    function attach(p){
-    const i=stops.findIndex(t=>length(p,t)<.09)
-    if(i>=0)return {index:i+1,path:[p]}
+    const i=stairIndex(chain,p)
+    if(i!=null)return {index:i,path:[p]}
     const index=p.y===last.y?chain.length-1:0
     const path=horizontal(p,chain[index])
     return path?{index,path}:null
    }
    const left=attach(a),right=attach(b)
    if(!left||!right)continue
-   const run=chain.slice(Math.min(left.index,right.index)+1,Math.max(left.index,right.index))
+   const run=chain.slice(Math.floor(Math.min(left.index,right.index))+1,Math.ceil(Math.max(left.index,right.index)))
    if(left.index>right.index)run.reverse()
-   return [...left.path,...run,...right.path.reverse()]
+   const result=[...left.path,...run,...right.path.reverse()]
+   if(result.every((p,i)=>!i||legal(result[i-1],p)))return result
   }
   return null
  }
@@ -419,4 +459,47 @@ export function contactPath(start,points,blockers){
   return clipped
  }
  return points
+}
+
+// Try the exact click first. A wall, a closed door or an unknown room
+// between the click and a candidate is not a valid correction.
+export function nearby(geo,from,end,others,locked,known,levelAt){
+ if(!known(end)||geo.walk(end,end,from.radius,from.height,others))return null
+ const height=Math.min(1,from.height/2)
+ const clicked={...end,y:end.y+height}
+ const candidates=[]
+ const limit=Math.ceil(from.radius*2+3)
+ for(let x=-limit;x<=limit;x++)for(let z=-limit;z<=limit;z++){
+  const d=x*x+z*z
+  if(!d||d>limit*limit)continue
+  const p={...end,x:end.x+x,z:end.z+z}
+  const surface=geo.surface(p)
+  if(surface==null||Math.abs(surface-end.y)>.01||levelAt(surface)!==levelAt(end.y))continue
+  p.y=surface
+  if(!known(p)||!geo.walk(p,p,from.radius,from.height,others))continue
+  if(!geo.clear(clicked,{...p,y:p.y+height}))continue
+  candidates.push({d,p,bias:length(from,p)})
+ }
+ candidates.sort((a,b)=>a.d-b.d||a.bias-b.bias)
+ for(const {p} of candidates){
+  const path=geo.plan(from,p,from.radius,from.height,others,'walk',locked)
+  if(path)return path
+ }
+ return null
+}
+export function approachPoints(from,d){
+ const a=d.hinge,b=d.closed,width=Math.hypot(b.x-a.x,b.z-a.z)
+ if(!width)return []
+ const dx=(b.x-a.x)/width,dz=(b.z-a.z)/width
+ const side=Math.sign((from.x-a.x)*dz-(from.z-a.z)*dx)
+ if(!side)return []
+ const points=[]
+ for(let depth=1;depth<=4;depth++){
+  const gap=side*(from.radius+depth)
+  for(let i=0;i<=Math.ceil(width);i++){
+   const offset=width*i/Math.ceil(width)
+   points.push({x:a.x+dx*offset+dz*gap,y:a.y,z:a.z+dz*offset-dx*gap})
+  }
+ }
+ return points.sort((p,q)=>length(from,p)-length(from,q))
 }

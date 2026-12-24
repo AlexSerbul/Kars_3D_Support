@@ -1,4 +1,4 @@
-# Kars 3D Support 0.4.12
+# Kars 3D Support 0.4.13
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
@@ -6,19 +6,29 @@ For Foundry VTT generation 14. Tested core version 14.371. The module bundles Th
 
 ## Installation
 
-In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [latest manifest URL](https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.json). For a manual installation, use the ZIP on the [release page](https://github.com/AlexSerbul/Kars_3D_Support/releases/tag/v0.4.12).
+In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [latest manifest URL](https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.json). For a manual installation, use the ZIP on the [release page](https://github.com/AlexSerbul/Kars_3D_Support/releases/tag/v0.4.13).
 
 1. Back up the world before installing. For manual installation with Foundry stopped, place the module folder at Data/modules/kars-3d-support. Move earlier copies outside Data/modules.
 2. Start Foundry. Enable Kars 3D Support in Manage Modules and reload all clients.
 3. Import a compatible gridless scene with a v1 Kars recipe into a blank scene. Use feet and a grid distance of 5. No maps or actors are bundled.
 4. Drag actors onto clear ground. Token dimensions come from Foundry. Set ownership, unpause and double-click a miniature for its native sheet.
 
+## Changes in 0.4.13
+
+- The 3D board stays covered during scene loading. Use the recovery controls if loading fails.
+- Select Underground in a compatible editor to use invisible room ceilings and dark unassigned space. Assign rooms around all playable floors and define openings. GM overview and Build remain unrestricted.
+- The token ring scales down at a distance. Add to Encounter uses native permissions. Initiative and encounter start are separate actions.
+- During exploration the destination circle shows occupied space. Right-click again to redirect or press Escape to interrupt. A nearby legal stop may replace a blocked destination.
+- The GM can set **Token Movement Animation Speed** from 5 to 100 feet per second in increments of 5. The default is 20. Movement costs and action allowances are unchanged.
+- When the GM is offline, players can move around unexplored rooms through known space. Native pause, permissions and connection requirements still apply.
+
 ## Changes in 0.4.12
 
 - Use Open top in the Editor for a courtyard. To discover it from outside, an observer needs a clear view through the opening to the interior. Orbiting the camera and hiding a roof do not change sight. Very narrow gaps may fall between sight samples.
 - The default soft fog edge remains 2.5 feet. Repeated reveals reuse edge textures and update changed floor bands. Choose zero softness for hard edges.
 - Travel updates follow animated progress. Adaptive resolution waits for a quiet interval before restoring detail. Scenes with many torches prioritize nearby dynamic lights.
-- Optional rules providers can request cover on demand, restrict identification by observer and offer a menu on right-clicking a nearby door. Left-click retains the normal door action.
+- Optional rules providers can request cover on demand and restrict identification by observer.
+- Hover over a door or its empty frame in Play to outline the visible leaf and show a round door control. Left-click to operate it. Right-click shows two inactive placeholders for locks and tools. Escape dismisses the controls.
 
 ## Controls
 
@@ -32,7 +42,7 @@ In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [late
 | Left-click, Shift-click | Select an owned miniature, change multiple selection |
 | Hover, Alt, right-click miniature | Inspect, show all visible rings, pin your ring |
 | T, Shift+T | Target under pointer, add or remove one. T on empty ground clears targets. |
-| Left-click a door | Toggle. Players need a nearby owned token, an active GM viewing the same 3D scene and unpaused play. |
+| Left-click a door | Toggle. During exploration one selected owned token can walk to a closed door before requesting Open. Players need an owned token, an active GM viewing the same 3D scene and unpaused play. |
 | Right-click a destination outside combat | Start walking immediately |
 | Walk or Fly in combat | Preview, then left-click to move. Ctrl-click for a waypoint, right-click to undo, Esc to cancel. Change movement type at a pin. |
 | Ctrl+Shift+A | Place a manual area with one owned caster selected |

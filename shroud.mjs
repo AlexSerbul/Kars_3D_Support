@@ -1,6 +1,6 @@
 import {makeAtlas,discardAtlas,markBand} from './fog-atlas.mjs'
 import * as T from './three.module.js'
-import {roomAt} from './rooms.mjs'
+import {roomAt,portalGraph} from './rooms.mjs'
 const black=new T.MeshBasicMaterial({color:0x10121a,side:T.DoubleSide})
 // A lower ceiling can be coplanar with the next walkable floor. Bias
 // only the two caps in depth, keeping the extrusion closed at the seam.
@@ -8,6 +8,7 @@ const capBlack=black.clone()
 capBlack.polygonOffset=true;capBlack.polygonOffsetUnits=2
 const volumes=new T.Group(),count={value:0},data={value:null}
 let map,states,signature,firstFrame=false,epoch=0,until=0
+const interior={value:false}
 let atlas
 function drop(){
  discardAtlas(atlas?.color);discardAtlas(atlas?.ramp)
@@ -30,7 +31,7 @@ export function roomFrameDrawn(before,now){
  for(const item of fading.values())item.start+=stall
 }
 export function known(p){
- return !map||states.get(roomAt(map,p))!==0
+ return !map||(states.get(roomAt(map,p))??(map.underground?0:2))!==0
 }
 export function refreshFog(scene,width){
  if(map)shroud(scene,map,states,width)
@@ -38,7 +39,7 @@ export function refreshFog(scene,width){
 export function shroud(scene,source,status=new Map(),width=2.5){
  const walls=source?.objects?.filter(o=>o.kind==='Wall')??[]
  const leaves=source?.doors?.filter(d=>!d.open)??[]
- const key=JSON.stringify([width,source?.revision,source?.rooms,walls,leaves,...status])
+ const key=JSON.stringify([width,source?.underground,source?.revision,source?.rooms,walls,leaves,...status])
  const softness=Math.min(5,Math.max(0,width))
  if(map===source&&key===signature)return
  epoch=performance.now();until=0;elapsed.value=0
@@ -52,7 +53,7 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  }
  for(const [id,item] of fading)if(!status.has(id)||epoch>=item.start+1000)fading.delete(id)
  else until=Math.max(until,item.start+1000)
- signature=key;map=source;states=status
+ signature=key;map=source;states=status;interior.value=!!source?.underground
  for(const m of volumes.children)m.geometry.dispose()
  volumes.clear()
  scene.add(volumes)
@@ -70,6 +71,7 @@ export function shroud(scene,source,status=new Map(),width=2.5){
   }
 
  }
+ if(softness&&rooms.length&&map.portals?.length)portalEdges(map,states,softness)
  enabled.value=false;count.value=0
  if(!rooms.length){drop();return}
  const bounds=new T.Box2()
@@ -85,7 +87,7 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  if(bands<1){drop();return}
  const dx=Math.min(1536,Math.ceil(w*6))
  const dy=Math.min(Math.floor(4096/bands),Math.ceil(h*6))
- const layout=JSON.stringify([x,z,w,h,heights,enabled.value,rooms.map(r=>[r.group,r.y,r.top,r.points])])
+ const layout=JSON.stringify([interior.value,x,z,w,h,heights,enabled.value,rooms.map(r=>[r.group,r.y,r.top,r.points])])
  if(layout!==atlas?.layout){
   drop()
   atlas={layout,rows:[],color:makeAtlas(dx,bands*dy,false),
@@ -132,7 +134,7 @@ export function shroud(scene,source,status=new Map(),width=2.5){
   }
   const changed=dirty(colors,old?.colors)
   if(changed){
-   const ctx=paint(color,changed,'#ffffff')
+   const ctx=paint(color,changed,interior.value?'#000000':'#ffffff')
    for(let j=0;j<list.length;j++){
     ctx.fillStyle=colors[j];ctx.beginPath()
     for(const p of list[j].points)ctx.lineTo(p.x,p.y)
@@ -248,6 +250,7 @@ export function maskFloor(up,y){
  for(const m of volumes.children)m.visible=up||m.userData.floor<y-.001
 }
 export function shade(shader,ground=true){
+ shader.uniforms.karsInterior=interior
  shader.uniforms.groundMask={value:ground!==false}
  shader.uniforms.fogCeiling=ceiling
  shader.uniforms.fogEdge=edge;shader.uniforms.fogEnabled=enabled
@@ -257,27 +260,94 @@ export function shade(shader,ground=true){
  uniform float revealTime;
  uniform float fogCeiling;
  uniform bool groundMask;
+ uniform bool karsInterior;
  uniform int volumeCount;
  uniform sampler2D volumeData;
  uniform vec4 volumeBounds;
  uniform float volumeLimits[65];
  ${featherGLSL}
  vec4 visibilityAt(vec3 p){
-  if(p.y>=fogCeiling-.025)return vec4(1.,1.,1.,0.);
+  vec4 outside=karsInterior?vec4(0.):vec4(1.,1.,1.,0.);
+  if(volumeCount==0||p.y>=fogCeiling-.025)return outside;
   vec2 uv=(p.xz-volumeBounds.xy)*volumeBounds.zw;
-  if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return vec4(1.,1.,1.,0.);
+  if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return outside;
   for(int i=0;i<volumeCount;i++){
    if(p.y>=volumeLimits[i]-.025 && p.y<volumeLimits[i+1]-.025)
     return vec4(texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount))).rgb,groundMask?featherAt(p.xz,uv,i):0.);
   }
-  return vec4(1.,1.,1.,0.);
+  return outside;
  }
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
- if(volumeCount>0){
+ if(volumeCount>0||karsInterior){
   vec4 maskState=visibilityAt((cameraPosition-vViewPosition*mat3(viewMatrix))*vec3(1.,1.,-1.));
-  vec3 prior=maskState.b<.25?vec3(.006):vec3(dot(outgoingLight,vec3(.06,.12,.02)));
+  vec3 prior=maskState.b<.25?(karsInterior?vec3(.00518,.00605,.01033):vec3(.006)):vec3(dot(outgoingLight,vec3(.06,.12,.02)));
   outgoingLight=maskState.r<.75?prior:mix(prior,outgoingLight,smoothstep(0.,1.,maskState.g+revealTime));
   outgoingLight=mix(outgoingLight,vec3(.00518,.00605,.01033),maskState.a);
  }
  #include <opaque_fragment>`)
+}
+
+// Keep the sealed extrusion behind the opening. Scatter a little light
+// across the visible jamb and lintel, without sampling the hidden side.
+// One batched draw per elevation, no depth copies or atlas uploads.
+const throat=new T.ShaderMaterial({
+ transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
+ vertexShader:`
+ attribute vec4 aperture;
+ attribute vec2 shape;
+ varying vec4 mouth;
+ varying vec2 arch;
+ varying vec3 point;
+ void main(){
+  mouth=aperture;arch=shape;point=position;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+ }`,
+ fragmentShader:`
+ varying vec4 mouth;
+ varying vec2 arch;
+ varying vec3 point;
+ void main(){
+  float x=mouth.x,y=mouth.y,w=mouth.z,h=mouth.w;
+  float top=h-arch.x*(1.-sqrt(max(0.,1.-x*x/(w*w))));
+  float edge=min(w-abs(x),min(top-y,y+.3));
+  if(edge<0.)discard;
+  float textureNoise=sin(point.x*1.3+point.z*1.6+point.y*.9)+.6*sin(dot(point,vec3(3.3,-2.5,1.8)));
+  float strength=clamp(arch.y/5.,0.,1.);
+  float spread=.3+.65*arch.y;
+  float rim=1.-smoothstep(0.,spread,max(0.,edge*(1.+.12*textureNoise)));
+  gl_FragColor=vec4(vec3(.23,.22,.24),strength*(.045+.37*rim)*(.92+.05*textureNoise));
+  #include <colorspace_fragment>
+ }`
+})
+function portalEdges(map,states,width){
+ const openings=new Map(map.objects.flatMap(o=>(o.openings??[]).map(p=>[p.id,p])))
+ const bands=new Map(),links=new Map(portalGraph(map).map(p=>[p.id,p]))
+ for(const p of map.portals??[]){
+  const link=links.get(p.id)
+  if(!link?.transmitsLight||link.ambiguous||link.window||p.vertices?.length)continue
+  const from=states.get(link.from)===0,to=states.get(link.to)===0
+  if(from===to)continue
+  const [a,b]=p.points,w=Math.hypot(b.x-a.x,b.y-a.y)/2
+  if(w<.05)continue
+  const dx=(b.x-a.x)/(2*w),dz=(b.y-a.y)/(2*w),x=(a.x+b.x)/2,z=(a.y+b.y)/2
+  const hidden=from?link.from:link.to
+  const sign=[1,-1].find(s=>roomAt(map,{x:x+dz*s*.18,y:p.y+.1,z:z-dx*s*.18})===hidden)
+  if(!sign)continue
+  const arch=openings.get(p.opening)?.arch?Math.min(w,.4*p.height):0
+  if(!bands.has(p.y))bands.set(p.y,{pos:[],uv:[],shape:[]})
+  const {pos,uv,shape}=bands.get(p.y)
+  for(const [u,v] of [[-1,0],[1,0],[1,1],[-1,0],[1,1],[-1,1]]){
+   pos.push(x+dx*u*w-dz*sign*.06,p.y+v*p.height,-z-dz*u*w-dx*sign*.06)
+   uv.push(u*w,v*p.height,w,p.height)
+   shape.push(arch,width)
+  }
+ }
+ for(const [y,{pos,uv,shape}] of bands){
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  g.setAttribute('aperture',new T.Float32BufferAttribute(uv,4))
+  g.setAttribute('shape',new T.Float32BufferAttribute(shape,2))
+  const mesh=new T.Mesh(g,throat)
+  mesh.userData.floor=y;volumes.add(mesh)
+ }
 }

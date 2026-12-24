@@ -3,7 +3,7 @@ import {coverCache,sameRecipe} from './cover.mjs'
 import {rules,registerRules} from './rules.mjs'
 import {leavesOnly} from './queries.mjs'
 import {tools} from './tools.mjs'
-import {nativeFog,movement,stats,sightContext,acceptedBy,previewing,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
+import {visionReady,nativeFog,movement,stats,sightContext,acceptedBy,previewing,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
@@ -94,8 +94,11 @@ function redraw(){
     const edge=v.project(q.x+v.miniDiameter(pawn.userData)/2,q.y,-q.z)
     const edgeZ=v.project(q.x,q.y,-q.z+v.miniDiameter(pawn.userData)/2)
     const radius=Math.hypot(edge[0]-bottom[0],edgeZ[0]-bottom[0])
-    const r=Math.max(74,radius*1.55+16,Math.abs(bottom[1]-p[1])*.78+radius*.46+22)
-    el.style.setProperty('--r',r+'px')
+    const r=Math.max(radius*1.55+16,Math.abs(bottom[1]-p[1])*.78+radius*.46+22)
+    const compact=r<93
+    el.classList.toggle('compact',compact)
+    const extent=compact?Math.max(40,r*.82+(r-60)*.51):r
+    el.style.setProperty('--r',extent+'px')
     el.style.left=p[0]+'px';el.style.top=(p[1]*.6+bottom[1]*.4)+'px'
     el.style.zIndex=id===hover?.id?3:id===pinned?2:1
    }
@@ -225,6 +228,7 @@ function paintScene(){
  v.turn(turn&&restrictedView()&&!identified(canvas.tokens.get(turn))?null:turn)
  v.teamBases(alt||!!game.combat?.started,hover?.id)
  redraw()
+ releaseAfterPaint()
 }
 function linked(){
  return canvas.scene?.levels?.size>1&&!!map?.nativeLevels
@@ -284,7 +288,7 @@ async function mount(){
  const playing=t=>identified(t)&&!t.document.hidden
  hints=guides({v,body,allowed:playing})
  combatSpace=melee({body,allowed:playing,clear:(a,b)=>walk.clear(a,b)})
- walk=(await import('./walk.mjs')).walking({root,v,selected,allowed:playing,body,basis,levelAt,refresh})
+ walk=(await import('./walk.mjs')).walking({root,v,doorPlay:()=>visible&&!editing&&!area?.active&&!previewing(),selected,allowed:playing,body,basis,levelAt,refresh})
  area=templates({root,v,body,allowed:playing,targetable:t=>allowed(t)&&!t.document.hidden,selected,walk,refresh})
  kit=tools({v,root,body,pick,basis,levelAt,getMap:()=>map,walk,area,allowed})
  for(const event of ['drop','pointermove','pointerdown','pointerup','dblclick']){
@@ -314,7 +318,7 @@ async function mount(){
   }catch(err){console.error('Kars actor drop',err);ui.notifications.error('Foundry could not place the actor. Check permissions and the compendium entry.')}
  })
  v.onOverlay(redraw)
- v.surface.addEventListener('webglcontextlost',()=>{stop();ui.notifications.warn('3D unavailable. Switched to 2D.')})
+ v.surface.addEventListener('webglcontextlost',()=>{if(visible){protect(canvas.scene);stop();recovery()}})
  v.surface.addEventListener('pointerdown',e=>{down=e},true)
  v.surface.addEventListener('pointermove',e=>{if(!e.buttons){if(area.move(e))return;walk.move(e);const t=pick(e);if(hover!==t){hover=t;refresh()}v.highlight(t?.id);v.surface.style.cursor=t?'pointer':'grab'}})
  v.surface.addEventListener('pointerleave',()=>{hover=null;v.highlight(null);refresh()})
@@ -361,12 +365,52 @@ function coverStage(){
   stage.renderable=false
  }
 }
+
+// Gate the compositor, not just the PIXI stage. canvasInit precedes the
+// first native draw. A callback from the actual masked render releases it.
+let curtain,epoch=0
+function uncover(){
+ if(!curtain)return
+ clearTimeout(curtain.timer)
+ curtain.element.remove()
+ curtain=null
+}
+function recovery(){
+ if(!curtain||curtain.element.childElementCount)return
+ const note=document.createElement('span')
+ note.textContent='Waiting for a protected 3D view.'
+ curtain.element.append(note)
+ for(const [title,url] of [['Reload',location.href],['Return to join',foundry.utils.getRoute('join')]]){
+  const a=document.createElement('a');a.textContent=title;a.href=url
+  a.style.cssText='color:white;text-decoration:underline;padding:1rem'
+  curtain.element.append(a)
+ }
+}
+function protect(scene){
+ uncover()
+ const element=document.createElement('div')
+ element.id='kars-loading'
+ element.style.cssText='position:fixed;inset:0;z-index:2147483647;background:black;color:white;display:flex;align-items:center;justify-content:center'
+ element.setAttribute('aria-label','Loading protected 3D scene')
+ document.body.append(element)
+ curtain={scene,element,timer:setTimeout(recovery,20000)}
+}
+function releaseAfterPaint(){
+ if(!curtain||curtain.scene!==canvas.scene||!editing&&!visionReady())return
+ const ticket=curtain,serial=epoch
+ v.afterPaint(()=>{
+  if(curtain===ticket&&epoch===serial&&canvas.scene===ticket.scene&&canvas.ready&&visible&&
+     !root.hidden&&(editing||visionReady())&&!v.surface.getContext('webgl2').isContextLost())uncover()
+ })
+}
 async function start(){if(editing)return
  if(!sceneOK())return
  if(!game.settings.get(recipe.id,'enabled'))return
+ const serial=epoch
+ if(!visible&&!curtain)protect(canvas.scene)
  try{
   await (loading??=mount())
-  if(editing||!sceneOK())return
+  if(serial!==epoch||editing||!sceneOK()||!game.settings.get(recipe.id,'enabled'))return
   const key=canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision
   const wasLoaded=loaded?.split(":")[0]===canvas.scene.id
   if(key!==loaded){
@@ -398,9 +442,9 @@ async function start(){if(editing)return
     if(own){if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
   }
   v.invalidate()
- }catch(e){stop();console.error('KARS',e);ui.notifications.error('Kars 3D failed to load. Native board restored.')}
+ }catch(e){if(serial!==epoch)return;stop();if(!curtain)protect(canvas.scene);recovery();console.error('KARS',e)}
 }
-function stop(){restoreStage();if(editing)v?.roof(true,false);editing=false;if(root)delete root.dataset.editing;
+function stop(){restoreStage();if(editing){v?.ghost(null);v?.roof(true,false)};editing=false;if(root)delete root.dataset.editing;
  v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
@@ -408,6 +452,10 @@ function stop(){restoreStage();if(editing)v?.roof(true,false);editing=false;if(r
 // initialization only, when the next scene is known but not yet drawn.
 // An explicitly stored value, even Foundry's own default, always wins.
 Hooks.on('canvasInit',board=>{
+ ++epoch
+ if(supported()&&board.scene?.grid.isGridless&&board.scene.getFlag(recipe.id,'scene')?.version===1&&game.settings.get(recipe.id,'enabled')){
+  if(!walk?.transfer())protect(board.scene)
+ }else uncover()
  if(!supported()||board.ready||editing||!board.scene?.grid.isGridless||
     board.scene.getFlag(recipe.id,'scene')?.version!==1||!game.settings.get(recipe.id,'enabled'))return
  try{
@@ -427,10 +475,11 @@ Hooks.once('init',()=>{
   ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
  ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
  game.settings.register(id,'adaptive',{name:'Adaptive 3D resolution',hint:'Limit the 3D buffer before applying 3D resolution (%). At 16:9 the limits are 1920 × 1080 at rest and about 1066 × 600 in motion. Turn off to use the selected percentage of the viewport at all times.',scope:'client',type:Boolean,default:true,config:true,onChange:()=>v?.quality()})
+ game.settings.register(id,'movementSpeed',{name:'Token Movement Animation Speed',hint:'Feet per second for new 3D movement. Does not change rules or action costs.',scope:'world',config:true,type:new foundry.data.fields.NumberField({nullable:false,min:5,max:100,step:5}),default:20})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
  game.settings.register(id,'skipBoard',{name:'Skip covered 2D drawing in 3D',scope:'client',type:Boolean,default:true,config:true,onChange:()=>{if(visible&&!editing)coverStage()}})
- game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>on?start():stop()})
+ game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>{if(on)start();else{++epoch;stop();uncover()}}})
  game.keybindings.register(id,'cancel',{
   name:'Cancel active 3D interaction',editable:[{key:'Escape'}],
   precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
@@ -504,6 +553,8 @@ Hooks.on('canvasReady',()=>{
 // enqueue a second scroll after that call has captured its work list.
 // Finish just these native text animations before Pixi destroys the layer.
 Hooks.on('canvasTearDown',board=>{
+ ++epoch
+ if(visible&&!walk?.transfer())protect(board.scene)
  restoreStage()
  if(supported()&&visible&&board?.interface){
   const api=foundry.canvas.animation.CanvasAnimation
@@ -518,8 +569,9 @@ Hooks.on('canvasTearDown',board=>{
  }
  if(!walk?.transfer()||walk.transfer()!==board.scene)stop()
 })
-for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
+for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
+Hooks.on('userConnected',refresh)
 Hooks.on('updateScene',(scene,changes)=>{
  if(visible&&!editing&&scene.id===canvas.scene?.id&&'tokenVision' in changes)coverStage()
  if(scene.id!==canvas.scene?.id)return
@@ -530,6 +582,10 @@ Hooks.on('updateScene',(scene,changes)=>{
  if(!sceneOK()){stop()}
  else if(visible||!loaded)start()
 })
+function draftBands(data){
+ const floors=[...new Set(data.objects.filter(o=>o.kind==='Floor').map(o=>o.y))].sort((a,b)=>a-b)
+ return floors.slice(1)
+}
 const authoring={
  stairRim:opening,roofClear,
  async roofFaces(o){return (await import('./roofs.js')).describe(o)},
@@ -541,17 +597,25 @@ const authoring={
   stop();editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
   v.sync(new Map(),new Set())
   authoring.preview(data,retain)
+  releaseAfterPaint()
  },
  preview(data,retain=true){
   if(!editing)throw Error('No active Build session')
   const issues=recipe.validate(data)
   if(issues.length)throw Error(issues.join(', '))
   map=data
-  v.refreshDraft({...map,native:true},retain)
+  v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain)
   v.doors(map.doors.map(d=>({...d,tip:d.open?d.swung:d.closed})))
   v.invalidate()
  },
- level:(y,roof)=>{v.floor(v.upstairs(y));v.roof(roof,true)},
+ level:(y,roof,options)=>{
+  if(!editing)return
+  if(options&&Object.hasOwn(options,'next'))v.setLimit(options.next??Infinity)
+  else v.floorAt(y)
+  v.roof(roof,true)
+ },
+ ghost:data=>{if(editing)v.ghost(data,map)},
+ surface:e=>editing?v.authorSurface(e):null,
  focus:p=>v.focusAt(p),plane:(e,y)=>v.plane(e,y),pick:(e,options)=>v.walkPoint(e,0,options),
  project:p=>v.project(p.x,p.y,p.z),overlay:fn=>v.onOverlay(fn),
  close:async()=>{if(editing){const id=canvas.scene?.id;v.roof(true,false);stop();loaded=id+':draft';await start()}}
@@ -561,7 +625,7 @@ function signal(kind,details={}){
  if(visible&&!editing&&sceneOK())Hooks.callAll('kars3d'+kind,{sceneId:canvas.scene.id,...details})
 }
 Hooks.on('targetToken',(user,t,on)=>{if(allowed(t))signal('Target',{userId:user.id,tokenId:t.id,on})})
-Hooks.on('moveToken',(doc,move)=>{
+Hooks.on('moveToken',(doc,move,operation)=>{
  if(!visible||editing||doc.parent!==canvas.scene)return
  if((walk?.transfer()===doc.parent||observations.stats().entries)&&move.passed?.waypoints?.length){
   const origin=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
@@ -573,7 +637,7 @@ Hooks.on('moveToken',(doc,move)=>{
    observations.path(doc.id,points.map(p=>({...shape,...p})))
   }
  }
- movement(doc,move,basis(),body,refresh)
+ movement(doc,move,basis(),body,refresh,!!operation?.karsTravel)
 })
 Hooks.on('updateToken',(doc,changes)=>{
  if(canvas.scene!==doc.parent||!visible||editing||!allowed(doc.object))return

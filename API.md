@@ -2,6 +2,8 @@
 
 Get `game.modules.get("kars-3d-support").api` after Foundry ready. Supported builds expose version 1. Other builds leave the native board in place. No editor or asset module is needed. All authoring changes should start with a copy. Keep native documents outside the recipe.
 
+The optional v1 recipe field `underground` defaults to false. When true the renderer masks unassigned areas for players and treats room tops as sight barriers, respecting connected volumes and authored openings. Room groups with remembered exploration remain grey. The camera can pass through the logical ceilings.
+
 ## Scene coordinates
 
 Use a gridless Scene with feet as units, 5 ft per grid unit and native levels ordered by elevation. `coordinates(canvas.dimensions.sceneRect, canvas.grid, recipe.origin)` returns `fromBoard(px,py,elevation)` and `toBoard({x,y,z})`. The scene rectangle center maps to the origin in feet. East is +X, height is +Y, and north is +Z. Board Y increases south. The Three.js renderer negates world Z. Token x and y in Foundry refer to the top left. Use the document's center helper before conversion.
