@@ -32,6 +32,7 @@ export function footprint(f){
  return {w,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
 }
 export function geometry(map){
+ const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
  const edges=[],floors=[],flights=[],bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){
@@ -99,7 +100,7 @@ export function geometry(map){
  function surface(p){
   let y=null
   const t=map.terrain
-  y=terrainHeight(t,p)
+  y=terrainHeight(t,p,faces)
   for(const f of floors){
    if(f.noWalk||f.y>p.y+1.01||!inside(p,f.poly)||f.cuts.some(c=>inside(p,c)))continue
    y=Math.max(y??-Infinity,f.y)
@@ -125,14 +126,14 @@ export function geometry(map){
  }
  function walk(a,b,r,h,others=[]){
   const t=map.terrain
-  const follows=t?.samples&&Math.abs(a.y-terrainHeight(t,a))<.01&&Math.abs(b.y-terrainHeight(t,b))<.01
+  const follows=t?.samples&&Math.abs(a.y-terrainHeight(t,a,faces))<.01&&Math.abs(b.y-terrainHeight(t,b,faces))<.01
   if(Math.abs(a.y-b.y)>1.01&&!follows)return false
   const n=Math.max(1,Math.ceil(flat(a,b)))
   const nearby=new Set()
   for(let i=0;i<=n;i++){
    const p=mix(a,b,i/n),y=surface(p)
    if(y===null||Math.abs(y-p.y)>1.01)return false
-   if(t?.samples&&y===terrainHeight(t,p)&&(cliff(t,p.x,p.z)||slope(t,p.x,p.z)>(t.walkLimit??60)))return false
+   if(t?.samples&&y===terrainHeight(t,p,faces)&&(cliff(t,p.x,p.z,faces)||slope(t,p.x,p.z)>(t.walkLimit??60)))return false
    if(i%5===0||i===n){
     const width=Math.ceil((r+5)/10)
     for(let x=-width;x<=width;x++)for(let z=-width;z<=width;z++){

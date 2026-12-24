@@ -39,13 +39,19 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  const reaction=reactions({root,body,allowed,clear:(a,b)=>geo.clear(a,b)})
  const active=()=>busy||!!mode
  const shared=new Map()
- let announced=false,lastSent=0
+ let announced=false,lastSent=0,sendTimer
  function share(t,plan){
   if(game.user.isGM)return
-  if(plan&&performance.now()-lastSent<100)return
+  clearTimeout(sendTimer)
+  const remaining=100-performance.now()+lastSent
+  if(plan&&remaining>0){sendTimer=setTimeout(()=>share(t,plan),remaining);return}
   if(!plan&&!announced)return
   const path=plan?.flatMap(action=>action.path.map(({x,y,z})=>[x,y,z])).slice(0,256)
   lastSent=performance.now();announced=!!path
+  if(path)sendTimer=setTimeout(()=>{
+   if(!root.hidden&&mode&&!busy&&game.combat?.started&&allowed(t)&&t.isOwner&&t.document.parent===canvas.scene)share(t,plan)
+   else share(null,null)
+  },6000)
   game.user.broadcastActivity({[id]:path?{scene:canvas.scene.id,token:t.id,path}:null},{volatile:!!path})
  }
  function forget(userId){
@@ -185,7 +191,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  async function travel({plan,t}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
   if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
-  actor=t;busy=true;update()
+  share(null,null);actor=t;busy=true;update()
   const transform=basis(),initialGeometry=geo
   const point=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
   ghost.visible=false

@@ -65,3 +65,27 @@ assert.equal(contactPath(a,path,[cylinder(10,0,5)]),path)
 assert.equal(contactPath(a,path,[]),path)
 assert.deepEqual(contactPath(a,path,[cylinder(5,0,0)]),[])
 console.log('PASS first contact, vertical separation, tangent, empty path and immediate contact')
+
+import {describe,roofClear,infill} from './roofs.js'
+import {terrainHeight} from './terrain.mjs'
+const roof={id:'ridge',kind:'Gable',y:0,rise:12,roof:{direction:0,overhang:0},
+ points:[{x:0,y:0},{x:20,y:0},{x:20,y:15},{x:0,y:15}],
+ openings:[{id:'opening',distance:10,width:6,height:7,arch:true}]}
+const patches=describe(roof).map((face,i)=>({...roof,...face,id:'patch'+i,kind:'Patch',roof:{...face.roof,openingPath:roof.points}}))
+assert.equal(roofClear(roof),true)
+assert.equal(roofClear(patches),true)
+assert.equal(roofClear([patches[0],patches[0]]),false)
+assert.ok(patches.every(o=>!infill(o).valid))
+const trimmed=geometry({...landing(),objects:patches})
+assert.equal(trimmed.clear(p(10,4,-1),p(10,4,1)),true)
+assert.equal(trimmed.clear(p(5,4,-1),p(5,4,1)),false)
+assert.equal(trimmed.clear(p(10,9,-1),p(10,9,1)),false)
+const terrain={w:2,h:1,west:0,south:0,samples:[0,4,4,0,4,4],faces:[{cell:'0,0',mode:'Cliff',profile:.36}]}
+const cliffMap=geometry({...landing(),objects:[],terrain})
+const q=p(.375,0,.375);q.y=terrainHeight(terrain,q)
+assert.notEqual(q.y,1.5)
+assert.equal(q.y,cliffMap.surface(q))
+assert.equal(cliffMap.walk(q,q,.1,1),false)
+assert.equal(terrainHeight(terrain,p(1,0,.4)),4)
+assert.equal(terrainHeight(terrain,p(.375,0,0)),1.5)
+console.log('PASS shared trimmed roof aperture, obstruction, duplicate coverage and profiled cliff samples')

@@ -26,11 +26,16 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
 
  // Only publish geometry. No target list, spell, range or actor details.
  const remote=new Map(),channel=id+'-area'
- let sent=false,timer=null,packet
+ let sent=false,timer=null,packet,renew
  function emit(){
   clearTimeout(timer);timer=null
   game.user.broadcastActivity({[channel]:packet},{volatile:!!packet})
   sent=!!packet
+  clearTimeout(renew)
+  if(sent)renew=setTimeout(()=>{
+   if(!caster?.isOwner||!allowed(caster)||root.hidden||caster.document.parent!==canvas.scene)publish(null)
+   else emit()
+  },6000)
  }
  function publish(sample){
   if(game.user.isGM)return

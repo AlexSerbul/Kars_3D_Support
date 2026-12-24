@@ -1,5 +1,5 @@
 import {footprint} from './navigation.mjs'
-import {cliff} from './terrain.mjs'
+import {cliff,profileHeight} from './terrain.mjs'
 import {makeRoof} from './roofs.js'
 import {railRuns} from './rails.js'
 import * as T from './three.module.js'
@@ -14,7 +14,7 @@ controls.mouseButtons={LEFT:null,MIDDLE:T.MOUSE.ROTATE,RIGHT:T.MOUSE.PAN}
 controls.zoomSpeed=Math.log(.88)/Math.log(.95)
 controls.screenSpacePanning=false
 // OrbitControls has no damping. A static scene needs no frame loop.
-let pending=false,last=-Infinity
+let pending=false,last=-Infinity,moving=false,settle,again=false
 export function frames(){return renderer.info.render.frame}
 export function invalidate(){
   if(pending||document.hidden)return
@@ -23,18 +23,27 @@ export function invalidate(){
 }
 function draw(time){
   if(document.hidden){pending=false;return}
-  const interval=1000/30; if(time-last<interval-.35){requestAnimationFrame(draw);return}
-  last=time-last>interval*1.65?time:last+interval
+  const interval=1000/30; if(time-last<interval-1){requestAnimationFrame(draw);return}
+  last=Math.max(time-interval*.48,last+interval)
+  again=false
   if(turnMarker.visible)turnMarker.rotation.y=time*.0014
   render()
   pending=false
-  if(turnMarker.visible)invalidate()
+  if(turnMarker.visible||again)invalidate()
 }
-controls.addEventListener('change',invalidate)
+controls.addEventListener('change',()=>{
+ invalidate()
+ if(full)return
+ if(!moving){moving=true;resize()}
+ clearTimeout(settle)
+ settle=setTimeout(()=>{moving=false;resize()},180)
+})
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',invalidate)
 let full=false;export function toggleScale(){full=!full;resize();return full}
-function resize(){controls.rotateSpeed=innerHeight*.23/360;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setPixelRatio(full?1:Math.min(1,Math.sqrt(2073600/(innerWidth*innerHeight))));renderer.setSize(innerWidth,innerHeight);invalidate()}
+function resize(){controls.rotateSpeed=innerHeight*.23/360;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();const ratio=full?1:Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight)))
+ if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio)
+ if(canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))renderer.setSize(innerWidth,innerHeight);invalidate()}
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 scene.add(new T.HemisphereLight(0xfff4e4,0x9593ad,1.45))
@@ -196,7 +205,7 @@ function slab(o,holes,cuts=[]){
    const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color:o.tint??0x9b6b4c}))
    mesh.castShadow=mesh.receiveShadow=true
    levels[level].add(mesh)
-   mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
+   mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
  const poly=o.points
@@ -436,18 +445,37 @@ export function build(a,qa,retainCamera=false){
  level=0
  if(ground){
  if(ground.samples){
- const t=ground,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h)
- g.rotateX(-Math.PI/2)
- const a=g.attributes.position
- for(let i=0;i<a.count;i++)a.setY(i,t.samples[(t.h-Math.floor(i/(t.w+1)))*(t.w+1)+i%(t.w+1)])
- g.computeVertexNormals();g.translate(t.w/2+t.west,0,-t.h/2-t.south)
- const tri=g.toNonIndexed();g.dispose()
- const colors=[],rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
- for(let row=0;row<t.h;row++)for(let col=0;col<t.w;col++){
-  const color=cliff(t,t.west+col+.5,t.south+t.h-row-.5)?rock:earth
-  for(let i=0;i<6;i++)colors.push(color.r,color.g,color.b)
+ const t=ground,faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const tri=new T.BufferGeometry(),rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
+ const shades=[rock,new T.Color(0x696e77),new T.Color(0xb8b2a8)]
+ let count=t.w*t.h
+ for(const rule of faces.values())if(rule.mode==='Cliff'&&rule.profile>0)count+=63
+ if(count>1250000)throw Error('Too many detailed cliff cells. Reduce the profiled area.')
+ const positions=new Float32Array(count*18),colors=new Float32Array(count*18)
+ let index=0
+ for(let j=0;j<t.h;j++)for(let i=0;i<t.w;i++){
+  const x=t.west+i,z=t.south+j,rule=faces.get(i+','+j)
+  const steep=cliff(t,x+.5,z+.5,faces)
+  const color=steep?shades[rule?.shade]??rock:earth
+  const n=steep&&rule?.profile>0?8:1
+  const angle=(rule?.bandAngle??0)*Math.PI/180
+  const scale=Math.max(.1,Math.min(200,rule?.bandScale??4))
+  function put(u,v){
+   const y=profileHeight(t,i,j,u,v,n>1?rule.profile:0)
+   const band=steep&&rule?1+.13*Math.sin(6.283185*(y+((x+u)*Math.cos(angle)+(z+v)*Math.sin(angle))*.35)/scale):1
+   positions[index]=x+u;colors[index++]=color.r*band
+   positions[index]=y;colors[index++]=color.g*band
+   positions[index]=-z-v;colors[index++]=color.b*band
+  }
+  for(let r=0;r<n;r++)for(let col=0;col<n;col++){
+   const a=col/n,b=(col+1)/n,c=r/n,d=(r+1)/n
+   put(a,c);put(b,c);put(b,d)
+   put(a,c);put(b,d);put(a,d)
+  }
  }
- tri.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+ tri.setAttribute('position',new T.BufferAttribute(positions.subarray(0,index),3))
+ tri.setAttribute('color',new T.BufferAttribute(colors.subarray(0,index),3))
+ tri.computeVertexNormals()
  const mesh=new T.Mesh(tri,new T.MeshStandardMaterial({vertexColors:true,flatShading:true}))
  mesh.castShadow=mesh.receiveShadow=true
  mesh.userData.terrain=true
@@ -465,7 +493,7 @@ export function build(a,qa,retainCamera=false){
  if(['Floor','Foundation'].includes(o.kind))slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
  if(o.kind==='Wall')wall(o,qa||a.native)
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1;box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
-   treads.push({angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
+   treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
  }
  const supports=new Map(a.objects.map(o=>[o.id,o]))
@@ -583,19 +611,30 @@ function treadHit(ray,t,hit){
  hit.sub(t.center).applyAxisAngle(axis,t.angle).add(t.center)
  return true
 }
-export function walkPoint(e,y){return groundPoint(e,y,true)}
-export function groundPoint(e,y,walking=false){
+export function walkPoint(e,y,options){return groundPoint(e,y,true,options)}
+export function groundPoint(e,y,walking=false,{preferStairs=e.shiftKey}={}){
   const ray=new T.Raycaster()
   ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
-  const surface=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway&&(!walking||!m.userData.noWalk)),false).find(h=>h.object.userData.terrain||h.face.normal.y>.99)
+  const hits=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway&&(!walking||!m.userData.noWalk)),false).filter(h=>h.object.userData.terrain||h.face.normal.y>.99)
+  const surface=hits[0]
   if(walking){
     const hit=new V()
-    let distance=surface?.distance??Infinity,step
+    let distance=Infinity,step,nearest=9,snap
     for(const tread of treads){
       if(levels[tread.level].userData.cutaway||!treadHit(ray.ray,tread,hit))continue
       const d=hit.distanceTo(ray.ray.origin)
+      if(!preferStairs&&d>=distance)continue
+      if(hits.some(h=>h.distance<d-.001&&(!preferStairs||!tread.slab||h.object.userData.slab!==tread.slab)))continue
+      if(preferStairs){
+       // Overlapping tread boxes can hide the center of the preceding
+       // step. Resolve near-center clicks in CSS pixels, independent of DPR.
+       const p=tread.stop,[x,y]=project(p.x,p.y,p.z)
+       const delta=Math.hypot(e.clientX-x,e.clientY-y)
+       if(delta<nearest){nearest=delta;snap=p}
+      }
       if(d<distance){distance=d;step=tread.stop}
     }
+    if(snap)return snap
     if(step)return step
   }
   if(surface)return {x:surface.point.x,y:surface.object.userData.y??surface.point.y,z:-surface.point.z}
@@ -736,11 +775,11 @@ function stepCamera(){
   const delta=pawns.get(observed).position.clone().sub(controls.target)
   if(delta.lengthSq()>.00001){
    delta.multiplyScalar(1-Math.exp(-12*dt))
-   requestAnimationFrame(invalidate)
+   again=true
   }
   cam.position.add(delta);controls.target.add(delta)
  }
- if(!keys.size&&Math.abs(yawSpeed)<.0001){yawSpeed=0;return}
+ if(!keys.size&&Math.abs(yawSpeed)<.003){yawSpeed=0;return}
  const held=k=>Number(keys.has('Key'+k))
  const direction=new V(held('D')-held('A'),0,held('S')-held('W')).normalize()
  const up=new V(0,1,0)
@@ -749,7 +788,7 @@ function stepCamera(){
  cam.position.sub(controls.target).applyAxisAngle(up,yawSpeed*dt)
  controls.target.add(direction)
  cam.position.add(controls.target)
- requestAnimationFrame(invalidate)
+ again=true
 }
 function updateReveal(){
  const p=pawns.get(observed)
@@ -805,7 +844,7 @@ export function focusAt(p){
  controls.target.add(d);cam.position.add(d);controls.update();invalidate()
 }
 export function diagnostics(){
- return {lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
+ return {pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
   upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
   hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
   camera:cam.position.toArray(),focus:controls.target.toArray()}

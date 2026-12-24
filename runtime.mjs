@@ -1,5 +1,5 @@
 import {terrainHeight,cliff,slope} from './terrain.mjs'
-import {infill} from './roofs.js'
+import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
 import {geometry} from './navigation.mjs'
 import {roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
@@ -326,7 +326,23 @@ Hooks.once('ready',()=>{if(!supported())return
  if(sceneOK()&&!visible)start()
 })
 Hooks.on('canvasReady',()=>{if(game.ready&&sceneOK())start()})
-Hooks.on('canvasTearDown',()=>{stop()})
+// In 14.371 ending the fade during CanvasAnimation.terminateAll() can
+// enqueue a second scroll after that call has captured its work list.
+// Finish just these native text animations before Pixi destroys the layer.
+Hooks.on('canvasTearDown',board=>{
+ if(supported()&&visible&&board?.interface){
+  const api=foundry.canvas.animation.CanvasAnimation
+  for(const name of Reflect.ownKeys(api.animations)){
+   const a=api.getAnimation(name)
+   if(a?.context!==board.interface||typeof name!=='symbol')continue
+   const text=a.attributes.find(attr=>attr.attribute==='alpha'&&attr.to===0)?.parent
+   if(!(text instanceof PIXI.Text)||text.parent?.parent!==board.interface||
+      text.parent.zIndex!==CONFIG.Canvas.groups.interface.zIndexScrollingText)continue
+   api.terminateAnimation(name)
+  }
+ }
+ stop()
+})
 for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
 Hooks.on('updateScene',(scene,changes)=>{
@@ -335,7 +351,7 @@ Hooks.on('updateScene',(scene,changes)=>{
  else if(visible||!loaded)start()
 })
 const authoring={
- stairRim:opening,roofClear:o=>infill(o).valid,
+ stairRim:opening,roofClear,
  async roofFaces(o){return (await import('./roofs.js')).describe(o)},
  async open(scene,data){
   if(!game.user.isGM||!canvas.ready||canvas.scene.id!==scene.id||!canvas.grid.isGridless)throw Error('View a gridless scene as GM first.')
@@ -356,7 +372,7 @@ const authoring={
   v.invalidate()
  },
  level:(y,roof)=>{v.floor(v.upstairs(y));v.roof(roof,true)},
- focus:p=>v.focusAt(p),plane:(e,y)=>v.plane(e,y),pick:e=>v.walkPoint(e,0),
+ focus:p=>v.focusAt(p),plane:(e,y)=>v.plane(e,y),pick:(e,options)=>v.walkPoint(e,0,options),
  project:p=>v.project(p.x,p.y,p.z),overlay:fn=>v.onOverlay(fn),
  close:async()=>{if(editing){const id=canvas.scene?.id;v.roof(true,false);stop();loaded=id+':draft';await start()}}
 }

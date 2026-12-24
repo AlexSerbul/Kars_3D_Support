@@ -46,3 +46,13 @@ Publishing nativeLevels on a single-Level Scene with an upper Floor above 5 ft a
 Support 0.2.2 adds authoring.stairRim(stair, elevation), returning the path used by the renderer for a stair opening. Public cliff and slope queries take terrain, east and north in feet. Roof.cone is represented by the cone boolean on a Gable's roof record. Furniture roll is measured in degrees, local before yaw. Secret leaf records may specify secretSide as both, from or to and revealed as an array of native User IDs. The side is evaluated from owned visible tokens at the opening elevation. GM views keep all leaves.
 
 authoring.roofClear(roof) checks the aperture width and crown at each infill strip against both faces of the sloping roof. Support emits the solid and glass sections, keeping the doorway void and both halves of an opening across the ridge. Use the same opening distances as a closed wall on a Gable or Shed. Clear apertures before replacing the roof with trimmed patches.
+
+## Support 0.2.5 additions
+
+The v1 Play and authoring contract is backward compatible. `authoring.pick(event, {preferStairs:true})` prioritizes treads over their own linked upper slab only. Shift on a pointer event selects the same mode by default. Explicit false opts out. Near a projected tread center, the closest intersected center within 9 CSS pixels wins. An unrelated intervening slab still wins over stairs. Use the normal picker for choosing the floor itself.
+
+A Patch may carry `roof.openingPath`, an ordered array of at least three original plan points. Station distances reference this closed path, independent of the trim contour. Replicate the same opening ID and dimensions across the participating faces. Keep one editable host and one door per physical leaf. `authoring.roofClear(objectOrArray)` accepts the previous single object or all participating faces of one roof. It checks the union of surviving intervals per opening ID. A duplicate span cannot make up missing coverage.
+
+On terrain with one-foot samples, an entry in `terrain.faces` with mode Cliff can specify profile 0–0.45, bandScale 0.1–200, bandAngle in degrees and shade 0, 1 or 2. Nonzero profiles subdivide a cell into 8 by 8 quads with original heights on every perimeter edge. Terrain height queries interpolate the same triangles. Navigation rejects cliffs. The detailed mesh guard is 1,250,000 total quads counting 64 per profiled cell. Default flat or unprofiled terrain needs no new fields.
+
+Diagnostics also include moving and pixelRatio. Balanced rendering lowers pixel count only while the camera changes. All projected input and overlays stay in CSS pixels. Full resolution remains available through the existing binding.

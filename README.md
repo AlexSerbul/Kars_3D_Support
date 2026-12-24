@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Preview runtime 0.2.4 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
+Preview runtime 0.2.5 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
 
 Foundry manifest URL
 
@@ -8,7 +8,7 @@ https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.js
 
 ## Install and set up
 
-1. In Foundry Setup, choose Add-on Modules, Install Module and paste the manifest URL below. For manual installation, stop Foundry and extract the release ZIP under Data/modules. The resulting folder must be named kars-3d-support.
+1. In Foundry Setup, choose Add-on Modules, Install Module and paste the manifest URL above. For manual installation, stop Foundry and extract the release ZIP under Data/modules. The resulting folder must be named kars-3d-support.
 2. Enable Kars 3D Support in Manage Modules and reload. Leave PF2e flanking automation enabled.
 3. Create a **new** blank scene. Right-click it in the Scenes directory, choose Import Data and import your compatible gridless Scene JSON with a Kars v1 recipe. Activate it. The release includes no worlds or maps. You can also use a compatible Kars Scene Editor to create the scene.
 4. Drag a creature from an Actor compendium onto a clear floor on the viewed level. Foundry imports it. Its PF2e token footprint determines its space. Cylinders are 60% of that diameter for readability. A Medium cylinder is 3 ft across in a 5 ft space. If a custom prototype has size linkage disabled, its own dimensions win.
@@ -21,6 +21,7 @@ https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.js
 | Middle drag, wheel | Orbit, zoom |
 | WASD or right drag, Q/E | Pan, rotate |
 | F, O | Follow the selected token, toggle overhead view |
+| Shift + right-click outside combat, Shift + left-click while planning | Prefer an obscured stair tread over its own linked upper floor |
 | Up / Down | View an adjacent available level without moving tokens |
 | Left-click, Shift-click | Select an owned miniature, change multiple selection |
 | Hover, Alt, right-click miniature | Inspect, show all visible rings, pin your ring |
@@ -45,7 +46,7 @@ An exclamation marks a possible movement reaction. Step is exempt. Use reaction 
 
 ## Local player sessions
 
-Player routes and area shapes appear on the other connected tables. Preview shapes carry no target list. They expire after 15 seconds without new input. Move the pointer to renew. GM plans stay local. Aim through a doorway to see the overhead roof cut away at the aim point. A red line and volume warn of a blocked or out-of-range placement. A normal click still commits it. Emanations stay centered on their caster.
+Player routes and area shapes appear on the other connected tables. Preview shapes carry no target list. An active preview refreshes while you hold the pointer still. Abandoned previews time out after 15 seconds without an update. GM plans stay local. Aim through a doorway to see the overhead roof cut away at the aim point. A red line and volume warn of a blocked or out-of-range placement. A normal click still commits it. Emanations stay centered on their caster.
 
 PF2e Undetected and Unnoticed conditions suppress the miniature for non-owners. A route into an otherwise visible undetected creature stops at contact. Resolve individual awareness manually. Foundry-hidden tokens remain out of play. Redraw the route after geometry changes. Spent reactions and undetected movers do not pause travel.
 
@@ -57,11 +58,17 @@ The [runtime contract](API.md) documents the scene recipe. Private scenes and ga
 
 ## Release notes
 
+### Changes in 0.2.5
+- On a supported 3D board, clean up a pending native status-text scroll when changing scenes. The module uses Foundry’s animation API during canvas teardown. It leaves the core installation and scrolling preference unchanged.
+- Balanced rendering reduces the 3D pixel count during camera movement and restores detail at rest. Ctrl+Shift+B toggles full resolution. Native sheets, token labels and route text keep their normal resolution.
+- Prefer stairs with Shift when the linked upper floor or a neighboring step intercepts a click. Ordinary clicks still work for selecting that floor. Use O to separate tightly overlapping projections.
+- Render profiled cliff cells and validate a roof opening across trimmed panels using the original roof outline. See API.md for editor details.
+
 ### Upgrade and rollback
 Back up your world and old module before updating. Return all users to Setup and update via the manifest. For manual upgrades stop Foundry and move the old module outside Data/modules before extracting the new folder. Check that only one kars-3d-support folder is installed. Enable the module and reload. Test a copy of an existing scene first. To roll back, stop Foundry and restore the previous module and world backup. Ctrl+Shift+3 switches to native 2D.
 
 ### Known issues
-- Immediately switching scenes during floating condition text can produce Pixi position or texture errors. Wait for status text to finish. Reload an affected client if needed.
+- Foundry 14.371 can still report Pixi errors during a rapid change outside an active 3D scene. Wait for floating text to finish on native 2D boards. Reload an affected client if needed.
 - Use Up and Down to inspect levels on stairs. Camera cutaways and targeting do not guarantee line of sight. Cover and per-observer stealth still need GM adjudication.
-- Reaction attacks are manual. Reloading during a pause does not resume a route. The remote preview expires after 15 seconds without input.
-- Performance depends on hardware and scene complexity. The local integrated GPU test sometimes fell below 30 fps.
+- Reaction attacks are manual. Reloading during a pause does not resume a route. Check the last position and replan after reconnect.
+- Performance depends on hardware and scene complexity. Short integrated GPU samples averaged about 30 fps in balanced mode. Frame times varied and larger scenes can be slower.

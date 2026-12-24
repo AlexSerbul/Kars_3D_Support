@@ -128,9 +128,10 @@ export function infill(o){
    const n=a.distanceTo(b)
    if(n<1e-6||Math.max(y(a),y(b))<=o.y+.001)return
    const offset=b.clone().sub(a).normalize().rotateAround(new T.Vector2(),Math.PI/2).multiplyScalar(.5)
-   let start=0,dir=1,at=0
-   for(let j=0;j<o.points.length;j++){
-    const u=point(o.points[j]),v=point(o.points[(j+1)%o.points.length]),l=u.distanceTo(v)
+   const path=o.roof.openingPath??o.points
+   let start=null,dir=1,at=0
+   for(let j=0;j<path.length;j++){
+    const u=point(path[j]),v=point(path[(j+1)%path.length]),l=u.distanceTo(v)
     if(Math.abs(a.distanceTo(u)+a.distanceTo(v)-l)<.001&&Math.abs(b.distanceTo(u)+b.distanceTo(v)-l)<.001){
      start=at+a.distanceTo(u);dir=a.distanceTo(u)<b.distanceTo(u)?1:-1;break
     }
@@ -138,6 +139,7 @@ export function infill(o){
    }
    const cuts=new Set([0,n]),holes=[]
    for(const op of o.openings??[]){
+    if(start===null)continue
     const c=(op.distance-start)*dir,left=c-op.width/2,right=c+op.width/2
     if(right<=0||left>=n)continue
     holes.push({op,c})
@@ -155,7 +157,11 @@ export function infill(o){
     const {op,c}=hit,sill=o.y+(op.window?3:0)
     const head=x=>sill+op.height-(op.arch?Math.min(op.width/2,op.height*.4)*(1-Math.sqrt(Math.max(0,1-((x-c)*2/op.width)**2))):0)
     const L=head(l),R=head(r)
-    if(L<=top(u)+.001&&R<=top(v)+.001)coverage.set(op.id,(coverage.get(op.id)??0)+r-l)
+    if(L<=top(u)+.001&&R<=top(v)+.001){
+     const interval=[start+dir*l,start+dir*r].sort((a,b)=>a-b)
+     if(!coverage.has(op.id))coverage.set(op.id,[])
+     coverage.get(op.id).push(interval)
+    }
     if(op.window){
      add(o.y,o.y,sill,sill);add(sill,sill,L,R,true)
     }
@@ -163,5 +169,24 @@ export function infill(o){
    }
   })
  }
- return {strips,valid:(o.openings??[]).every(op=>Math.abs((coverage.get(op.id)??0)-op.width)<.002)}
+ return {strips,coverage,valid:(o.openings??[]).every(op=>covered(op,coverage.get(op.id)))}
+}
+function covered(op,intervals=[]){
+ let end=op.distance-op.width/2
+ for(const [lo,hi] of intervals.sort((a,b)=>a[0]-b[0])){
+  if(lo>end+.001)return false
+  end=Math.max(end,hi)
+ }
+ return end>=op.distance+op.width/2-.001
+}
+export function roofClear(input){
+ const objects=Array.isArray(input)?input:[input]
+ const spans=new Map()
+ for(const o of objects){
+  for(const [key,list] of infill(o).coverage){
+   if(!spans.has(key))spans.set(key,[])
+   spans.get(key).push(...list)
+  }
+ }
+ return objects.every(o=>(o.openings??[]).every(op=>covered(op,spans.get(op.id))))
 }

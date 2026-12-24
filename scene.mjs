@@ -18,6 +18,11 @@ export function validate(s){
  if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
  const t=s.terrain
  if(t?.samples&&(!Number.isInteger(t.w)||!Number.isInteger(t.h)||t.w<1||t.h<1||t.w>600||t.h>600||!Array.isArray(t.samples)||t.samples.length!==(t.w+1)*(t.h+1)||!t.samples.every(number)))errors.push('Invalid terrain samples')
+ if(t?.faces&&(!Array.isArray(t.faces)||t.faces.length>t.w*t.h||t.faces.some(f=>!f||typeof f.cell!=='string'||
+   (f.profile!=null&&(!number(f.profile)||f.profile<0||f.profile>.45))||
+   (f.bandScale!=null&&(!number(f.bandScale)||f.bandScale<.1||f.bandScale>200))||
+   (f.bandAngle!=null&&!number(f.bandAngle))||
+   (f.shade!=null&&![0,1,2].includes(f.shade)))))errors.push('Invalid cliff profile')
  const ids=new Set()
  const unique=o=>typeof o?.id==='string'&&o.id.length>0&&!ids.has(o.id)&&ids.add(o.id)
  if(!Array.isArray(s.objects)||s.objects.length>4096)return ['Invalid object list']
@@ -25,6 +30,7 @@ export function validate(s){
   if(!unique(o)||!number(o.y)||!Array.isArray(o.points)||!o.points.every(p=>number(p?.x)&&number(p?.y))||
      !['Floor','Foundation','FloorCut','Stairs','Wall','Gable','Patch','Flat','Shed'].includes(o.kind))errors.push('Invalid object '+o?.id)
   if(o?.kind==='Stairs'&&(!Array.isArray(o.stairs?.stops)||!Array.isArray(o.stairs?.steps)||!o.stairs.steps.length||o.stairs.steps.length!==o.stairs.stops?.length||!o.stairs.stops.every(point)))errors.push('Invalid stair stops')
+  if(o?.roof?.openingPath&&(!Array.isArray(o.roof.openingPath)||o.roof.openingPath.length<3||!o.roof.openingPath.every(p=>number(p?.x)&&number(p?.y))))errors.push('Invalid infill path')
   if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)||!o.openings.every(x=>number(x?.distance)&&number(x.width)&&number(x.height)&&x.width>0&&x.height>0)))errors.push('Invalid wall')
  }
  for(const o of s.objects)if(o?.kind==='FloorCut'&&!s.objects.some(f=>f?.kind==='Floor'&&f.id===o.floorOwner))errors.push('Orphan opening')
