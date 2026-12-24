@@ -294,10 +294,11 @@ Hooks.once('init',()=>{
  const id=recipe.id
  for(const [key,name,value,range] of [
   ['aa','3D antialiasing (reload)',true],['shadows','3D shadows',true],
+  ['fogSoftness','3D fog softness (ft)',2.5,{min:0,max:5,step:.5}],
   ['resolution','3D resolution (%)',100,{min:40,max:100,step:5}],
   ['distance','3D draw distance (ft)',900,{min:160,max:1500,step:20}],
   ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
- ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>v?.quality()})
+ ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
  game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>on?start():stop()})

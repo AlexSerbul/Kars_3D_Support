@@ -1,5 +1,5 @@
 import {dress,release,assetStats} from './models.mjs'
-import {tickRooms,known,shroud,maskFloor,shade} from './shroud.mjs'
+import {tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {footprint} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
 import {makeRoof} from './roofs.js'
@@ -538,8 +538,12 @@ export function build(a,qa,retainCamera=false){
 }
 export function upstairs(y){return y>=upperY-.0005}
 function updateLevel(p){p.visible=!levels[1].userData.cutaway||!upstairs(p.position.y)}
+export function updateFog(){
+ refreshFog(scene,setting('fogSoftness',2.5))
+ maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
+}
 export function exploration(source,states){
- shroud(scene,source,states)
+ shroud(scene,source,states,setting('fogSoftness',2.5))
  maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
 }
 export function floor(up){
@@ -571,7 +575,7 @@ export function teamBases(all,id){
 const reveals=new Map()
 function revealPawns(now){
  for(const [pawn,start] of reveals){
-  const progress=Math.min(1,Math.max(0,(now-start)/1000))
+  const progress=start==null?0:Math.min(1,Math.max(0,(now-start)/1000))
   const alpha=progress*progress*(3-2*progress)
   for(const part of pawn.children.slice(0,3)){
    part.material.transparent=progress<1
@@ -613,7 +617,7 @@ export function sync(list,selected){
  for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
  let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xfff5d9}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
- scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,performance.now())}
+ scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,null)}
  if(p.userData.team!==t.team||!p.userData.ready){
    p.userData.id=id
    p.userData.team=t.team
@@ -653,7 +657,17 @@ export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clien
 export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).position.clone().sub(controls.target);cam.position.add(delta);controls.target.add(delta);controls.update();invalidate()}
 const overlays=new Set()
 export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
-export function render(){if(tickRooms(performance.now()))again=true;revealPawns(performance.now());stepCamera();controls.update();updateReveal();ceiling();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
+export function render(){
+ const before=performance.now()
+ if(tickRooms(before))again=true
+ revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
+ renderer.render(scene,cam)
+ const drawn=performance.now()
+ roomFrameDrawn(before,drawn)
+ for(const [pawn,start] of reveals)if(start==null)reveals.set(pawn,drawn)
+ for(const draw of overlays)draw()
+ return renderer.info.render
+}
 
 function treadHit(ray,t,hit){
  if(!t.angle)return ray.intersectBox(t.bounds,hit)

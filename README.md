@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Preview runtime 0.3.0 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
+Preview runtime 0.3.1 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
 
 Foundry manifest URL
 
@@ -78,6 +78,10 @@ For a model use a self-contained GLB 2.0 up to 32 MiB, for example assets/figure
 The ruler shows horizontal, vertical and direct distances. Range uses creature volumes. Walk cost estimates a path around terrain using the first token's dimensions or Medium for a point. It excludes other creatures. The movement planner checks actual blockers. Committed areas remain at their placed coordinates on the source token's flags. Select current occupants with Ctrl+Shift+Z. The owner or GM can remove an area there. Deleting its source removes the area.
 
 Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configure Settings. Reload after changing antialiasing. Ctrl+Shift+J exports active frame intervals, render time, heap where available, geometry, asset and query counts. It excludes user, scene and token data.
+
+### Changes in 0.3.1
+
+Under Configure Settings, adjust **3D fog softness (ft)** for this browser. The default is 2.5 ft on the visible side of undiscovered rooms. Set it to zero for hard edges or increase it to 5 ft. The stationary contour follows the scene. Hidden rooms retain an opaque core. The setting affects appearance only. Discovery, targeting, remembered rooms and the one-second reveal keep their existing rules.
 
 ### Changes in 0.2.5
 - On a supported 3D board, clean up a pending native status-text scroll when changing scenes. The module uses Foundry’s animation API during canvas teardown. It leaves the core installation and scrolling preference unchanged.

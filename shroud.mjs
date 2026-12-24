@@ -1,24 +1,46 @@
 import * as T from './three.module.js'
 import {roomAt} from './rooms.mjs'
 const black=new T.MeshBasicMaterial({color:0x10121a,side:T.DoubleSide})
+// A lower ceiling can be coplanar with the next walkable floor. Bias
+// only the two caps in depth, keeping the extrusion closed at the seam.
+const capBlack=black.clone()
+capBlack.polygonOffset=true;capBlack.polygonOffsetUnits=2
 const volumes=new T.Group(),count={value:0},data={value:null}
-let map,states,signature,epoch=0,until=0
+let map,states,signature,firstFrame=false,epoch=0,until=0
 const fading=new Map(),elapsed={value:0}
 export function tickRooms(now){
  elapsed.value=(now-epoch)/1000
  return now<until
 }
+// A cold shader compile can block the first draw for longer than the
+// entire reveal. Anchor that frame to submission, preserving any existing
+// transition offsets. This clock affects display only.
+export function roomFrameDrawn(before,now){
+ if(!firstFrame)return
+ firstFrame=false
+ if(before>=until||now-before<100)return
+ const stall=now-before
+ epoch+=stall;until+=stall
+ for(const item of fading.values())item.start+=stall
+}
 export function known(p){
  return !map||states.get(roomAt(map,p))!==0
 }
-export function shroud(scene,source,status=new Map()){
- const key=JSON.stringify([...status])
+export function refreshFog(scene,width){
+ if(map)shroud(scene,map,states,width)
+}
+export function shroud(scene,source,status=new Map(),width=2.5){
+ const key=JSON.stringify([width,...status])
+ const softness=Math.min(5,Math.max(0,width))
  if(map===source&&key===signature)return
  epoch=performance.now();until=0;elapsed.value=0
- if(!source)fading.clear()
+ if(!source){fading.clear();firstFrame=false}
  for(const [id,value] of status){
   if(value!==2)fading.delete(id)
-  else if(states?.get(id)<2)fading.set(id,{start:epoch,prior:states.get(id)})
+  else if(states?.get(id)<2){
+   firstFrame=true
+   fading.set(id,{start:epoch,prior:states.get(id)})
+  }
  }
  for(const [id,item] of fading)if(!status.has(id)||epoch>=item.start+1000)fading.delete(id)
  else until=Math.max(until,item.start+1000)
@@ -32,7 +54,7 @@ export function shroud(scene,source,status=new Map()){
   const level=states.get(r.group)
   if(level===0){
    const shape=new T.Shape(r.points.map(p=>new T.Vector2(p.x,p.y)))
-   const mesh=new T.Mesh(new T.ExtrudeGeometry(shape,{depth:r.top-r.y,bevelEnabled:false}),black)
+   const mesh=new T.Mesh(new T.ExtrudeGeometry(shape,{depth:r.top-r.y,bevelEnabled:false}),[capBlack,black])
    mesh.rotation.x=-Math.PI/2
    mesh.position.y=r.y
    mesh.userData.floor=r.y
@@ -40,12 +62,16 @@ export function shroud(scene,source,status=new Map()){
   }
 
  }
+ edge.value?.dispose();edge.value=null;enabled.value=false
  data.value?.dispose();data.value=null;count.value=0
  if(!rooms.length)return
- // Rasterize each vertical interval once on exploration changes. A single
- // texture sample replaces a polygon loop per fragment during movement.
+ // Rasterize each vertical interval once on exploration changes. Both
+ // textures stay unchanged during camera motion and reveal animation.
  const bounds=new T.Box2()
  for(const r of rooms)for(const p of r.points)bounds.expandByPoint(p)
+ if(softness>0&&rooms.some(r=>states.get(r.group)===0)){
+  enabled.value=true;bounds.expandByScalar(softness+.5)
+ }
  const x=bounds.min.x,z=bounds.min.y
  const w=Math.max(1,bounds.max.x-x),h=Math.max(1,bounds.max.y-z)
  rect.value.set(x,z,1/w,1/h)
@@ -57,10 +83,18 @@ export function shroud(scene,source,status=new Map()){
  const dy=Math.min(Math.floor(4096/bands),Math.ceil(h*6))
  image.height=bands*dy
  const ctx=image.getContext('2d')
+ const ramp=enabled.value?image.cloneNode(false):null
+ const ink=ramp?.getContext('2d')
+ if(ink)ink.fillRect(0,0,dx,image.height)
  ctx.fillStyle='#ffffff';ctx.fillRect(0,0,dx,image.height)
  for(let i=0;i<bands;i++){
   limits.value[i]=heights[i]
-  ctx.setTransform(dx/w,0,0,dy/h,-x*dx/w,i*dy-z*dy/h)
+  const path=new Path2D()
+  let cap,hidden=false
+  for(const c of [ctx,ink])if(c){
+   c.save();c.beginPath();c.rect(0,i*dy,dx,dy);c.clip()
+   c.setTransform(dx/w,0,0,dy/h,-x*dx/w,i*dy-z*dy/h)
+  }
   for(let j=rooms.length-1;j>=0;j--){
    const r=rooms[j]
    if(r.y>heights[i]||r.top<=heights[i])continue
@@ -69,7 +103,24 @@ export function shroud(scene,source,status=new Map()){
    ctx.beginPath()
    for(const p of r.points)ctx.lineTo(p.x,p.y)
    ctx.fill()
+   if(ink&&states.get(r.group)===0){
+    hidden=true
+    path.moveTo(r.points[0].x,r.points[0].y)
+    for(const p of r.points)path.lineTo(p.x,p.y)
+    path.closePath()
+    if(r.top===heights[i+1])cap=r
+   }
   }
+  ctx.restore()
+  if(ink){
+   if(hidden)strokes(ink,path,softness)
+   ink.restore()
+   if(cap)fringe(volumes,i,cap,x,z,w,h)
+  }
+ }
+ if(ink){
+  const t=edge.value=new T.CanvasTexture(ramp)
+  t.flipY=false;t.minFilter=t.magFilter=T.LinearFilter;t.generateMipmaps=false
  }
  limits.value[bands]=heights[bands]
  const tex=data.value=new T.CanvasTexture(image)
@@ -77,32 +128,117 @@ export function shroud(scene,source,status=new Map()){
  count.value=bands
 }
 const rect={value:new T.Vector4()},limits={value:new Float32Array(65)}
+// A second, linear atlas contains only the cosmetic distance ramp. Never
+// interpolate the categorical visibility texture or sample an adjacent floor.
+const ceiling={value:1e6},edge={value:null},enabled={value:false}
+const featherGLSL=`
+ uniform sampler2D fogEdge;
+ uniform bool fogEnabled;
+ float featherAt(vec2 pos,vec2 uv,int i){
+  if(!fogEnabled)return 0.;
+  float bands=float(volumeCount);
+  vec2 halfPixel=vec2(0.5)/vec2(textureSize(fogEdge,0));
+  halfPixel.y*=bands;
+  vec2 cell=clamp(uv,halfPixel,vec2(1.)-halfPixel);
+  float t=texture2D(fogEdge,vec2(cell.x,(float(i)+cell.y)/bands)).r;
+  if(t<=0.||t>=1.)return t;
+  // Static world coordinates keep the contour still under zoom and orbit.
+  float ripple=sin(dot(pos,vec2(1.33,2.21)))+sin(dot(pos,vec2(-3.1,1.69)))+
+    .45*sin(dot(pos,vec2(5.2,4.37)));
+  return smoothstep(0.,1.,t+.17*t*(1.-t)*ripple);
+ }
+`
+// Depth-tested fringe over the sealed lid. Keep the solid extrusion and
+// its sides fully opaque even when the camera grazes a polygon corner.
+const lid=new T.ShaderMaterial({
+ transparent:true,depthWrite:false,
+ uniforms:{volumeCount:count,fogEdge:edge,fogEnabled:enabled},
+ vertexShader:`
+ varying vec2 pos;
+ varying vec2 cell;
+ attribute float atlasIndex;
+ flat varying int band;
+ void main(){
+  vec4 world=modelMatrix*vec4(position,1.);
+  pos=world.xz*vec2(1.,-1.);
+  cell=uv;
+  band=int(atlasIndex);
+  gl_Position=projectionMatrix*viewMatrix*world;
+ }`,
+ fragmentShader:`
+ uniform int volumeCount;
+ varying vec2 pos;
+ varying vec2 cell;
+ flat varying int band;
+ ${featherGLSL}
+ void main(){
+  float a=featherAt(pos,cell,band);
+  if(a<=0.)discard;
+  gl_FragColor=vec4(.00518,.00605,.01033,a);
+  #include <colorspace_fragment>
+ }`
+})
+function fringe(scene,i,r,x,z,w,h){
+ const plane=new T.PlaneGeometry(w,h)
+ plane.setAttribute('atlasIndex',new T.Float32BufferAttribute([i,i,i,i],1))
+ const m=new T.Mesh(plane,lid)
+ m.rotation.x=-Math.PI/2
+ m.position.set(x+w/2,r.top-.035,-z-h/2)
+ m.userData.floor=r.y;m.userData.lid=r.top
+ m.raycast=()=>{}
+ scene.add(m)
+}
+function strokes(ctx,path,width){
+ ctx.strokeStyle='white';ctx.lineJoin='round'
+ // Nested round strokes approximate distance to the union of hidden rooms.
+ // Each step raises linear coverage by 1/n even where edges meet.
+ const n=20
+ for(let j=n;j>0;j--){
+  ctx.lineWidth=2*width*(j-.5)/n
+  ctx.globalAlpha=1/j
+  ctx.stroke(path)
+ }
+ ctx.globalAlpha=1
+ ctx.fillStyle='white';ctx.fill(path)
+}
 export function maskFloor(up,y){
- for(const m of volumes.children)m.visible=up||m.userData.floor<y-.001
+ ceiling.value=up||!Number.isFinite(y)?1e6:y
+ for(const m of volumes.children){
+  m.visible=up||m.userData.floor<y-.001
+  // Clear the tops of visible walls without painting the next floor.
+  const top=m.userData.lid
+  if(top!=null)m.position.y=top+(up&&top<=y+.001?-.035:.025)
+ }
 }
 export function shade(shader){
+ shader.uniforms.fogCeiling=ceiling
+ shader.uniforms.fogEdge=edge;shader.uniforms.fogEnabled=enabled
  shader.uniforms.revealTime=elapsed;shader.uniforms.volumeCount=count;shader.uniforms.volumeData=data
  shader.uniforms.volumeBounds=rect;shader.uniforms.volumeLimits=limits
  shader.fragmentShader=`
  uniform float revealTime;
+ uniform float fogCeiling;
  uniform int volumeCount;
  uniform sampler2D volumeData;
  uniform vec4 volumeBounds;
  uniform float volumeLimits[65];
- vec3 visibilityAt(vec3 p){
+ ${featherGLSL}
+ vec4 visibilityAt(vec3 p){
+  if(p.y>=fogCeiling-.025)return vec4(1.,1.,1.,0.);
   vec2 uv=(p.xz-volumeBounds.xy)*volumeBounds.zw;
-  if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return vec3(1.);
+  if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return vec4(1.,1.,1.,0.);
   for(int i=0;i<volumeCount;i++){
    if(p.y>=volumeLimits[i]-.025 && p.y<volumeLimits[i+1]-.025)
-    return texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount))).rgb;
+    return vec4(texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount))).rgb,featherAt(p.xz,uv,i));
   }
-  return vec3(1.);
+  return vec4(1.,1.,1.,0.);
  }
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(volumeCount>0){
-  vec3 maskState=visibilityAt((cameraPosition-vViewPosition*mat3(viewMatrix))*vec3(1.,1.,-1.));
+  vec4 maskState=visibilityAt((cameraPosition-vViewPosition*mat3(viewMatrix))*vec3(1.,1.,-1.));
   vec3 prior=maskState.b<.25?vec3(.006):vec3(dot(outgoingLight,vec3(.06,.12,.02)));
   outgoingLight=maskState.r<.75?prior:mix(prior,outgoingLight,smoothstep(0.,1.,maskState.g+revealTime));
+  outgoingLight=mix(outgoingLight,vec3(.00518,.00605,.01033),maskState.a);
  }
  #include <opaque_fragment>`)
 }
