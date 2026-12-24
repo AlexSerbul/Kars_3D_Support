@@ -1,3 +1,4 @@
+import {rules} from './rules.mjs'
 import {airspace} from './flight.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {infill} from './roofs.js'
@@ -220,7 +221,7 @@ export function geometry(map){
  }
  let air
  function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
- function plan(a,b,r=2.5,h=5,others=[],mode='stride'){
+ function plan(a,b,r=2.5,h=5,others=[],mode='walk'){
   if(mode==='fly')return flight().plan(a,b,r,h,others)
   const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.01||flights.some(stops=>stops.some(t=>length(p,t)<.09))
   if(!grounded(a)||!grounded(b))return null
@@ -309,18 +310,20 @@ export function geometry(map){
 // Accumulate unrounded distance across pins. Only the displayed movement
 // debit rounds up to a whole foot. Split at the exact last affordable point.
 export function actions(legs,speed,fly=0){
+ if(!rules)return legs.filter(l=>pathLength(l.path)>eps)
  const result=[]
  for(const leg of legs){
-  const mode=leg.mode,max=mode==='step'?5:mode==='stride'?speed:mode==='fly'?fly:0
-  if(!Number.isFinite(max)||max<=0||mode==='step'&&speed<10)return null
+  const mode=leg.mode,max=rules.limit(mode,speed,fly)
+  if(!Number.isFinite(max)||max<=0)return null
   let prior=result.at(-1)
   const begin=start=>result.push(prior={mode,path:[start],spent:0})
   if(prior?.mode!==mode)begin(leg.path[0])
   for(const p of leg.path.slice(1)){
    let start=prior.path.at(-1)
-   const rate=mode!=='fly'?1:p.y>start.y+eps?2:p.y<start.y-eps&&flat(start,p)<eps?.5:1
+   const rate=rules.rate(mode,p.y>start.y+eps,p.y<start.y-eps&&flat(start,p)<eps)
+   if(!Number.isFinite(rate)||rate<=0)return null
    while(prior.spent+length(start,p)*rate>max+eps){
-    if(mode==='step')return null
+    if(!rules.repeatable(mode))return null
     const remaining=(max-prior.spent)/rate
     if(remaining>eps)prior.path.push(mix(start,p,remaining/length(start,p)))
     prior.spent=max
@@ -345,14 +348,14 @@ export function atDistance(path,feet){
 
 // Once entered, distance accumulates outside reach too.
 export function trigger(action,inside){
- if(action.mode==='step')return null
+ if(!rules?.provokes(action.mode))return null
  const path=action.path
  if(inside(path[0]))return 0
  let walked=0
  const total=pathLength(path)
  for(let i=1;i<path.length;i++){
   const a=path[i-1],b=path[i],d=length(a,b),n=Math.ceil(d/.1)
-  if(walked+5>total+eps)return null
+  if(walked+rules.triggerFeet>total+eps)return null
   for(let j=1;j<=n;j++){
    if(!inside(mix(a,b,j/n)))continue
    let lo=(j-1)/n,hi=j/n
@@ -361,7 +364,7 @@ export function trigger(action,inside){
     if(inside(mix(a,b,m)))hi=m
     else lo=m
    }
-   const when=walked+hi*d+5
+   const when=walked+hi*d+rules.triggerFeet
    return when>total+eps?null:Math.min(when,total)
   }
   walked+=d

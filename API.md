@@ -75,3 +75,11 @@ Listen with Hooks.on after initialization. These local signals describe observat
 Token flags in the module namespace include miniature {asset,scale,yaw,base}, directional cover and flank by attacker ID, committed areas, current turn budget and interruption markers. Use registerAssets(pack,entries) with a local GLB and set miniature.asset to pack:key. Distinct instances share source model geometry and textures. Do not edit transient travel or answer records from other modules.
 
 The worker builds a spatial index from a snapshot and reuses unchanged observer queries. A leaf-only revision updates dynamic edges and invalidates intersecting sightlines. Replies are accepted only for the current request. A browser denying worker startup uses local computation. api.performance() returns aggregate counters without camera coordinates. api.diagnostics() remains available locally and includes camera state. Use the performance report for sharing.
+
+## Optional rules provider v1
+
+The API object is created in the init hook. A provider calls game.modules.get("kars-3d-support")?.api?.registerRules(adapter) once during setup. Registration returns true for one supported v1 provider and is idempotent for that same object. The remaining scene and authoring functions are installed on the same object at ready. No package lookup or system selection occurs in Support.
+
+See rules.mjs for the required synchronous functions and configuration fields. editHP may return a promise. attach(token, context) receives body, allowed, clear, center, distance, flankGeometry, tolerance and id. It returns a cleanup callback invoked when the token or board leaves play. A provider must restore any methods it installs. All tokens are local placeables. Never transmit a provider, private actor data or item text over sockets. Only the normal preview geometry is shared.
+
+Without a provider, the module renders tokens, native sheets, movement, collision, visibility, targeting and manual templates. It does not install token overrides or charge actions.

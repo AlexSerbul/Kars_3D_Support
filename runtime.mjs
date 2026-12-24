@@ -1,3 +1,4 @@
+import {rules,registerRules} from './rules.mjs'
 import {leavesOnly} from './queries.mjs'
 import {tools} from './tools.mjs'
 import {nativeFog,movement,stats,cached,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
@@ -18,12 +19,12 @@ function body(t){
  const width=t.document.width*canvas.grid.distance
  return {...basis().fromBoard(t.center.x,t.center.y,t.document.elevation),radius:width/2,height:Math.max(t.document.depth||0,t.document.width)*canvas.grid.distance}
 }
-const supported=()=>game.version==='14.371' && game.system?.id==='pf2e' && game.system.version==='8.7.2'
+const supported=()=>game.release?.generation===14
 const sceneOK=()=>supported()&&canvas.ready&&canvas.scene.getFlag('kars-3d-support','scene')?.version===1&&canvas.grid.isGridless
 let root,v,down,hover,queued=false,visible=false,loading,pinned,alt=false
 const labels=new Map()
 const allowed=t=>native(t)&&detectedByUser(t)
-const native=t=>!!(t?.actor&&(game.user.isGM||t.isVisible&&!t.document.hidden)&&(t.isOwner||!t.actor.hasCondition?.("undetected")&&!t.actor.hasCondition?.("unnoticed")))
+const native=t=>!!(t?.actor&&(game.user.isGM||t.isVisible&&!t.document.hidden)&&(t.isOwner||!rules?.unknown(t)))
 const controlled=()=>canvas.tokens.controlled.filter(allowed)
 const one=arr=>arr.length===1?arr[0]:null
 const selected=()=>one(controlled())
@@ -78,11 +79,11 @@ function recordFor(a,b){
  return observations.get(key)
 }
 function perspective(a,b){
- if(!a||a===b||!a.actor.isOfType('creature')||!b.actor.isOfType('creature'))return null
+ if(!a||a===b||rules&&(!rules.creature(a)||!rules.creature(b)))return null
  const record=recordFor(a,b)
  const reverse=game.user.isGM||a.isOwner&&b.isOwner
- const state=b.actor.hasCondition('undetected')?'Undetected':b.actor.hasCondition('hidden')?'Hidden':record.sees?'':'Unseen'
- const flank=a.isFlanking(b)
+ const state=rules?.state(b,record.sees)??(record.sees?'':'Unseen')
+ const flank=rules?.flanking(a,b)
  const rulingCover=b.document.getFlag(recipe.id,'cover')?.[a.id]
  return {record,rulingCover,cover:rulingCover??record.cover,state,flank,reverse:reverse?recordFor(b,a).sees:null,ruling:b.document.getFlag(recipe.id,'flank')?.[a.id]}
 }
@@ -102,7 +103,7 @@ function sync(){if(editing)return
  for(const t of canvas.tokens.placeables.filter(allowed)){
   const id=t.id,team=t.document.disposition===CONST.TOKEN_DISPOSITIONS.FRIENDLY?0:t.document.disposition===CONST.TOKEN_DISPOSITIONS.HOSTILE?2:1
   const shape=body(t)
-  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model:t.document.getFlag(recipe.id,"miniature"),pose:t.actor.hasCondition?.("prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
+  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model:t.document.getFlag(recipe.id,"miniature"),pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
    const el=document.createElement('div')
    el.className='pawn-label';root.append(el);labels.set(id,el)
@@ -210,7 +211,7 @@ async function mount(){
   Object.assign(data,basis().toBoard(dest))
   try{
    if(Hooks.call('dropCanvasData',canvas,data,e)===false)return
-   // Delegate creation, ownership, compendium import, PF2e size linkage,
+   // Delegate creation, ownership, compendium import, token dimensions,
    // synthetic actors, hidden state and centering to Foundry 14.
    await canvas.tokens._onDropActorData(e,data)
    refresh()
@@ -296,7 +297,7 @@ async function start(){if(editing)return
   
   sync()
   if(!wasLoaded){
-    const own=canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner&&t.actor.type==='character')
+    const own=canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner&&(!rules||rules.character(t)))
     if(own){if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
   }
   v.invalidate()
@@ -319,6 +320,7 @@ Hooks.on('canvasInit',board=>{
  }catch(err){console.warn('Kars 3D could not read the native frame preference',err)}
 })
 Hooks.once('init',()=>{
+ game.modules.get(recipe.id).api={version:1,registerRules}
  const id=recipe.id
  for(const [key,name,value,range] of [
   ['aa','3D antialiasing (reload)',true],['shadows','3D shadows',true],
@@ -393,7 +395,8 @@ Hooks.once('init',()=>{
 })
 Hooks.once('ready',()=>{if(!supported())return
  nativeFog()
- game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
+ Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
+ Object.defineProperty(game.modules.get(recipe.id).api,'visible',{enumerable:true,get:()=>visible})
  if(sceneOK()&&!visible)start()
 })
 Hooks.on('canvasReady',()=>{

@@ -1,3 +1,4 @@
+import {rules} from './rules.mjs'
 import {clipArea} from './area-light.mjs'
 import {emanation as sphere,linked,resolveArea} from './emanation.mjs'
 import * as T from './three.module.js'
@@ -189,11 +190,11 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   if(!allowed(t)||!t.isOwner)return ui.notifications.warn('Select a miniature you own.')
   walk.cancel();publish(null);clear()
   caster=t;message=msg;lift=0;last=null
-  const item=msg?.item
-  kind.value=item?.system.area?.type??'burst'
-  size.value=item?.system.area?.value??15
+  const item=msg&&rules?.template(msg)
+  kind.value=item?.kind??'burst'
+  size.value=item?.size??15
   kind.disabled=size.disabled=!!msg
-  const feet=parseFloat(item?.system.range?.value)
+  const feet=item?.range
   range=Number.isFinite(feet)?feet:Infinity
   limit.value=Number.isFinite(range)?range:''
   limit.disabled=!!msg
@@ -330,11 +331,12 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
   lift-=Math.sign(e.deltaY);preview()
  },{passive:false,capture:true})
  document.addEventListener('click',e=>{
-  if(root.hidden||!e.target.closest?.('[data-action="spell-template"]'))return
+  if(!rules||root.hidden||!e.target.closest?.(rules.templateSelector))return
   const msg=game.messages.get(e.target.closest('[data-message-id]')?.dataset.messageId)
-  if(!['burst','line','cone','emanation'].includes(msg?.item?.system.area?.type))return
+  const template=rules.template(msg)
+  if(!template)return
   const t=msg.token?.object??selected()
-  if(!t?.isOwner||t.actor?.id!==msg.item.actor?.id||t.document.parent!==canvas.scene)return
+  if(!t?.isOwner||t.actor?.id!==template.actorId||t.document.parent!==canvas.scene)return
   e.preventDefault();e.stopImmediatePropagation()
   begin(t,msg)
  },true)

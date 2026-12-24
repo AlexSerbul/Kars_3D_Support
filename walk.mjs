@@ -1,3 +1,4 @@
+import {rules} from './rules.mjs'
 import {settleLanding,matchesWaypoint} from './handoff.mjs'
 import {stroke,strokeMaterial} from './stroke.mjs'
 import {scheduler} from './queries.mjs'
@@ -35,11 +36,18 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  const pad=document.createElement('div')
  pad.className='kars-path'
  pad.hidden=true
- pad.innerHTML='<strong></strong><button data-mode="stride">Stride</button><button data-mode="step">Step</button><button data-mode="fly" title="Ctrl + wheel adjusts altitude by 1 ft">Fly</button><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
+ const modes=rules?.modeLabels??{walk:'Walk',fly:'Fly'}
+ pad.innerHTML='<strong></strong><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
+ for(const [kind,label] of Object.entries(modes)){
+  const button=document.createElement('button')
+  button.dataset.mode=kind;button.textContent=label
+  if(kind==='fly')button.title='Ctrl + wheel adjusts altitude by 1 ft'
+  pad.insertBefore(button,pad.querySelector('[data-mode="cancel"]'))
+ }
  root.append(pad)
  const note=pad.querySelector('output')
  let transferring=null,altitude=null,previewCache,previousLimit
- const flySpeed=t=>t?.actor?.system.movement?.speeds?.fly?.value??0
+ const flySpeed=t=>rules?.speed(t,'fly')??0
  let map,geo,mode,actor,busy=false,legs=[],labels=[],frame,event
  const reaction=reactions({root,body,allowed,clear:(a,b)=>geo.clear(a,b)})
  const active=()=>busy||!!mode
@@ -110,13 +118,13 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   for(const [id,plan] of shared)if(!allowed(plan.t)||!game.combat?.started)forget(id)
   const t=selected()
   if(actor&&actor!==t&&!busy){cancel();return}
-  pad.hidden=!game.combat?.started||!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)&&!mode
+  pad.hidden=!game.combat?.started||!t?.isOwner||rules&&!rules.mobile(t)||!v.point(t.id)&&!mode
   if(t?.isOwner)recover(t)
   const budgetNow=t&&budget(t)
-  if(!pad.hidden)pad.querySelector('strong').textContent=(mode==='fly'?flySpeed(t):t.actor.system.movement?.speeds?.land?.value??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(3-budgetNow.actions):'')
+  if(rules&&!pad.hidden)pad.querySelector('strong').textContent=(mode==='fly'?flySpeed(t):rules?.speed(t,'land')??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(rules.maxActions-budgetNow.actions):'')
   for(const b of pad.querySelectorAll('button')){
    b.setAttribute('aria-pressed',String(b.dataset.mode===mode))
-   if(b.dataset.mode==='fly')b.hidden=!flySpeed(t)
+   if(b.dataset.mode==='fly')b.hidden=!!rules&&!flySpeed(t)
    b.disabled=busy||b.dataset.mode==='cancel'&&!mode||!!mode&&b.dataset.mode!==mode&&b.dataset.mode!=='cancel'&&!legs.length
   }
  }
@@ -125,7 +133,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(choice==='cancel'){cancel();return}
   const t=selected()
   if(!t?.isOwner)return
-  if(choice==='fly'&&!flySpeed(t))return
+  if(choice==='fly'&&rules&&!flySpeed(t))return
   if(choice==='fly')previousLimit??=v.floorLimit()
   altitude=choice==='fly'?(legs.at(-1)?.path.at(-1).y??body(t).y):null
   if(altitude!=null)v.floorAt(altitude)
@@ -144,11 +152,11 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(label.startsWith('Pin'))el.classList.add('pin')
   if(label.includes('◆')){
    el.classList.add('action-stop')
-   const step=label.includes('Step'),fly=label.includes('Fly')
+   const name=label.split('◆')[0].trim(),fly=name===modes.fly,step=name===modes.step
    const icon=document.createElement('i')
    icon.className='fa-solid '+(fly?'fa-feather-pointed':step?'fa-shoe-prints':'fa-person-walking')
    const cost=document.createElement('b');cost.textContent='◆'
-   el.replaceChildren(icon,document.createTextNode(fly?'Fly':step?'Step':'Stride'),cost,document.createTextNode(label.split('◆')[1].trim()))
+   el.replaceChildren(icon,document.createTextNode(name),cost,document.createTextNode(label.split('◆')[1].trim()))
   }
   el.point=p;labels.push(el);root.append(el)
  }
@@ -188,7 +196,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    dest=transform.fromBoard(Math.round(q.x-center.x)+center.x,Math.round(q.y-center.y)+center.y,dest.y)
   }
   const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
-  const speed=t.actor.system.movement?.speeds?.land?.value??0
+  const speed=rules?.speed(t,'land')??0
   const route=[from,dest,unit.radius,unit.height,others,kind]
   const key=JSON.stringify(route)
   let path
@@ -216,10 +224,10 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    line.userData.segment=true
    marks.add(line)
    feet+=pathLength(move.path)
-   if(mode)marker(move.path.at(-1),(move.mode==='fly'?'Fly':move.mode==='step'?'⇥ Step':'➜ Stride')+' ◆  '+(move.cost??Math.ceil(feet))+' ft')
+   if(mode&&rules)marker(move.path.at(-1),modes[move.mode]+' ◆  '+(move.cost??Math.ceil(feet))+' ft')
   }
   for(const [i,l] of legs.entries())marker(l.path.at(-1),'Pin '+(i+1)+(l.mode==='fly'?' ↑ '+l.path.at(-1).y.toFixed(1)+' ft':''))
-  note.textContent=feet.toFixed(1)+' ft · '+(mode?plan.reduce((s,p)=>s+p.cost,0)+' spent · ':'')+plan.length+' action'+(plan.length===1?'':'s')+height
+  note.textContent=!rules?feet.toFixed(1)+' ft'+height:feet.toFixed(1)+' ft · '+(mode?plan.reduce((s,p)=>s+p.cost,0)+' spent · ':'')+plan.length+' action'+(plan.length===1?'':'s')+height
   project()
   if(mode)share(t,plan)
   return {leg,plan,t}
@@ -263,7 +271,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      acknowledged.add(receipt.key)
      // A single native update charges this action and records its start.
      // No automatic continuation or repeat debit on load.
-     await t.document.update({['flags.'+id+'.travel']:receipt,['flags.'+id+'.budget']:{...before,actions:Math.max(0,before.actions-1)}})
+     await t.document.update({['flags.'+id+'.travel']:receipt,['flags.'+id+'.budget']:rules.changeBudget(before,-1,false)})
      if(t.document.getFlag(id,'travel')?.key!==receipt.key)break
     }
     const waypoints=points=>points.map(p=>{
@@ -400,7 +408,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   }
   const explore=!mode&&e.button===2&&!t&&!game.combat?.started&&selected()?.isOwner
   if(!explore&&!(mode&&e.button===0))return false
-  const result=preview(e,mode??'stride')
+  const result=preview(e,mode??'walk')
   if(result){
    if(mode&&e.ctrlKey){legs.push(result.leg);update()}
    else travel(result)

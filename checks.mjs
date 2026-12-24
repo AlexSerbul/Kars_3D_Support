@@ -34,26 +34,17 @@ assert.deepEqual(basis.fromBoard(x,y,elevation),pt)
 console.log('PASS coordinate round trip, schema, 3D gaps, 120 degrees, vertical flank, shapes, sample thresholds, blocked origin')
 
 import {actions,geometry} from './navigation.mjs'
-assert.equal(actions([{mode:'stride',path:[p(),p(15)]},{mode:'step',path:[p(15),p(20)]}],25).length,2)
-assert.equal(actions([{mode:'stride',path:[p(),p(15)]},{mode:'stride',path:[p(15),p(20)]}],25).length,1)
-assert.equal(actions([{mode:'step',path:[p(),p(6)]}],25),null)
-const multi=actions([{mode:'stride',path:[p(),p(55)]}],25)
-assert.deepEqual(multi.map(a=>math.pathLength(a.path)),[25,25,5])
+const route=[{mode:'walk',path:[p(),p(55)]}]
+assert.deepEqual(actions(route,1),route)
 const floor=geometry(landing())
 assert.ok(floor.plan(p(),p(10)))
 assert.equal(floor.plan(p(),p(50)),null)
-console.log('PASS terrain-free movement, bounds, Step limits, mixed action and three Stride boundaries')
+console.log('PASS terrain-free movement, bounds, uncosted manual travel')
 
 import {trigger,atDistance} from './navigation.mjs'
-const stride=(...xs)=>({mode:'stride',path:xs.map(x=>p(x))})
-const zone=q=>q.x>=0&&q.x<=2
-assert.equal(trigger(stride(1,1.1),zone),0)
-assert.equal(trigger({...stride(1,2),mode:'step'},zone),null)
-assert.equal(trigger(stride(-3,1,2,4),zone),null)
-assert.equal(trigger(stride(-3,1,2,5),zone),8)
-assert.equal(trigger(stride(-1,0),zone),null)
-assert.deepEqual(atDistance(stride(-1,2,6).path,6),p(5))
-console.log('PASS starting inside, Step exemption, entering, counting after exit and 5 ft inclusive')
+assert.equal(trigger(route[0],()=>true),null)
+assert.deepEqual(atDistance([p(-1),p(2),p(6)],6),p(5))
+console.log('PASS distance sampling without combat triggers')
 
 import {contactPath} from './navigation.mjs'
 const path=[p(2),p(20)]
@@ -203,15 +194,7 @@ const {wallSections,covered}=await import('./partitions.mjs')
 }
 console.log('PASS shared, exterior, remembered, stacked and diagonal wall sections')
 
-const flyLeg=(...path)=>({mode:'fly',path})
-const climb=flyLeg(p(),p(3,4))
-assert.equal(actions([climb],25),null)
-assert.deepEqual(actions([climb],25,6).map(a=>a.cost),[6,4])
-assert.deepEqual(actions([flyLeg(p(0,10),p())],0,5).map(a=>a.cost),[5])
-assert.equal(actions([flyLeg(p(0,4),p(3))],25,10)[0].cost,5)
-assert.equal(actions([flyLeg(p(),p(.4)),flyLeg(p(.4),p(.8))],25,10)[0].cost,1)
-const mixed=actions([{mode:'stride',path:[p(),p(2)]},flyLeg(p(2),p(2,4),p(2)),{mode:'stride',path:[p(2),p(4)]}],25,10)
-assert.deepEqual(mixed.map(a=>a.cost),[2,10,2])
+
 const hangar=landing()
 hangar.objects.push({...hangar.objects[0],id:'deck',depth:1,y:12})
 const air=geometry(hangar),free=(a,b,others=[])=>air.flight().free(a,b,2.5,5,others)
@@ -230,7 +213,7 @@ assert.ok(over.slice(1).every((q,i)=>detour.flight().free(over[i],q,2.5,5,[])))
 const roofMap=landing()
 roofMap.objects.push({...roofMap.objects[0],kind:'Gable',id:'roof',roof:{direction:0,overhang:0},y:9,rise:4})
 assert.ok(!geometry(roofMap).flight().free(p(),p(0,15),2.5,5,[]))
-console.log('PASS Fly speed, costs, ascent, descent, pin carry, ground contact, slab, roof, token, 3D detour')
+console.log('PASS Free flight, ascent, descent, pin carry, ground contact, slab, roof, token, 3D detour')
 
 const tower=landing()
 for(const y of [11,21])tower.objects.push({kind:'Floor',id:'deck-'+y,y,depth:.5,points:[{x:6,y:-7},{x:18,y:-7},{x:18,y:7},{x:6,y:7}]})
@@ -239,7 +222,7 @@ const terrace=p(10,21)
 assert.ok(!ascent.flight().free(p(),terrace,2.5,5,[]))
 const directFly=ascent.plan(p(),terrace,2.5,5,[],'fly')
 assert.deepEqual(directFly,[p(),p(0,21),terrace])
-assert.deepEqual(actions([flyLeg(...directFly)],20,55).map(a=>a.cost),[52])
+
 assert.deepEqual(ascent.plan(terrace,p(),2.5,5,[],'fly'),directFly.slice().reverse())
 console.log('PASS single Fly over two deck edges, reverse descent and exact terrace landing')
 
