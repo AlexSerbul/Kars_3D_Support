@@ -277,3 +277,29 @@ assert.ok(!animation.done(4000))
 assert.deepEqual(animation.sample(4300),p(10,21))
 assert.ok(animation.done(4300))
 console.log('PASS committed flight interpolation with early native completion and delayed replacement')
+
+import {linked,emanation,resolveArea} from './emanation.mjs'
+const pilot=cylinder(39,0,14),big=cylinder(41.5,0,11.5,10),edgeBody=cylinder(49,0,24)
+const fixedSphere={area:emanation(pilot,10)}
+const aura={...fixedSphere,reach:10,linked:true}
+assert.equal(resolveArea(fixedSphere,big),fixedSphere.area)
+assert.ok(!linked({...aura,area:{...aura.area,kind:'burst'}}))
+assert.ok(!linked({...aura,reach:Infinity}))
+assert.ok(!linked({...aura,linked:'true'}))
+assert.equal(resolveArea(aura,pilot).length,12.5)
+assert.equal(resolveArea(aura,big).length,15)
+assert.deepEqual(resolveArea(aura,big).origin,{x:41.5,y:5,z:11.5})
+const includes=(caster,clear=()=>true)=>math.affected(resolveArea(aura,caster),math.samples(edgeBody),clear,.25)
+assert.ok(!includes(pilot))
+assert.ok(includes(cylinder(39,0,14,10)))
+assert.ok(includes(big))
+assert.ok(!includes(big,()=>false))
+assert.equal(fixedSphere.area.length,12.5)
+console.log('PASS linked reach, edge inclusion, stationary and shifted growth, obstruction, fixed legacy area')
+
+const stackBlast={kind:'burst',origin:p(12,4),aim:p(12,4),length:15}
+const aboveDeck=math.samples(cylinder(12,11))
+assert.ok(math.affected(stackBlast,aboveDeck,()=>true,.25))
+assert.ok(!math.affected(stackBlast,aboveDeck,ascent.clear,.25))
+assert.ok(math.affected(stackBlast,math.samples(cylinder(12,0)),ascent.clear,.25))
+console.log('PASS upper slab blocks underlying burst')

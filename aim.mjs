@@ -1,12 +1,14 @@
+import {clipArea} from './area-light.mjs'
 import * as T from './three.module.js'
 import {stroke,strokeMaterial} from './stroke.mjs'
 import {reserved,overlay,badge} from './ink.mjs'
 
 const vector=p=>new T.Vector3(p.x,p.y,-p.z)
-export function aiming(root,v){
+export function aiming(root,v,slot){
  const {layer,line,label,pixel}=overlay(root,v)
  const leader=line('leader',false)
  const rayMat=strokeMaterial(),rimMat=strokeMaterial(1.8,false)
+ clipArea(rimMat,slot,true)
  const circle=Array.from({length:97},(_,i)=>new T.Vector3(Math.cos(i*Math.PI/48),0,Math.sin(i*Math.PI/48)))
  const rim=stroke(circle,rimMat),horizon=stroke(circle,rimMat)
  const up=new T.Vector3(0,1,0)

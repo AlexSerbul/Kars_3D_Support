@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Preview runtime 0.4.1 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
+Preview runtime 0.4.2 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
 
 Foundry manifest URL
 
@@ -54,7 +54,7 @@ An exclamation marks a possible movement reaction. Step is exempt. Use reaction 
 
 ## Local player sessions
 
-Player routes and area shapes appear on the other connected tables. Preview shapes carry no target list. An active preview refreshes while you hold the pointer still. Abandoned previews time out after 15 seconds without an update. GM plans stay local. Aim through a doorway to see the overhead roof cut away at the aim point. A red line and volume warn of a blocked or out-of-range placement. A normal click still commits it. Emanations stay centered on their caster.
+Player routes and area shapes appear on the other connected tables. Preview shapes carry no target list. An active preview refreshes while you hold the pointer still. Abandoned previews time out after 15 seconds without an update. GM plans stay local. Aim through a doorway to see the overhead roof cut away at the aim point. A red line and volume warn of a blocked or out-of-range placement. A normal click still commits it. During placement, emanations are centered on their caster.
 
 PF2e Undetected and Unnoticed conditions suppress the miniature for non-owners. A route into an otherwise visible undetected creature stops at contact. Resolve individual awareness manually. Foundry-hidden tokens remain out of play. Redraw the route after geometry changes. Spent reactions and undetected movers do not pause travel.
 
@@ -76,9 +76,21 @@ The shield on another miniature explains the directional cover suggestion. The G
 
 For a model use a self-contained GLB 2.0 up to 32 MiB, for example assets/figures/scout.glb under Data. Use simple names with letters, digits, underscores and hyphens. Set scale, orientation and a round, square or hex base. Clips containing idle, combat or prone supply static poses at their midpoint. Otherwise the model leans or lies down as needed. Missing assets leave the normal cylinder. Models are optional and no figure art is included.
 
-The ruler shows horizontal, vertical and direct distances. Range uses creature volumes. Walk cost estimates a path around terrain using the first token's dimensions or Medium for a point. It excludes other creatures. The movement planner checks actual blockers. Committed areas remain at their placed coordinates on the source token's flags. Select current occupants with Ctrl+Shift+Z. The owner or GM can remove an area there. Deleting its source removes the area.
+The ruler shows horizontal, vertical and direct distances. Range uses creature volumes. Walk cost estimates a path around terrain using the first token's dimensions or Medium for a point. It excludes other creatures. The movement planner checks actual blockers. Area records live on the source token. Unlinked areas remain at their placed coordinates. Select current occupants with Ctrl+Shift+Z. The owner or GM can remove an area there. Deleting its source removes the area.
 
 Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configure Settings. Reload after changing antialiasing. Ctrl+Shift+J exports active frame intervals, render time, heap where available, geometry, asset and query counts. It excludes user, scene and token data.
+
+### Changes in 0.4.2
+
+Select your caster and use Ctrl+Shift+A or the PF2e spell template button. For an emanation, check **Link to token** before clicking to place. Enter the reach beyond the body. A 10 ft emanation has radius 12.5 ft on a Medium creature and 15 ft on a Large creature. The linked sphere follows the center of the current token volume, including changes in elevation and PF2e size. Existing and unchecked areas stay fixed. **Include self** is independent of the link.
+
+Moving or resizing does not change your targets or apply damage. Use Ctrl+Shift+Z and **Target current occupants** to refresh them. Visibility, obstruction and the world's minimum coverage still apply. The chat record describes placement. Remove linked areas before downgrading if you do not want older clients to show the placement snapshot.
+
+The light on the ground, walls and scenery is a visual guide. The renderer caches six depth views per origin and prioritizes your preview, then shared previews, then saved areas, up to ten volumes at once. Other records remain available in Ctrl+Shift+Z. Fine trim, very large areas and grazing edges can show small sampling errors. Creature targeting uses volume samples and collision geometry separately.
+
+For a 30 FPS cap, open **Game Settings → Configure Settings** on each client. Set Foundry's **Maximum Framerate** and the module's **3D FPS cap** to 30 and save. The module leaves the native preference alone. **Skip covered 2D drawing in 3D** reduces work on boards without native token vision. Disable it if another module needs to draw the underlying board. The native ticker and document updates remain active. Frame rate depends on hardware and scene complexity.
+
+Back up the world, stop it, update the module in Setup and reload all clients. To roll back, reinstall the [0.4.1 manifest](https://github.com/AlexSerbul/Kars_3D_Support/releases/download/v0.4.1/module.json).
 
 ### Changes in 0.4.1
 

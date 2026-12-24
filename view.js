@@ -1,3 +1,4 @@
+import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
 import {roomAt} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
@@ -23,8 +24,9 @@ controls.zoomSpeed=Math.log(.88)/Math.log(.95)
 controls.screenSpacePanning=false
 // OrbitControls has no damping. A static scene needs no frame loop.
 let priorFrame=-Infinity
-let pending=false,last=-Infinity,moving=false,settle,again=false
-export function frames(){return renderer.info.render.frame}
+let pending=false,last=-Infinity,moving=false,continuous=false,settle,again=false
+let displayFrames=0
+export function frames(){return displayFrames}
 export function invalidate(){
   if(pending||document.hidden)return
   pending=true
@@ -44,18 +46,19 @@ function draw(time){
   }
   priorFrame=time
   pending=false
-  if(turnMarker.visible||again)invalidate()
+  if(turnMarker.visible||again||continuous)invalidate()
 }
 controls.addEventListener('change',motion)
-function motion(){
+export function motion(animate=true){
  invalidate()
  if(full)return
+ if(animate)continuous=true
  if(!moving){moving=true;resize()}
  clearTimeout(settle)
- settle=setTimeout(()=>{moving=false;resize();dirtyShadows()},220)
+ settle=setTimeout(()=>{continuous=moving=false;resize();dirtyShadows()},220)
 }
 document.addEventListener('visibilitychange',invalidate)
-canvas.addEventListener('webglcontextrestored',invalidate)
+canvas.addEventListener('webglcontextrestored',()=>{geometryChanged();invalidate()})
 let full=false;export function toggleScale(){full=!full;resize();return full}
 // Resizing a WebGL drawing buffer clears it immediately. Never clear the
 // last painted frame from a timer, an input handler or an asynchronous sync.
@@ -228,7 +231,7 @@ function updatePartitions(status){
    else mesh.visible=!hide
   }
  }
- if(partitions.length)dirtyShadows()
+ if(partitions.length){dirtyShadows();geometryChanged()}
 }
 function inside(map,x,y,z){
  const group=roomAt(map,{x,y,z})
@@ -547,6 +550,7 @@ export function refreshDraft(map,retain=true){
   if(hasRoof)roof(!retain||showRoof)
 }
 export function build(a,qa,retainCamera=false){
+ geometryChanged()
  partitions.length=0;openingSides.clear();wallRuns.clear();sides=null;wallKey=wallStatus=undefined
  upperY=Math.min(...a.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
  bands=a.storeys?.length?a.storeys:[upperY]
@@ -684,6 +688,7 @@ export function flySegment(id,points){
  flights.get(id)?.track.append(points,performance.now())
  invalidate()
 }
+export function inFlight(id){return !!pilot(id)}
 export function landed(id){return flights.get(id)?.track.done(performance.now())??true}
 function pilot(id){
  const f=flights.get(id)
@@ -802,14 +807,17 @@ export function project(x,y,z){
 }
 export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam);return ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>h.object.userData.id)?.object.userData.id}
 export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).position.clone().sub(controls.target);cam.position.add(delta);controls.target.add(delta);controls.update();invalidate()}
-const overlays=new Set()
+const overlays=new Set(),preDraw=new Set()
+export function beforeDraw(handler){preDraw.add(handler);return ()=>preDraw.delete(handler)}
 export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
 export function render(){
  const before=performance.now()
  if(tickRooms(before))again=true
  animateFlights(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
+ for(const handler of preDraw)handler()
+ projectAreas(renderer,scene)
  prepareBuffer()
- renderer.render(scene,cam)
+ renderer.render(scene,cam);displayFrames++
  const drawn=performance.now()
  roomFrameDrawn(before,drawn)
  for(const [pawn,start] of reveals)if(start==null)reveals.set(pawn,drawn)
@@ -881,6 +889,7 @@ function doorGeometry(state,width,height){
  return g
 }
 export function doors(states){
+  geometryChanged()
   invalidate()
   for(const state of states){
     const {id,hinge:a,tip:b}=state
@@ -901,6 +910,7 @@ export function doors(states){
       leaves.set(id,leaf)
     }
     if(leaf.userData.state?.open!==state.open)dirtyShadows()
+    leaf.traverse(m=>{if(state.open)m.layers.disable(7);else blocker(m)})
     leaf.userData.state=state
     leaf.position.set((a.x+b.x)/2,a.y+height/2,-(a.z+b.z)/2)
     leaf.scale.set(width,height,.18)
@@ -1025,12 +1035,14 @@ function updateReveal(){
  mini.set(c.x,c.y,c.z,Math.max(6,c.distanceTo(cam.position)*.085))
 }
 function applyReveal(mesh){
+  if(mesh.isMesh)blocker(mesh)
  if(!mesh.isMesh)return
  const originalMat=original.get(mesh)??mesh.material
  for(const mat of [originalMat].flat()){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true
   mat.onBeforeCompile=shader=>{
+   materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsMini={value:mini}
    shader.fragmentShader='uniform vec4 karsMini;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`

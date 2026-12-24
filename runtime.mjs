@@ -249,6 +249,21 @@ async function mount(){
  window.addEventListener('keyup',e=>{if(e.key==='Alt')release()})
  window.addEventListener('blur',release)
 }
+// Keep the PIXI ticker, transforms, hooks and native animations running.
+// Skip rasterizing the covered stage only on boards without native vision.
+let coveredStage
+function restoreStage(){
+ if(coveredStage&&!coveredStage.destroyed)coveredStage.renderable=true
+ coveredStage=null
+}
+function coverStage(){
+ const stage=canvas.stage
+ if(coveredStage!==stage||canvas.scene.tokenVision||!game.settings.get(recipe.id,'skipBoard'))restoreStage()
+ if(!coveredStage&&stage?.renderable&&!canvas.scene.tokenVision&&game.settings.get(recipe.id,'skipBoard')){
+  coveredStage=stage
+  stage.renderable=false
+ }
+}
 async function start(){if(editing)return
  if(!sceneOK())return
  if(!game.settings.get(recipe.id,'enabled'))return
@@ -277,7 +292,7 @@ async function start(){if(editing)return
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
   if(linked())v.floorAt(canvas.level.elevation.bottom)
-  visible=true;root.hidden=false
+  visible=true;root.hidden=false;coverStage()
   
   sync()
   if(!wasLoaded){
@@ -287,7 +302,7 @@ async function start(){if(editing)return
   v.invalidate()
  }catch(e){stop();console.error('KARS',e);ui.notifications.error('Kars 3D failed to load. Native board restored.')}
 }
-function stop(){if(editing)v?.roof(true,false);editing=false;if(root)delete root.dataset.editing;
+function stop(){restoreStage();if(editing)v?.roof(true,false);editing=false;if(root)delete root.dataset.editing;
  v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
@@ -302,6 +317,7 @@ Hooks.once('init',()=>{
  ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
+ game.settings.register(id,'skipBoard',{name:'Skip covered 2D drawing in 3D',scope:'client',type:Boolean,default:true,config:true,onChange:()=>{if(visible&&!editing)coverStage()}})
  game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>on?start():stop()})
  game.keybindings.register(id,'cancel',{
   name:'Cancel active 3D interaction',editable:[{key:'Escape'}],
@@ -374,6 +390,7 @@ Hooks.on('canvasReady',()=>{
 // enqueue a second scroll after that call has captured its work list.
 // Finish just these native text animations before Pixi destroys the layer.
 Hooks.on('canvasTearDown',board=>{
+ restoreStage()
  if(supported()&&visible&&board?.interface){
   const api=foundry.canvas.animation.CanvasAnimation
   for(const name of Reflect.ownKeys(api.animations)){
@@ -390,6 +407,7 @@ Hooks.on('canvasTearDown',board=>{
 for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
 Hooks.on('updateScene',(scene,changes)=>{
+ if(visible&&!editing&&scene.id===canvas.scene?.id&&'tokenVision' in changes)coverStage()
  if(scene.id!==canvas.scene?.id||!changes.flags?.[recipe.id])return
  if(!sceneOK()){stop()}
  else if(visible||!loaded)start()
