@@ -1,3 +1,4 @@
+import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,assetStats} from './models.mjs'
 import {tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {footprint} from './navigation.mjs'
@@ -181,10 +182,10 @@ export function toggleFloor(){floor(levels[1].userData.cutaway)}
 const cube=new T.BoxGeometry()
 const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
 shapes.quad.rotateX(-Math.PI/2)
-let batches=new Map(),level=0
+let batches=new Map(),level=0,groundBatch=false
 function emit(type,color,x,y,z,w,h,d,r=0){
- const k=level+'_'+type+'_'+color
- if(!batches.has(k))batches.set(k,{level,type,color,transforms:[]})
+ const k=level+'_'+type+'_'+color+'_'+groundBatch
+ if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
@@ -192,11 +193,12 @@ function emit(type,color,x,y,z,w,h,d,r=0){
  batches.get(k).transforms.push(m)
 }
 function flush(){
- for(let {level,type,color,transforms} of batches.values()){
+ for(let {level,type,color,groundBatch,transforms} of batches.values()){
  const mat=type==='quad'?glows[color]:new T.MeshStandardMaterial({color,roughness:.87})
  if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
+ b.userData.ground=groundBatch
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
  transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
  batches.clear()
@@ -507,7 +509,11 @@ export function build(a,qa,retainCamera=false){
  if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
  }
  for(let o of a.objects){level=o.y>5?1:0
- if(['Floor','Foundation'].includes(o.kind))slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
+ if(['Floor','Foundation'].includes(o.kind)){
+  groundBatch=true
+  slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
+  groundBatch=false
+ }
  if(o.kind==='Wall')wall(o,qa||a.native)
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1;box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
    treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
@@ -789,21 +795,25 @@ export function turn(id){
 
 const shell=[]
 for(const h of [-.5,.5])for(let i=0;i<64;i++){
- for(const j of [i,i+1])shell.push(.5*Math.sin(j*Math.PI/32),h,.5*Math.cos(j*Math.PI/32))
+ for(const j of [i,i+1])shell.push(new V(.51*Math.sin(j*Math.PI/32),h,.51*Math.cos(j*Math.PI/32)))
 }
-for(const s of [-.5,.5])shell.push(s,-.5,0,s,.5,0)
-const cage=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(shell,3))
+for(const s of [-.51,.51])shell.push(new V(s,-.5,0),new V(s,.5,0))
+const cage=strokeGeometry(shell,true)
 export function outline(id,color){
  const p=pawns.get(id)
  let lines=p.userData.outline
  if(color===null){if(lines)lines.visible=false;return}
  if(!lines){
-  lines=new T.LineSegments(cage,new T.LineBasicMaterial({depthTest:false,transparent:true,depthWrite:false}))
+  lines=stroke(cage,strokeMaterial(2.6,false))
   lines.scale.set(miniDiameter(p.userData),p.userData.height,miniDiameter(p.userData))
   lines.position.y=p.userData.height/2;lines.renderOrder=9;p.add(lines);p.userData.outline=lines
  }
- lines.visible=true;lines.material.color.set(color)
- lines.onBeforeRender=()=>{lines.rotation.y=Math.atan2(cam.position.x-p.position.x,cam.position.z-p.position.z)}
+ lines.visible=true;lines.material.uniforms.tint.value.set(color)
+ lines.onBeforeRender=()=>{
+  lines.material.uniforms.viewport.value.set(innerWidth,innerHeight)
+  lines.rotation.y=Math.atan2(cam.position.x-p.position.x,cam.position.z-p.position.z)
+  lines.updateMatrixWorld()
+ }
 }
 
 const mini=new T.Vector4(0,0,0,0)
@@ -875,7 +885,7 @@ function applyReveal(mesh){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true
   mat.onBeforeCompile=shader=>{
-   shade(shader)
+   shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsMini={value:mini}
    shader.fragmentShader='uniform vec4 karsMini;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
     #include <clipping_planes_fragment>

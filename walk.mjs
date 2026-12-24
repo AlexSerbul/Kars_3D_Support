@@ -1,3 +1,4 @@
+import {stroke,strokeMaterial} from './stroke.mjs'
 import {scheduler} from './queries.mjs'
 import * as T from './three.module.js'
 import {reserved,overlay,badge} from './ink.mjs'
@@ -10,14 +11,14 @@ import {publish,id} from './scene.mjs'
 
 export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  const ink=overlay(root,v)
- const trace=ink.line('trace'),leaders=ink.line('leader',false),nodes=ink.line('route-node')
+ const leaders=ink.line('leader',false)
  const marks=new T.Group()
  v.space.add(marks)
- const lineMat=new T.LineDashedMaterial({color:0xffffff,opacity:.88,dashSize:.65,gapSize:.35,linewidth:2,depthTest:false,transparent:true})
+ const lineMat=strokeMaterial()
  const ghost=new T.Mesh(new T.CylinderGeometry(.5,.5,1,32),new T.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.52,depthWrite:false}))
  ghost.visible=false;v.space.add(ghost)
- const invalid=new T.MeshBasicMaterial({color:0xff4444,transparent:true,depthTest:false})
- const white=new T.MeshBasicMaterial({color:0xffffff,transparent:true,depthTest:false})
+ const invalid=new T.MeshBasicMaterial({color:0xff4444,transparent:true,depthWrite:false})
+ const white=new T.MeshBasicMaterial({color:0xffffff,transparent:true,depthWrite:false})
  const footprint=new T.RingGeometry(.94,1,64).rotateX(-Math.PI/2)
  function destination(p,unit,valid){
   if(!p)return
@@ -28,7 +29,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   ghost.scale.set(unit.radius*1.2,unit.height,unit.radius*1.2)
   ghost.position.set(p.x,p.y+unit.height/2,-p.z)
  }
- const ringMat=new T.MeshBasicMaterial({color:0x66f6e1,depthTest:false,transparent:true})
+ const ringMat=new T.MeshBasicMaterial({color:0x66f6e1,depthWrite:false,transparent:true})
  const ring=new T.RingGeometry(.16,.23,40).rotateX(-Math.PI/2)
  const pad=document.createElement('div')
  pad.className='kars-path'
@@ -72,8 +73,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   const path=sample.path
   if(!Array.isArray(path)||path.length<2||path.length>256||path.some(p=>!Array.isArray(p)||p.length!==3||p.some(x=>!Number.isFinite(x)||Math.abs(x)>100000)))return
   const points=path.map(([x,y,z])=>new T.Vector3(x,y+.15,-z))
-  const line=new T.Line(new T.BufferGeometry().setFromPoints(points),lineMat)
-  line.computeLineDistances();line.userData.route=t.id
+  const line=stroke(points,lineMat)
+  line.userData.route=t.id
   v.space.add(line);v.invalidate()
   shared.set(userId,{line,t,timer:setTimeout(()=>forget(userId),15000)})
  })
@@ -82,7 +83,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   for(const m of marks.children)if(m.geometry!==ring&&m.geometry!==footprint)m.geometry.dispose()
   marks.clear();ghost.visible=false
   for(const el of labels)el.remove()
-  labels=[];trace('');leaders('');nodes('')
+  labels=[];leaders('')
   v.invalidate()
  }
  function cancel(){
@@ -144,21 +145,12 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  function project(){
   if(!labels.length)return
   const used=reserved(root,v)
-  let path='',dots='',links=''
-  for(const m of marks.children){
-   if(!m.isLine)continue
-   const pts=m.geometry.attributes.position
-   for(let i=0;i<pts.count;i++)path+=(i?'L':'M')+v.project(pts.getX(i),pts.getY(i),-pts.getZ(i))
-  }
+  let links=''
   for(const el of labels){
    const p=el.point,[x,y]=v.project(p.x,p.y,p.z)
-   if(!el.dataset.destination){
-    const r=el.classList.contains('warning')?5:4
-    dots+='M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0'
-   }
    links+=badge(el,x,y,used,el.classList.contains('pin')?-1:1)
   }
-  trace(path);nodes(dots);leaders(links)
+  leaders(links)
  }
  v.onOverlay(project)
  const routes=scheduler(()=>{
@@ -188,9 +180,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   let feet=0
   for(const move of plan){
    for(const group of reaction.events(t,move))marker(group.p,'!'+(group.reactors.length>1?' ×'+group.reactors.length:''))
-   const geo=new T.BufferGeometry().setFromPoints(move.path.map(p=>new T.Vector3(p.x,p.y+.2,-p.z)))
-   const line=new T.Line(geo,lineMat);line.computeLineDistances()
-   line.renderOrder=4;line.visible=false
+   const line=stroke(move.path.map(p=>new T.Vector3(p.x,p.y+.2,-p.z)),lineMat)
+   line.userData.segment=true
    marks.add(line)
    feet+=pathLength(move.path)
    if(mode)marker(move.path.at(-1),(move.mode==='step'?'⇥ Step':'➜ Stride')+' ◆  '+feet.toFixed(1)+' ft')
@@ -272,7 +263,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
     if(!await advance(action.path.slice(cursor+1)))break
     if(length(body(t),action.path.at(-1))>.15)break
     if(receipt&&t.document.getFlag(id,"travel")?.key===receipt.key)await t.document.unsetFlag(id,"travel")
-    for(const line of [...marks.children])if(line.isLine){line.removeFromParent();line.geometry.dispose();break}
+    for(const line of [...marks.children])if(line.userData.segment){line.removeFromParent();line.geometry.dispose();break}
     v.invalidate()
    }
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}

@@ -30,7 +30,7 @@ export function refreshFog(scene,width){
  if(map)shroud(scene,map,states,width)
 }
 export function shroud(scene,source,status=new Map(),width=2.5){
- const key=JSON.stringify([width,...status])
+ const key=JSON.stringify([width,source?.revision,source?.doors?.map(d=>d.open),...status])
  const softness=Math.min(5,Math.max(0,width))
  if(map===source&&key===signature)return
  epoch=performance.now();until=0;elapsed.value=0
@@ -90,7 +90,7 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  for(let i=0;i<bands;i++){
   limits.value[i]=heights[i]
   const path=new Path2D()
-  let cap,hidden=false
+  let hidden=false
   for(const c of [ctx,ink])if(c){
    c.save();c.beginPath();c.rect(0,i*dy,dx,dy);c.clip()
    c.setTransform(dx/w,0,0,dy/h,-x*dx/w,i*dy-z*dy/h)
@@ -108,14 +108,15 @@ export function shroud(scene,source,status=new Map(),width=2.5){
     path.moveTo(r.points[0].x,r.points[0].y)
     for(const p of r.points)path.lineTo(p.x,p.y)
     path.closePath()
-    if(r.top===heights[i+1])cap=r
    }
   }
   ctx.restore()
   if(ink){
-   if(hidden)strokes(ink,path,softness)
+   if(hidden){
+    strokes(ink,path,softness)
+    blockWalls(ink,map,heights[i],softness)
+   }
    ink.restore()
-   if(cap)fringe(volumes,i,cap,x,z,w,h)
   }
  }
  if(ink){
@@ -148,45 +149,52 @@ const featherGLSL=`
   return smoothstep(0.,1.,t+.17*t*(1.-t)*ripple);
  }
 `
-// Depth-tested fringe over the sealed lid. Keep the solid extrusion and
-// its sides fully opaque even when the camera grazes a polygon corner.
-const lid=new T.ShaderMaterial({
- transparent:true,depthWrite:false,
- uniforms:{volumeCount:count,fogEdge:edge,fogEnabled:enabled},
- vertexShader:`
- varying vec2 pos;
- varying vec2 cell;
- attribute float atlasIndex;
- flat varying int band;
- void main(){
-  vec4 world=modelMatrix*vec4(position,1.);
-  pos=world.xz*vec2(1.,-1.);
-  cell=uv;
-  band=int(atlasIndex);
-  gl_Position=projectionMatrix*viewMatrix*world;
- }`,
- fragmentShader:`
- uniform int volumeCount;
- varying vec2 pos;
- varying vec2 cell;
- flat varying int band;
- ${featherGLSL}
- void main(){
-  float a=featherAt(pos,cell,band);
-  if(a<=0.)discard;
-  gl_FragColor=vec4(.00518,.00605,.01033,a);
-  #include <colorspace_fragment>
- }`
-})
-function fringe(scene,i,r,x,z,w,h){
- const plane=new T.PlaneGeometry(w,h)
- plane.setAttribute('atlasIndex',new T.Float32BufferAttribute([i,i,i,i],1))
- const m=new T.Mesh(plane,lid)
- m.rotation.x=-Math.PI/2
- m.position.set(x+w/2,r.top-.035,-z-h/2)
- m.userData.floor=r.y;m.userData.lid=r.top
- m.raycast=()=>{}
- scene.add(m)
+// Stop the floor gradient at physical boundaries. Work in the same world
+// coordinates as wall(), including its half-foot thickness and jambs.
+// The opaque volumes remain sealed. No translucent lid above furniture.
+function blockWalls(ctx,map,y,width){
+ const walls=new Path2D()
+ // Pad ends by the jamb, independently of softness. Round caps would
+ // close narrow open thresholds when width exceeds half the doorway.
+ function segment(x,z,u,v){
+  const len=Math.hypot(u-x,v-z)
+  if(!len)return
+  const dx=.6*(u-x)/len,dz=.6*(v-z)/len
+  walls.moveTo(x-dx,z-dz);walls.lineTo(u+dx,v+dz)
+ }
+ for(const o of map.objects??[]){
+  if(o.kind!=='Wall'||y<o.y-.025||y>=o.y+(o.rise??10)-.025)continue
+  let offset=0
+  const openings=[...(o.openings??[])].filter(p=>!p.window&&y<o.y+(p.height??8)).sort((a,b)=>a.distance-b.distance)
+  for(let i=0;i<o.points.length;i++){
+   const a=o.points[i],b=o.points[i+1]??(o.closed?o.points[0]:null)
+   if(!b)break
+   const dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz)
+   if(!len)continue
+   let start=0
+   const solid=end=>{
+    if(end<=start)return
+    segment(a.x+dx*start/len,a.y+dz*start/len,a.x+dx*end/len,a.y+dz*end/len)
+   }
+   for(const p of openings){
+    const mid=p.distance-offset
+    if(mid<0||mid>=len)continue
+    solid(mid-p.width/2);start=Math.max(start,mid+p.width/2)
+   }
+   solid(len);offset+=len
+  }
+ }
+ for(const d of map.doors??[]){
+  // A swung leaf already occludes through ordinary depth testing.
+  // It must not seal the open threshold or stop the floor gradient.
+  if(d.open)continue
+  const a=d.hinge,b=d.closed
+  if(!a||!b||y<a.y-.025||y>=a.y+(d.height??8))continue
+  segment(a.x,a.z,b.x,b.z)
+ }
+ ctx.strokeStyle='black';ctx.lineCap='butt'
+ ctx.lineWidth=2*(width+.6)
+ ctx.stroke(walls)
 }
 function strokes(ctx,path,width){
  ctx.strokeStyle='white';ctx.lineJoin='round'
@@ -203,14 +211,10 @@ function strokes(ctx,path,width){
 }
 export function maskFloor(up,y){
  ceiling.value=up||!Number.isFinite(y)?1e6:y
- for(const m of volumes.children){
-  m.visible=up||m.userData.floor<y-.001
-  // Clear the tops of visible walls without painting the next floor.
-  const top=m.userData.lid
-  if(top!=null)m.position.y=top+(up&&top<=y+.001?-.035:.025)
- }
+ for(const m of volumes.children)m.visible=up||m.userData.floor<y-.001
 }
-export function shade(shader){
+export function shade(shader,ground=true){
+ shader.uniforms.groundMask={value:ground!==false}
  shader.uniforms.fogCeiling=ceiling
  shader.uniforms.fogEdge=edge;shader.uniforms.fogEnabled=enabled
  shader.uniforms.revealTime=elapsed;shader.uniforms.volumeCount=count;shader.uniforms.volumeData=data
@@ -218,6 +222,7 @@ export function shade(shader){
  shader.fragmentShader=`
  uniform float revealTime;
  uniform float fogCeiling;
+ uniform bool groundMask;
  uniform int volumeCount;
  uniform sampler2D volumeData;
  uniform vec4 volumeBounds;
@@ -229,7 +234,7 @@ export function shade(shader){
   if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return vec4(1.,1.,1.,0.);
   for(int i=0;i<volumeCount;i++){
    if(p.y>=volumeLimits[i]-.025 && p.y<volumeLimits[i+1]-.025)
-    return vec4(texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount))).rgb,featherAt(p.xz,uv,i));
+    return vec4(texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount))).rgb,groundMask?featherAt(p.xz,uv,i):0.);
   }
   return vec4(1.,1.,1.,0.);
  }

@@ -20,7 +20,7 @@ export function templates({root,v,body,allowed,selected,walk,refresh}){
  v.space.add(volume)
  let caster,message,range,lift=0,last,frame
  const hits=new Set()
- const guide=aiming(root,v,hits,allowed)
+ const guide=aiming(root,v)
  const fill=new T.MeshBasicMaterial({color:0x7ae4ff,transparent:true,opacity:.16,side:T.DoubleSide,depthWrite:false})
  const edge=new T.LineBasicMaterial({color:0xa5e6ff,transparent:true,opacity:.47,depthWrite:false})
 
