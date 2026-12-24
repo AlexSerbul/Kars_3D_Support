@@ -411,6 +411,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    const reactor=canvas.tokens.get(r)
    return reactor&&budget(reactor)?.reaction&&reactor.document.getFlag(id,'answer')!==pending.key
   }))return ui.notifications.warn('Resolve the pending reaction before moving.')
+  const startY=t.document.elevation
   const job=mode?null:journey={token:t,path:plan[0].path}
   share(null,null);actor=t;busy=true;update()
   const transform=basis(),initialGeometry=geo
@@ -528,7 +529,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(job)journey=null
    v.releaseFlight(t.id)
    transferring=null
-   if(previousLimit!=null&&canvas.ready&&canvas.scene===t.document.parent){
+   if((previousLimit!=null||map.undergroundFloors?.length&&startY!==t.document.elevation)&&canvas.ready&&canvas.scene===t.document.parent){
     previousLimit=null
     v.floorAt(t.document.elevation)
    }

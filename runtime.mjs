@@ -1,3 +1,4 @@
+import {supportsArea} from './area-spec.mjs'
 import {prepare,tagged} from './door-state.mjs'
 import {eligibility,activeObservers,readSight} from './eligibility.mjs'
 import {coverCache,sameRecipe} from './cover.mjs'
@@ -9,7 +10,7 @@ import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
 import {geometry} from './navigation.mjs'
-import {roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
+import {playElevations,undergroundAt,roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
 let editing=false
 import * as recipe from './scene.mjs'
 import * as spatial from './spatial.mjs'
@@ -236,11 +237,36 @@ function linked(){
 }
 function levelAt(y){
  if(!linked())return canvas.level.id
- return canvas.scene.levels.sorted.filter(l=>l.elevation.bottom<=y+.0005).at(-1)?.id??canvas.level.id
+ return canvas.scene.levels.sorted.filter(l=>l.elevation.bottom<=y+.0005).at(-1)?.id??(map.undergroundFloors?.length?canvas.scene.levels.sorted[0].id:canvas.level.id)
+}
+// Several authored floors can share one native Level. Keep native
+// permissions and token Level IDs while inspecting those sublevels.
+function playFloors(){
+ if(!map.undergroundFloors?.length)return null
+ return playElevations(map,linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):[])
 }
 let switching=false
 async function viewFloor(direction){
  if(switching||walk.active())return
+ const floors=playFloors()
+ if(floors){
+  const available=linked()?new Set(Array.from(canvas.scene.availableLevels,l=>l.id)):null
+  const ys=floors.filter(y=>!available||available.has(levelAt(y)))
+  const i=ys.findLastIndex(y=>y<v.floorLimit())
+  const y=ys[direction?i+direction:(i+1)%ys.length]
+  if(y==null)return
+  v.follow(null)
+  const id=levelAt(y)
+  if(id!==canvas.level.id){
+   switching=true
+   const sc=canvas.scene
+   try{
+    await sc.view({level:id,controlledTokens:controlled().map(t=>t.id),targetedTokens:[...game.user.targets].filter(allowed).map(t=>t.id)})
+    if(canvas.scene!==sc||canvas.level.id!==id)return
+   }finally{switching=false}
+  }
+  v.floorAt(y);refresh();return
+ }
  if(!linked()){
   if(direction)v.floor(direction>0)
   else v.toggleFloor()
@@ -270,7 +296,18 @@ function focus(){
 function openSheet(t){
  if(!identified(t)||t.document.isSecret||!t.actor.testUserPermission(game.user,'LIMITED'))return
  const sheet=t.actor.sheet
- if(sheet?.rendered){sheet.maximize();sheet.bringToFront()}
+ if(sheet?.rendered){
+  // Linked tokens can share an already-open native actor sheet. An explicit
+  // double-click must update that sheet's token context before area placement.
+  // ApplicationV1 recursively merges render options. Replace its public
+  // token reference directly so it never merges two live TokenDocuments.
+  if(sheet.token!==t.document&&sheet.options&&Object.hasOwn(sheet.options,'token')&&
+     sheet.options.token===sheet.token&&!Object.isFrozen(sheet.options)){
+   sheet.options.token=t.document
+   sheet.render(true)
+  }
+  sheet.maximize();sheet.bringToFront()
+ }
  else sheet?.render(true,{token:t.document})
 }
 async function mount(){
@@ -297,7 +334,7 @@ async function mount(){
  hints=guides({v,body,allowed:playing})
  combatSpace=melee({body,allowed:playing,clear:(a,b)=>walk.clear(a,b)})
  walk=(await import('./walk.mjs')).walking({root,v,doorPlay:()=>visible&&!editing&&!area?.active&&!previewing(),selected,allowed:playing,body,basis,levelAt,refresh})
- area=templates({root,v,body,allowed:playing,targetable:t=>allowed(t)&&!t.document.hidden,selected,walk,refresh})
+ area=templates({unrestricted:()=>game.user.isGM&&!previewing(),root,v,basis,play:inPlay,body,allowed:playing,targetable:t=>allowed(t)&&!t.document.hidden,selected,walk,refresh})
  kit=tools({v,root,body,pick,basis,levelAt,getMap:()=>map,walk,area,allowed})
  for(const event of ['drop','pointermove','pointerdown','pointerup','dblclick']){
   root.addEventListener(event,e=>{
@@ -327,16 +364,28 @@ async function mount(){
  })
  v.onOverlay(()=>{if(!editing&&visible)redraw()})
  v.surface.addEventListener('webglcontextlost',()=>{if(visible){protect(canvas.scene);stop(true);recovery()}})
- v.surface.addEventListener('pointerdown',e=>{down=e},true)
+ // Native placement owns the entire gesture even when core confirms it
+ // on pointerdown and clears its context before pointerup.
+ const placing=()=>!!(canvas.regions?._placementContext||canvas.tokens?._placementContext)
+ let placementPress=false
+ v.surface.addEventListener('pointerdown',e=>{
+  placementPress=placing()
+  down=placementPress?null:e
+ },true)
  v.surface.addEventListener('pointermove',e=>{if(!e.buttons){if(area.move(e))return;walk.move(e);const t=pick(e);if(hover!==t){hover=t;refresh()}v.highlight(t?.id);v.surface.style.cursor=t?'pointer':'grab'}})
  v.surface.addEventListener('pointerleave',()=>{hover=null;v.highlight(null);refresh()})
  v.surface.addEventListener('contextmenu',e=>e.preventDefault())
  v.surface.addEventListener('pointerup',e=>{
-  if(!down||Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)>5)return
+  if(placing()||!down||Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)>5)return
   down=null
   const t=pick(e)
   if(pinned&&pinned!==t?.id){pinned=null;refresh()}
-  if(area.click(e)||walk.click(e,t))return
+  // Regions Select remains available on empty ground. Clicking an owned
+  // miniature explicitly returns to Tokens, without interrupting drawing.
+  const resumeTokens=e.button===0&&inPlay()&&!area.active&&!walk.active()&&
+   canvas.regions?.active&&ui.controls.tool?.name==='select'&&playing(t)&&t.isOwner
+  if(resumeTokens)canvas.tokens.activate({tool:'select'})
+  if((!resumeTokens&&area.click(e))||walk.click(e,t))return
   if(e.button===2&&allowed(t)&&t.isOwner)pinned=pinned===t.id?null:t.id
   else{
    pinned=null
@@ -348,7 +397,7 @@ async function mount(){
   }
   refresh()
  },true)
- v.surface.addEventListener('dblclick',e=>{if(e.button===0)openSheet(pick(e))})
+ v.surface.addEventListener('dblclick',e=>{if(e.button===0&&!placementPress&&!placing()&&!area.active)openSheet(pick(e))})
  window.addEventListener('keydown',e=>{
    if(curtain||!visible||e.target.closest?.('input,textarea,select,[contenteditable=true]'))return
    if(e.key==='Alt'){alt=true;refresh()}
@@ -379,6 +428,12 @@ function coverStage(){
 // Gate the compositor, not just the PIXI stage. canvasInit precedes the
 // first native draw. A callback from the actual masked render releases it.
 let curtain,epoch=0
+let wasPlaying=false
+const inPlay=()=>!!(visible&&!editing&&!curtain&&!root?.hidden&&sceneOK())
+function announcePlay(){
+ const now=inPlay()
+ if(wasPlaying!==now){wasPlaying=now;Hooks.callAll('kars3dPlay',now);ui.controls?.render({reset:true})}
+}
 function uncover(){
  if(!curtain)return
  clearTimeout(curtain.timer)
@@ -386,6 +441,7 @@ function uncover(){
  if(root)root.inert=false
  curtain.element.remove()
  curtain=null
+ queueMicrotask(announcePlay)
 }
 function recovery(){
  if(!curtain||curtain.element.childElementCount)return
@@ -416,7 +472,7 @@ function protect(scene){
  curtain={scene,element,timer:setTimeout(recovery,20000)}
 }
 function releaseAfterPaint(){
- if(!curtain||curtain.fade||curtain.scene!==canvas.scene||!editing&&!visionReady())return
+ if(!curtain||curtain.warming||curtain.fade||curtain.scene!==canvas.scene||!editing&&!visionReady())return
  const ticket=curtain,serial=epoch
  v.afterPaint(()=>{
   if(curtain!==ticket||ticket.fade||epoch!==serial||canvas.scene!==ticket.scene||
@@ -454,7 +510,7 @@ async function start(){if(editing)return
     if(!dynamic||loaded===canvas.scene.id+':edited')resetVision(!wasLoaded)
     seenDoors=concealed.join(',')
     const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
-    if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):null},loaded?.split(':')[0]===canvas.scene.id)
+    if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:playFloors()?.slice(1)??(linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):null)},loaded?.split(':')[0]===canvas.scene.id)
     v.doors(map.doors.filter(d=>!concealed.includes(d.opening)).map(d=>({...d,tip:d.open?d.swung:d.closed})))
     v.teamBases(true)
     hints.clear();walk.load(map,dynamic)
@@ -465,14 +521,20 @@ async function start(){if(editing)return
     }
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
-  if(linked())v.floorAt(canvas.level.elevation.bottom)
-  visible=true;root.hidden=false;coverStage()
+  if(linked()&&(!map.undergroundFloors?.length||!visible))v.floorAt(canvas.level.elevation.bottom)
+  else if(!wasLoaded&&map.undergroundFloors?.length)v.floorAt(0)
+  visible=true;root.hidden=false;coverStage();queueMicrotask(announcePlay)
   prepareDoors()
-  
+  const cold=!wasLoaded&&curtain&&!curtain.fade?curtain:null
+  if(cold)cold.warming=true
   sync()
+  if(cold)v.warmScene().catch(e=>console.warn('Kars scene precompile',e)).finally(()=>{
+   cold.warming=false
+   if(curtain===cold&&serial===epoch&&visible){releaseAfterPaint();v.invalidate()}
+  })
   if(!wasLoaded){
     const own=canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner&&(!rules||rules.character(t)))
-    if(own){if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
+    if(own){if(map.undergroundFloors?.length)v.floorAt(own.document.elevation);else if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
   }
   v.invalidate()
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
@@ -482,6 +544,7 @@ function stop(keepShield=false){
  restoreStage();if(editing){v?.ghost(null);v?.roof(true,false)};editing=false;if(root)delete root.dataset.editing;
  v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
+ announcePlay()
 }
 // The core setting redraws an already-ready canvas. Apply it during
 // initialization only, when the next scene is known but not yet drawn.
@@ -498,6 +561,14 @@ Hooks.on('canvasInit',board=>{
   if(option?.scope!=='client'||settings.storage.get('client')?.getItem(option.id)!==null)return
   settings.set('core','maxFPS',30).catch(err=>console.warn('Kars 3D could not set the initial frame cap',err))
  }catch(err){console.warn('Kars 3D could not read the native frame preference',err)}
+})
+Hooks.on('getSceneControlButtons',controls=>{
+ if(!inPlay())return
+ for(const key of ['tokens','regions']){
+  const tools=controls[key]?.tools
+  if(tools)tools.karsAreas={name:'karsAreas',title:'Manage Areas',button:true,order:99,
+    icon:'fa-solid fa-layer-group kars-manage-areas',onChange:()=>{if(inPlay())area.manage()}}
+ }
 })
 Hooks.once('init',()=>{
  game.modules.get(recipe.id).api={version:1,registerRules}
@@ -576,7 +647,11 @@ Hooks.once('init',()=>{
 })
 Hooks.once('ready',()=>{if(!supported())return
  nativeFog()
- Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
+ Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,undergroundAt,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
+ const api=game.modules.get(recipe.id).api
+ Object.defineProperty(api,'playing',{enumerable:true,get:inPlay})
+ api.supportsArea=supportsArea
+ api.beginArea=(t,spec,validate)=>inPlay()&&area?.beginArea(t,spec,validate)===true
  Object.defineProperty(game.modules.get(recipe.id).api,'visible',{enumerable:true,get:()=>visible})
  if(sceneOK()&&!visible)start()
 })
@@ -638,16 +713,19 @@ Hooks.on('updateScene',(scene,changes)=>{
  else if(visible||!loaded)start()
 })
 function draftBands(data){
+ if(data.undergroundFloors?.length)return data.undergroundFloors.slice(1).map(f=>f.y)
  const floors=[...new Set(data.objects.filter(o=>o.kind==='Floor').map(o=>o.y))].sort((a,b)=>a-b)
  return floors.slice(1)
 }
 // Compare Build geometry independently of draft history. A wall-only edit
 // keeps every untouched edge, prop, floor, light and roof in place.
 let priorDraft
-function draftKey({objects,doors,rooms,fixtures,terrain,underground,origin}){
- return JSON.stringify([objects.map(o=>o.kind==='Wall'?o.id:o),rooms,fixtures,terrain,underground,origin])
+function draftKey({objects,doors,rooms,fixtures,terrain,underground,undergroundFloors,origin}){
+ return JSON.stringify([objects.map(o=>o.kind==='Wall'?o.id:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
+ wallFace:e=>editing?v.wallFace(e):null,
+ highlightFace:hit=>{if(editing)v.highlightFace(hit)},
  stairRim:opening,roofClear,
  async roofFaces(o){return (await import('./roofs.js')).describe(o)},
  async open(scene,data){

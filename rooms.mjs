@@ -1,3 +1,29 @@
+// Authored elevations are stable across native level IDs, renames and
+// camera cutaways. The first interval extends below the lowest floor.
+export function undergroundAt(map,y){
+ const floors=map?.undergroundFloors
+ if(!floors?.length)return map?.underground===true
+ const i=floors.findLastIndex(f=>f.y<=y)
+ return floors[Math.max(0,i)].underground
+}
+export function hasUnderground(map){
+ const floors=map?.undergroundFloors
+ return floors?.length?floors.some(f=>f.underground):map?.underground===true
+}
+export function roomState(map,states,p){
+ return states.get(roomAt(map,p))??(undergroundAt(map,p.y)?0:2)
+}
+// A saved fog interval can outlive its slab. It remains a privacy
+// boundary, but empty air must not cut off a flying miniature.
+export function playElevations(map,native=[]){
+ if(!map.undergroundFloors?.length)return null
+ const ys=new Set([0,...native])
+ for(const o of map.objects)if(o.kind==='Floor'||o.kind==='Foundation')ys.add(o.y)
+ return [...ys].sort((a,b)=>a-b)
+}
+export function floorChanges(floors){
+ return (floors??[]).filter((f,i)=>i&&f.underground!==floors[i-1].underground).map(f=>f.y)
+}
 export function roomAt(map,p){
  return map.rooms?.find(r=>{
   if(r.orphan||p.y<r.y||p.y>=r.top)return false

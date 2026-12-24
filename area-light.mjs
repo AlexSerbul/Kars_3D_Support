@@ -77,10 +77,18 @@ export function materialContact(shader){
    vec3 d=world-o.xyz;
    float distanceToSource=length(d),reach=abs(o.w);
    float margin=reach-distanceToSource;
-   if(axis.w>0.){
+   if(axis.w<0.){
+    if(d.y<-.06||d.y>axis.x+.025)continue;
+    if(axis.w< -1.5)margin=.5*reach-max(abs(d.x),abs(d.z));
+    else{
+     float radial=length(d.xz);
+     margin=reach-radial;
+     if(axis.y>0.)margin=min(margin,radial-axis.y);
+    }
+   }else if(axis.w>0.){
     float along=dot(axis.xyz,d);
     if(axis.w<1.5)margin=min(margin,along*1.41421356-distanceToSource);
-    else margin=min(min(along,reach-along),2.5-length(d-axis.xyz*along));
+    else margin=min(min(along,reach-along),(axis.w-2.)-length(d-axis.xyz*along));
    }
    if(margin<0.)continue;
    // Allow the receiving surface itself, never a second face behind it.
@@ -151,10 +159,16 @@ export function projectAreas(renderer,scene){
   const p=g.position,r=f.radius*g.scale.x
   uniforms.areaCenters.value[i].set(p.x,p.y,p.z,f.valid?r:-r)
   const u=new V(0,1,0).applyQuaternion(g.quaternion)
-  uniforms.areaAxes.value[i].set(u.x,u.y,u.z,f.kind==='cone'?1:f.kind==='line'?2:0)
-  const key=[revision,p.x,p.y,p.z,r].join(':')
+  uniforms.areaAxes.value[i].set(u.x,u.y,u.z,f.kind==='cone'?1:f.kind==='line'?2+(f.width??5)/2:0)
+  let far=f.kind==='line'?Math.hypot(r,(f.width??5)/2):r
+  if(['cylinder','cube','square','ring'].includes(f.kind)){
+   const h=f.kind==='cube'?r:f.height??0
+   uniforms.areaAxes.value[i].set(h,f.inner??0,0,['cube','square'].includes(f.kind)?-2:-1)
+   far=Math.hypot(h,r)
+  }
+  const key=[revision,p.x,p.y,p.z,far].join(':')
   if(keys[i]!==key){
-   capture(renderer,scene,i,p,r)
+   capture(renderer,scene,i,p,far)
    keys[i]=key
   }
  }

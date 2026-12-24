@@ -2,7 +2,7 @@ import {sameBody} from './cover.mjs'
 import {tracking,reached} from './tracking.mjs'
 import {scheduler} from './queries.mjs'
 import {knowledge} from './exploration.mjs'
-import {roomAt,crossesLocked} from './rooms.mjs'
+import {roomState,hasUnderground,crossesLocked} from './rooms.mjs'
 import {id} from './scene.mjs'
 let asPlayer=false,runner,records,pending=false
 export const previewing=()=>asPlayer
@@ -86,7 +86,7 @@ export function resetVision(terminate=true){
  authorized.clear();audience=ownership=null;checkpoints.clear()
  if(terminate)runner?.reset();pending=false;records=null;last=null;states=new Map();detected=null}
 export function lit(map,p){
- return (states.get(roomAt(map,p))??(map.underground?0:2))===2
+ return roomState(map,states,p)===2
 }
 export function detectedByUser(t){return !detected||detected.has(t.id)}
 let discoveryEnabled
@@ -109,7 +109,7 @@ export function routeAllowed(map,path){
  return !crossesLocked(map.rooms,path,group=>!states.get(group))
 }
 export function vision({map,v,native,body,clear,refresh,changed}){
- if(!map.underground&&!map.rooms?.some(r=>!r.orphan)||game.user.isGM&&!asPlayer){
+ if(!hasUnderground(map)&&!map.rooms?.some(r=>!r.orphan)||game.user.isGM&&!asPlayer){
   if(last!==map){resetVision();last=map;v.exploration(null)}
   return
  }
@@ -214,7 +214,7 @@ export function vision({map,v,native,body,clear,refresh,changed}){
     if(!from||!to||!routeAllowed(map,[from,to]))records.delete(key)
    }
   }
-  if(map.underground){
+  if(hasUnderground(map)){
    if(online)records=new Map(records)
    for(const key of records.keys()){
     const target=bodies.get(key.split(':')[1])

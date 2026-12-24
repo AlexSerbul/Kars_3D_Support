@@ -1,3 +1,4 @@
+import {floorChanges} from './rooms.mjs'
 import {applyDoors} from './door-state.mjs'
 export const id='kars-3d-support',version=1
 export const slots=Object.freeze(['wood','plaster','glass','metal','fabric','light'])
@@ -18,6 +19,9 @@ export function validate(s){
  if(!Number.isSafeInteger(s.revision)||s.revision<1)errors.push('Invalid revision')
  if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
  if(s.underground!=null&&typeof s.underground!=='boolean')errors.push('Invalid underground mode')
+ const floors=s.undergroundFloors
+ if(floors!=null&&(!Array.isArray(floors)||floors.some((f,i)=>!number(f?.y)||typeof f.underground!=='boolean'||i>0&&f.y<=floors[i-1].y)||
+    floorChanges(floors).length>64))errors.push('Invalid Underground floors or more than 64 changes between modes')
  const t=s.terrain
  if(t?.samples&&(!Number.isInteger(t.w)||!Number.isInteger(t.h)||t.w<1||t.h<1||t.w>600||t.h>600||!Array.isArray(t.samples)||t.samples.length!==(t.w+1)*(t.h+1)||!t.samples.every(number)))errors.push('Invalid terrain samples')
  if(t?.faces&&(!Array.isArray(t.faces)||t.faces.length>t.w*t.h||t.faces.some(f=>!f||typeof f.cell!=='string'||

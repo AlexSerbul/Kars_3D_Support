@@ -326,3 +326,53 @@ console.log('PASS upper slab blocks underlying burst')
  assert.deepEqual(sees(cylinder(0,5,0)),['low'])
  console.log('PASS stairwell discovery requires physical opening, elevation and clear sight')
 }
+
+import {undergroundAt,hasUnderground,roomState} from './rooms.mjs'
+{
+ const levels=[{y:-10,underground:true},{y:0,underground:false}]
+ const map={...landing(),underground:true,undergroundFloors:levels,rooms:[],portals:[]}
+ assert.deepEqual(validate(map),[])
+ for(const values of [[levels[0],levels[0]],levels.slice().reverse(),[{y:0,underground:1}],[null]])
+  assert.ok(validate({...map,undergroundFloors:values}).length)
+ assert.equal(undergroundAt(landing(),-20),false)
+ assert.equal(undergroundAt({...map,undergroundFloors:null},10),true)
+ assert.equal(undergroundAt({...map,undergroundFloors:[]},0),true)
+ assert.equal(hasUnderground(map),true)
+ assert.deepEqual([-100,-10,-.001,0,100].map(y=>undergroundAt(map,y)),[true,true,true,false,false])
+ assert.deepEqual([-10,0].map(y=>roomState(map,new Map(),p(0,y))),[0,2])
+ const points=map.objects[0].points
+ map.rooms=[{group:'below',y:-10,top:0,points},{group:'above',y:0,top:10,points}]
+ map.objects=[]
+ assert.equal(geometry(map).clear(p(0,-1),p(0,1),true),false)
+ assert.equal(geometry(map).clear(p(0,9),p(0,11),true),true)
+ const slab={kind:'Floor',id:'cover',points,y:0}
+ const shaft={kind:'FloorCut',floorOwner:'cover',points:[{x:-2,y:-2},{x:2,y:-2},{x:2,y:2},{x:-2,y:2}]}
+ map.objects=[slab,shaft]
+ assert.equal(geometry(map).clear(p(0,-1),p(0,1),true),true)
+ assert.equal(geometry(map).clear(p(3,-1),p(3,1),true),false)
+ map.rooms.pop()
+ map.objects.push({kind:'Stairs',stairs:{slab:'cover',cuts:[{west:-2,east:2,north:2,south:-2}],stops:[p(0,-1),p(0,0,1)]}})
+ const look=geometry(map).clear,watcher=cylinder(0,0,0)
+ assert.ok(discover(map,watcher,look).has('below'))
+ assert.ok(!discover(map,watcher,()=>false).has('below'))
+ assert.equal(knowledge(map,[['eye',watcher]],look,{}, {below:'hide'}).states.get('below'),0)
+ assert.equal(knowledge(map,[],look,{rooms:['below']}).states.get('below'),1)
+ assert.equal(knowledge(map,[],look).states.get('below'),0)
+ const span=y=>wallSections(map,{x:25,y:0},{x:27,y:0},y)[0].sides
+ assert.deepEqual(span(-5),[null,null])
+ assert.equal(span(5),null)
+ console.log('PASS mixed Underground floors, legacy, roomless fallback, lids, shafts, stair openings, memory and forced fog')
+}
+
+import {playElevations} from './rooms.mjs'
+{
+ const map={...landing(),undergroundFloors:[{y:0,underground:false},{y:10,underground:true}]}
+ assert.deepEqual(playElevations(map),[0])
+ assert.equal(undergroundAt(map,15),true)
+ assert.deepEqual(playElevations(map,[10]),[0,10])
+ map.objects.push({...map.objects[0],id:'upper',y:10})
+ assert.deepEqual(playElevations(map),[0,10])
+ map.objects.pop()
+ assert.deepEqual(playElevations(map),[0])
+ console.log('PASS deleted slab retains privacy interval without a phantom flight cutaway')
+}

@@ -1,8 +1,26 @@
-# Kars 3D Support 0.4.17
+# Kars 3D Support 0.4.19
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
 **Upgrading from 0.4.2 in a PF2e world?** Install and enable [Kars PF2ePlus](https://github.com/AlexSerbul/Kars_PF2ePlus) alongside Support to retain system-specific movement costs, flanking, HP, reaction prompts and spell card integration. Plus requires Pathfinder Second Edition 8 or later. Support runs independently for manual play. The scene format and editor API remain at version 1.
+
+## Areas and wall faces in 0.4.19
+
+In Play, choose **Manage Areas** in the token or Regions tools, or press Ctrl+Shift+Z. Hover a row to highlight its area. Use **Target** to refresh targets, or **Remove** to delete a placement you control. A placed spell stays on its caster token. Moving a linked emanation updates the area. Removing a placement leaves the original chat card and other placements alone.
+
+To create a native Foundry Region, choose a rectangle or circle and click two points, or click the vertices of a polygon in order. **Save** closes the polygon. Set the bottom and top in feet. Check **Visibility** before saving. New GM drawings start as GM only. Player drawings are visible to everyone with access to the area. Players need native create permission and an unpaused game. Use the native sheet for permissions, behaviors and complex shapes. Redrawing in 3D is limited to simple custom Regions. The renderer withholds a custom volume if part of it crosses unknown space. A native visibility setting controls presentation and is not a guarantee of data secrecy.
+
+Manual areas support bursts, emanations, lines, cones, cubes, cylinders, rings and squares. When an effect omits height for a cylinder, ring or square, enter it in the placement panel. Ctrl+wheel adjusts elevation. Escape cancels. To use compatible sheet and inline prompts in PF2e, enable Plus 0.1.6 or later.
+
+Integrations may check the Support v1 API's playing flag, listen for kars3dPlay(boolean) and check supportsArea(spec). Call beginArea(tokenPlaceable, spec, validate) synchronously and claim the click only on true. The optional validation callback must return true at start and commit. Supply kind and size in feet, with optional range, line width and applicable height. Size is radius for round shapes, side for square and cube, and length for line and cone. Rings require size as outer radius and innerRadius for the excluded center.
+
+Painted wall sections retain independent inner and outer faces in Play. Stone uses masonry, stone corners and opening trim. Existing walls keep their default finish. Use a compatible Editor for painting. Scene format v1 is unchanged.
+
+## Underground by floor in 0.4.18
+
+An editor can mark a cellar Underground and leave the outdoor floor above it open. Use Up and Down to inspect floors. The observer's actual position determines discovery. Unassigned space is dark on an Underground floor. Create rooms and cut a physical stairwell through the floor for access between stories. Underground applies to the entire elevation interval, so it cannot distinguish unassigned caves and outdoor terrain side by side. Ordinary enclosed rooms can still have independent exploration.
+
+Existing scenes without a floor list retain their original scene setting. New scenes default to open air. Scene format v1 accepts undergroundFloors as an ascending list of {y, underground} records. Each base applies up to the next base. The lowest and highest extend outward. The renderer accepts up to 64 switches between modes. Editors should set the old scene flag true whenever any floor is Underground to keep older versions conservative. The API exposes undergroundAt(map, y). No native levels are created by this setting.
 
 ## Changes in 0.4.17
 

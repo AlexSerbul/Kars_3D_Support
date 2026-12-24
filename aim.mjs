@@ -24,6 +24,7 @@ export function aiming(root,v,slot){
   guides.add(ray);guides.visible=true
   const center=vector(area.origin),radius=area.length
   rim.position.copy(center);rim.quaternion.identity()
+  rim.visible=['burst','emanation','line','cone'].includes(area.kind)
   horizon.visible=['burst','emanation'].includes(area.kind)
   if(horizon.visible){
    rim.scale.setScalar(radius)
@@ -37,9 +38,9 @@ export function aiming(root,v,slot){
     horizon.scale.setScalar(dist>radius?radius*Math.sqrt(1-(radius/dist)**2):0)
     horizon.updateMatrixWorld()
    }
-  }else{
+  }else if(rim.visible){
    const n=vector(area.aim).sub(center).normalize(),cone=area.kind==='cone'
-   const r=cone?radius*Math.SQRT1_2:2.5
+   const r=cone?radius*Math.SQRT1_2:(area.width??5)/2
    rim.position.addScaledVector(n,cone?r:radius)
    rim.quaternion.setFromUnitVectors(up,n);rim.scale.setScalar(r)
   }

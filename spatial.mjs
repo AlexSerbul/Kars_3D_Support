@@ -46,10 +46,15 @@ export function samples(body){
  }
  return points
 }
-export function inArea({kind,origin,aim,length,width=5},point){
+export function inArea({kind,origin,aim,length,width=5,height,innerRadius},point){
  const x=point.x-origin.x,y=point.y-origin.y,z=point.z-origin.z
  const distance2=x*x+y*y+z*z
  if(kind==='burst'||kind==='emanation')return distance2<=length*length
+ if(kind==='cube'||kind==='square')return y>=0&&y<=(kind==='cube'?length:height)&&Math.max(Math.abs(x),Math.abs(z))<=length/2
+ if(kind==='ring'||kind==='cylinder'){
+  const r=x*x+z*z
+  return y>=0&&y<=height&&r<=length*length&&(kind==='cylinder'||r>=innerRadius*innerRadius)
+ }
  const u=aim.x-origin.x,v=aim.y-origin.y,w=aim.z-origin.z
  const magnitude=Math.hypot(u,v,w)
  if(!magnitude)return false

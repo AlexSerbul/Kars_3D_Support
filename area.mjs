@@ -1,3 +1,5 @@
+import {areaTools} from './area-tools.mjs'
+import {supportsArea,currentToken,needsHeight,placed,validArea} from './area-spec.mjs'
 import {rules} from './rules.mjs'
 import {clipArea} from './area-light.mjs'
 import {emanation as sphere,linked,resolveArea} from './emanation.mjs'
@@ -7,13 +9,28 @@ import {id} from './scene.mjs'
 import {center,samples,placement,affected} from './spatial.mjs'
 
 const vec=p=>new T.Vector3(p.x,p.y,-p.z)
-export function templates({root,v,body,allowed,targetable=allowed,selected,walk,refresh}){
+export function templates({unrestricted,root,v,basis,play,body,allowed,targetable=allowed,selected,walk,refresh}){
  const pad=document.createElement('div')
  pad.className='kars-path area'
  pad.hidden=true
  pad.innerHTML='<select aria-label="Area shape"><option>burst</option><option>cone</option><option>line</option><option>emanation</option></select><input type="number" min="1" max="500" value="15" aria-label="Size in feet">ft <label><input type="checkbox">Include self</label><button>Cancel</button><output></output>'
  root.append(pad)
  const [kind,size,self,close,note]=pad.querySelectorAll('select,input,button,output')
+ for(const k of ['cube','cylinder','ring','square'])kind.add(new Option(k,k))
+ const field=(label,min)=>{
+  const wrap=document.createElement('label'),el=document.createElement('input')
+  wrap.append(label+' ',el,' ft');wrap.hidden=true
+  el.type='number';el.min=min;el.max=500;el.step='any';el.setAttribute('aria-label',label+' in feet')
+  pad.insertBefore(wrap,close)
+  return el
+ }
+ const height=field('Height',.01),inner=field('Inner radius',0),width=field('Width',.01)
+ const configure=()=>{
+  height.parentElement.hidden=!needsHeight(kind.value)
+  width.parentElement.hidden=kind.value!=='line'
+  inner.parentElement.hidden=kind.value!=='ring'
+  rangeBox.hidden=!placed(kind.value)
+ }
  const linkBox=document.createElement('label')
  const link=document.createElement('input')
  link.type='checkbox';linkBox.append(link,'Link to token')
@@ -26,6 +43,7 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
  pad.insertBefore(rangeBox,self.parentElement)
  const volume=new T.Group(),local=volume
  v.space.add(volume)
+ let spec,validateSource,sourceScene
  let caster,message,range,lift=0,last,frame
  const hits=new Set()
  const activeSlot={value:-1}
@@ -75,28 +93,18 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
    if(!areas||!allowed(t))continue
    for(const [key,row] of Object.entries(areas)){
     const a=row?.area
-    if(row?.scene!==canvas.scene.id||!['burst','cone','line','emanation'].includes(a?.kind)||!Number.isFinite(a.length)||a.length<=0||a.length>600||
-     [a.origin,a.aim].some(p=>['x','y','z'].some(k=>!Number.isFinite(p?.[k])||Math.abs(p[k])>100000)))continue
+    if(row?.scene!==canvas.scene.id||!validArea(a))continue
     rows.push({key,t,row,area:resolveArea(row,body(t))})
    }
   }
   return rows
  }
- async function manage(){
-  const rows=records()
-  if(!rows.length)return ui.notifications.info('No visible committed areas in this scene.')
-  const options=rows.map(({row,t},i)=>new Option(t.name+' · '+row.area.kind+' '+(linked(row)?row.reach+' ft · linked':row.area.length+' ft')+' · '+(i+1),String(i)).outerHTML).join('')
-  const result=await foundry.applications.api.DialogV2.prompt({window:{title:'Committed areas'},content:'<select name="index">'+options+'</select><select name="action"><option>Target current occupants</option><option>Remove</option></select>',
-   ok:{label:'Apply',callback:(e,b)=>Object.fromEntries(new FormData(b.form))},rejectClose:false})
-  if(!result)return
-  // The token may have moved, changed size or disappeared while the
-  // dialog was open. Re-read the live flag and permissions on Apply.
-  const choice=rows[result.index]
+ async function choose(choice,action){
   const current=records().find(r=>r.key===choice?.key&&r.t.document===choice.t.document)
-  if(!current)return
+  if(!play()||!current||JSON.stringify(current.row)!==JSON.stringify(choice.row))return
   const {key,t,row,area}=current
-  if(result.action==='Remove'){
-   if(!t.isOwner)return ui.notifications.warn('Only the owner or GM can remove an area.')
+  if(action==='Remove'){
+   if(!t.isOwner||!t.document.canUserModify(game.user,'update'))return ui.notifications.warn('Only the owner or GM can remove an area.')
    await t.document.update({['flags.'+id+'.areas.'+key]:new foundry.data.operators.ForcedDeletion()})
   }else{
    for(const old of [...game.user.targets])old.setTarget(false,{releaseOthers:false})
@@ -106,7 +114,9 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
    }
   }
  }
+ const manager=basis&&areaTools({unrestricted,root,v,basis,play,records,choose,groups:saved,cancel:()=>{walk.cancel();cancel()}})
  function prune(){
+  manager?.changed()
   for(const tokenId of hits)if(!targetable(canvas.tokens.get(tokenId)))hits.delete(tokenId)
   const current=new Set()
   for(const {key,t,row,area} of records()){
@@ -154,8 +164,7 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
   const t=canvas.tokens.get(sample.token)
   if(!allowed(t)||!t.actor.testUserPermission(user,'OWNER'))return remove(uid)
   const {area,valid}=sample
-  if(!['burst','cone','line','emanation'].includes(area?.kind)||!Number.isFinite(area.length)||area.length<=0||area.length>600)return
-  if([area.origin,area.aim].some(p=>['x','y','z'].some(k=>!Number.isFinite(p?.[k])||Math.abs(p[k])>100000)))return
+  if(!validArea(area))return remove(uid)
   let item=remote.get(uid)
   if(item?.t!==t){
    remove(uid)
@@ -174,6 +183,7 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
   draw(area,valid===true,item.group,item.mat,item.wire)
  })
  function reset(){
+  manager?.reset()
   for(const key of saved.keys())discard(key)
   cancel()
   for(const uid of remote.keys())remove(uid)
@@ -186,30 +196,40 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
  }
  function cancel(){
   if(!caster)return
-  publish(null);caster=message=last=null
+  publish(null);caster=message=last=spec=validateSource=sourceScene=null
   pad.hidden=true;clear();refresh()
  }
- function begin(t=selected(),msg=null){
+ function beginArea(t,input,validate){
+  if(!supportsArea(input)||!currentToken(t,allowed,validate))return false
+  const {kind,size,width,height,range,innerRadius}=input
+  return begin(t,null,{kind,size,width,height,range,innerRadius},validate)
+ }
+ function begin(t=selected(),msg=null,request=null,validate=null){
   if(!allowed(t)||!t.isOwner)return ui.notifications.warn('Select a miniature you own.')
-  walk.cancel();publish(null);clear()
+  manager?.close();walk.cancel();publish(null);clear()
+  spec=request;validateSource=validate;sourceScene=canvas.scene
   caster=t;message=msg;lift=0;last=null
-  const item=msg&&rules?.template(msg)
+  const item=spec??(msg&&rules?.template(msg))
   kind.value=item?.kind??'burst'
   size.value=item?.size??15
-  kind.disabled=size.disabled=!!msg
+  kind.disabled=size.disabled=!!(msg||spec)
   const feet=item?.range
   range=Number.isFinite(feet)?feet:Infinity
   limit.value=Number.isFinite(range)?range:''
-  limit.disabled=!!msg
-  rangeBox.hidden=kind.value!=='burst'
-  self.checked=kind.value==='burst';kind.dataset.last=kind.value
+  limit.disabled=!!(msg||spec)
+  height.value=spec?.height??'';height.disabled=spec?.height!=null
+  width.value=spec?.width??5;inner.value=spec?.innerRadius??0
+  width.disabled=inner.disabled=!!spec
+  configure()
+  self.checked=placed(kind.value);kind.dataset.last=kind.value
   link.checked=false;linkBox.hidden=kind.value!=='emanation'
   pad.hidden=false
   note.textContent='Aim · Ctrl-wheel elevation · Click to commit · Esc cancels'
+  return true
  }
  function draw(area,valid,volume=local,mat=fill,wire=edge){
   const slot=volume===local?activeSlot:volume.userData.field?.slot??{value:-1}
-  volume.userData.field={slot,radius:area.length,kind:area.kind,valid,priority:volume===local?2:volume.userData.sharedArea?1:0}
+  volume.userData.field={slot,radius:area.length,width:area.width,height:area.height,inner:area.innerRadius,kind:area.kind,valid,priority:volume===local?2:volume.userData.sharedArea?1:0}
   clipArea(mat,slot);clipArea(wire,slot)
   const radius=area.length
   const direction=vec(area.aim).sub(vec(area.origin)).normalize()
@@ -218,13 +238,13 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
   if(['line','cone'].includes(area.kind)&&direction.lengthSq())volume.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),direction)
   mat.color.set(valid?0xffffff:0xff3131);wire.color.set(valid?0xffffff:0xff3333)
   volume.visible=true
-  const shapeKey=area.kind+':'+radius
+  const shapeKey=[area.kind,radius,area.width,area.height,area.innerRadius].join(':')
   if(volume.children.length&&volume.userData.shapeKey===shapeKey){v.invalidate();return}
   volume.userData.shapeKey=shapeKey
   for(const part of volume.children)part.geometry.dispose()
   volume.clear()
   let geometry
-  if(area.kind==='line')geometry=new T.CylinderGeometry(2.5,2.5,radius,32).translate(0,radius/2,0)
+  if(area.kind==='line')geometry=new T.CylinderGeometry((area.width??5)/2,(area.width??5)/2,radius,32).translate(0,radius/2,0)
   else if(area.kind==='cone'){
    const points=[new T.Vector2(0,0)]
    for(let i=12;i>=0;i--){
@@ -232,6 +252,14 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
     points.push(new T.Vector2(radius*Math.sin(r),radius*Math.cos(r)))
    }
    geometry=new T.LatheGeometry(points,48)
+  }else if(area.kind==='cube'||area.kind==='square'){
+   const h=area.kind==='cube'?radius:area.height
+   geometry=h?new T.BoxGeometry(radius,h,radius).translate(0,h/2,0):new T.PlaneGeometry(radius,radius).rotateX(-Math.PI/2)
+  }else if(area.kind==='ring'||area.kind==='cylinder'){
+   const path=new T.Shape()
+   path.absarc(0,0,radius,0,2*Math.PI,false)
+   if(area.innerRadius){const hole=new T.Path();hole.absarc(0,0,area.innerRadius,0,2*Math.PI,true);path.holes.push(hole)}
+   geometry=(area.height?new T.ExtrudeGeometry(path,{depth:area.height,bevelEnabled:false,curveSegments:36}):new T.ShapeGeometry(path,36)).rotateX(-Math.PI/2)
   }else geometry=new T.SphereGeometry(radius,64,48)
   let outline
   if(['burst','emanation'].includes(area.kind)&&volume===local){
@@ -256,11 +284,16 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
   const ground=v.walkPoint(last,0)
   if(!ground&&kind.value!=='emanation'){publish(null);refresh();return}
   const aim=ground?{...ground,y:ground.y+lift+.04}:at
-  const origin=kind.value==='burst'?aim:at
+  const origin=placed(kind.value)?aim:at
   const length=size.valueAsNumber
   if(!(length>0&&length<=500)){publish(null);refresh();return}
   const area=kind.value==='emanation'?sphere(source,length):{kind:kind.value,origin,aim,length}
-  const burst=area.kind==='burst',emanation=area.kind==='emanation'
+  if(area.kind==='line')area.width=width.valueAsNumber
+  if(area.kind==='ring')area.innerRadius=inner.valueAsNumber
+  if(needsHeight(area.kind)&&height.valueAsNumber>0&&height.valueAsNumber<=500)area.height=height.valueAsNumber
+  const incomplete=needsHeight(area.kind)&&!area.height
+  if(!validArea(incomplete?{...area,height:1}:area)){publish(null);note.textContent='Check area dimensions';refresh();return}
+  const burst=placed(area.kind),emanation=area.kind==='emanation'
   const max=burst?range:area.length
   const check=placement(source,origin,max,walk.clear)
   const end=emanation?{...at,x:at.x+area.length}:aim
@@ -273,21 +306,23 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
   check.valid=!reason
   const measurement=(Math.round(measured*10)/10)+' / '+(Number.isFinite(max)?max:'∞')+' ft'
   const threshold=game.settings.get(id,'coverage')/100
-  for(const t of canvas.tokens.placeables){
+  if(!incomplete)for(const t of canvas.tokens.placeables){
    if(!targetable(t)||t===caster&&!self.checked||!v.pawns.get(t.id)?.visible)continue
    if(affected(area,samples(body(t)),walk.clear,threshold))hits.add(t.id)
   }
   if(!emanation)v.aimRoof(aim)
-  publish({scene:canvas.scene.id,token:caster.id,area,valid:check.valid})
+  publish(incomplete?null:{scene:canvas.scene.id,token:caster.id,area,valid:check.valid})
   draw(area,check.valid)
   guide.show({area,start:at,end,reason,measurement,caption:length+' ft '+area.kind})
   note.textContent=(reason?reason+' · Click to override · ':'')+hits.size+' affected · '+measurement+(emanation?' · Centered on caster':' · '+lift+' ft offset')
   note.style.color=check.valid?'white':'#ff9381'
   refresh()
+  if(incomplete){note.textContent='Enter height in feet to place';return}
   const binding=emanation&&link.checked?{linked:true,reach:length}:{}
   return {area,check,threshold,...binding}
  }
  function move(e){
+  if(!caster&&manager?.move(e))return true
   if(!caster)return false
   last=e
   v.motion()
@@ -297,6 +332,9 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
  async function commit(e){
   if(e.button===2){cancel();return}
   if(e.button!==0)return
+  if(canvas.scene!==sourceScene||!currentToken(caster,allowed,validateSource)){
+   cancel();ui.notifications.warn('Area source is no longer available.');return
+  }
   last=e
   const result=preview()
   if(!result)return
@@ -318,13 +356,13 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
  pad.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();e.target.blur();cancel()}}
  close.onclick=cancel
  pad.oninput=()=>{
-  rangeBox.hidden=kind.value!=='burst'
+  configure()
   if(kind.dataset.last!==kind.value){
-   self.checked=kind.value==='burst'
+   self.checked=placed(kind.value)
    kind.dataset.last=kind.value
   }
   linkBox.hidden=kind.value!=='emanation'
-  if(!message)range=limit.value===''?Infinity:Math.max(0,limit.valueAsNumber||0)
+  if(!message&&!spec)range=limit.value===''?Infinity:Math.max(0,limit.valueAsNumber||0)
   if(last)preview()
  }
  pad.onchange=pad.oninput
@@ -343,5 +381,5 @@ export function templates({root,v,body,allowed,targetable=allowed,selected,walk,
   e.preventDefault();e.stopImmediatePropagation()
   begin(t,msg)
  },true)
- return {manage,prune,reset,begin,cancel,move,hits,get active(){return !!caster},click(e){if(!caster)return false;commit(e);return true}}
+ return {manage:()=>manager?.manage(),prune,reset,supportsArea,beginArea,begin,cancel(){manager?.close();cancel()},move,hits,get active(){return !!caster||!!manager?.active},click(e){if(!caster)return manager?.click(e)??false;commit(e);return true}}
 }

@@ -1,4 +1,4 @@
-import {roomAt,portalGraph} from './rooms.mjs'
+import {roomAt,portalGraph,undergroundAt} from './rooms.mjs'
 import {courtOpenings,throughTop} from './courtyard.mjs'
 import {eyes} from './spatial.mjs'
 
@@ -40,7 +40,10 @@ function stairOpenings(map){
    for(const t of s.stops){
     if(!roomAt(aperture,t))continue
     const low={...t,y:floor.y-.5},high={...t,y:floor.y+.5}
-    const below=roomAt(map,low),above=roomAt(map,high)
+    const below=roomAt(map,low)
+    // An open-air landing has no room record. Never interpret an
+    // unassigned underground void as an outdoor source of sight.
+    const above=roomAt(map,high)??(map.undergroundFloors?.length&&!undergroundAt(map,high.y)?'outside':null)
     if(below&&above&&below!==above)result.push({aperture,low,high,below,above,y:floor.y})
    }
   }
@@ -86,6 +89,7 @@ function candidates(eye,end,usable){
 }
 export function discover(map,body,clear,count=5,portals=apertures(map)){
  const origin=roomAt(map,body)??'outside',found=new Set([origin])
+ if(origin==='outside'&&map.undergroundFloors?.length&&undergroundAt(map,body.y))return new Set()
  const rays=new Map()
  const courts=portals.courts??courtOpenings(map)
  function addTops(eye,point,hits){

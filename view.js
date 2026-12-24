@@ -1,7 +1,7 @@
 import {uploadFog} from './fog-atlas.mjs'
 import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
-import {roomAt} from './rooms.mjs'
+import {roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,assetStats} from './models.mjs'
@@ -247,12 +247,14 @@ function updatePartitions(status){
  for(const mesh of partitions){
   if(mesh.isInstancedMesh){
    let n=0
-   const groups=mesh.geometry.attributes.karsGroup
+   const {karsGroup:groups,karsFinish:finishes}=mesh.geometry.attributes
    for(const m of mesh.userData.parts)if(!covered(m.sides,status)){
     if(groups)groups.setX(n,m.zone||0)
+    if(finishes)finishes.setXYZW(n,...m.finish)
     mesh.setMatrixAt(n++,m)
    }
    if(groups)groups.needsUpdate=true
+   if(finishes)finishes.needsUpdate=true
    mesh.count=n;mesh.instanceMatrix.needsUpdate=true
    mesh.boundingSphere=null
   }else{
@@ -264,15 +266,17 @@ function updatePartitions(status){
 }
 function inside(map,x,y,z){
  const group=roomAt(map,{x,y,z})
- return group||map.underground?[group,group]:null
+ return group||undergroundAt(map,y)?[group,group]:null
 }
-function emit(type,color,x,y,z,w,h,d,r=0){
+function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
+ if(finish)type="panel"
  const k=edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
  if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
  m.scale(new V(w,h,d)).setPosition(x,y,z)
+ if(finish)m.finish=finish
  if(zone)m.zone=zone
  if(edge)m.tint=color
  if(partHost)m.host=partHost
@@ -284,10 +288,11 @@ function flush(){
  const mat=type==='quad'?glows[color]:edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
  if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
- let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
- if(type!=='quad'&&transforms.some(m=>m.zone)){
+ let b=new T.InstancedMesh(shapes[type==="panel"?"box":type],mat,transforms.length)
+ if(type==='panel'||type!=='quad'&&transforms.some(m=>m.zone)){
   b.geometry=b.geometry.clone()
   b.geometry.setAttribute('karsGroup',new T.InstancedBufferAttribute(Float32Array.from(transforms,m=>m.zone||0),1))
+  if(type==='panel')b.geometry.setAttribute('karsFinish',new T.InstancedBufferAttribute(new Float32Array(transforms.flatMap(m=>m.finish)),4))
   b.addEventListener('dispose',()=>b.geometry.dispose())
  }
  if(edge){
@@ -374,7 +379,7 @@ function slab(o,holes,cuts=[]){
 }
 function segment(p,q,len=0){
  const dx=q.x-p.x,d=q.y-p.y,L=Math.hypot(dx,d),r=Math.atan2(d,dx)
- return {L,r,line:(color,t,h,w,b,offset=0,side=0,type='box')=>emit(type,color,p.x+dx*t/L+Math.sin(r)*side,len+h/2+offset,-p.y-d*t/L+Math.cos(r)*side,w,h,b,r)}
+ return {L,r,line:(color,t,h,w,b,offset=0,side=0,type='box',finish=null)=>emit(type,color,p.x+dx*t/L+Math.sin(r)*side,len+h/2+offset,-p.y-d*t/L+Math.cos(r)*side,w,h,b,r,finish)}
 }
 function crown(width,height,arch,u){
  return height-(arch?Math.min(width/2,height*.4)*(1-Math.sqrt(Math.max(0,1-u*u))):0)
@@ -389,6 +394,88 @@ function sectionMaterial(key,opts){
  if(!sectionMaterials.has(key))sectionMaterials.set(key,new T.MeshStandardMaterial(opts))
  return sectionMaterials.get(key)
 }
+// Finishes use the actual plaster triangles. No decals, depth offsets or
+// extra collision planes. Local +Z is front for both boxes and arches.
+let faceSerial=0
+const faceHover={value:0}
+const finishId=name=>name==='stone'?1:name==='log'?2:name==='quoin'?3:name==='dressed'?4:0
+function paintInfo(section,edge,station){
+ const a=finishId(section?.front),b=finishId(section?.back)
+ return edge||a||b?[a,b,station,edge?.serial??0]:null
+}
+function finishShader(shader){
+ shader.uniforms.karsHover=faceHover
+ shader.vertexShader=`
+ attribute vec4 karsFinish;
+ varying vec2 wallUV;
+ flat varying vec2 faceStyle;
+ `+shader.vertexShader.replace('#include <begin_vertex>',`
+ #include <begin_vertex>
+ float u=position.x;
+ #ifdef USE_INSTANCING
+ u*=length(instanceMatrix[0].xyz);
+ float y=position.y*length(instanceMatrix[1].xyz)+instanceMatrix[3].y;
+ #else
+ float y=position.y+modelMatrix[3].y;
+ #endif
+ wallUV=vec2(karsFinish.z+u,y);
+ bool stone=karsFinish.x==1.||karsFinish.y==1.||max(karsFinish.x,karsFinish.y)>2.;
+ faceStyle=abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
+ `)
+ shader.fragmentShader=`
+ varying vec2 wallUV;
+ flat varying vec2 faceStyle;
+ uniform float karsHover;
+ float wallNoise(vec2 cell){return fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);}
+ `+shader.fragmentShader.replace('#include <color_fragment>',`
+ #include <color_fragment>
+ vec2 uvWall=wallUV;
+ vec2 fw=max(fwidth(uvWall),vec2(.001));
+ if(faceStyle.x>.5){
+  if(faceStyle.x>2.5){
+   float course=faceStyle.x>3.5?2.58:1.72;
+   float mortar=smoothstep(.036-fw.y*.5,.036+fw.y*.5,(.5-abs(fract(uvWall.y/course)-.5))*course);
+   diffuseColor.rgb=mix(vec3(.10,.086,.064),vec3(.53,.395,.24)*(.76+.22*wallNoise(vec2(floor(uvWall.y/course),.1))),mortar);
+  }else if(faceStyle.x<1.5){
+   vec2 block=uvWall/vec2(2.,.86);
+   block.x+=.5*mod(floor(block.y),2.);
+   vec2 dist=(.5-abs(fract(block)-.5))*vec2(2.,.86);
+   vec2 edgeMix=smoothstep(vec2(.036)-fw*.5,vec2(.036)+fw*.5,dist);
+   float stone=wallNoise(floor(block));
+   vec3 rock=mix(vec3(.18,.14,.105),vec3(.535,.398,.245),stone);
+   rock*=.87+.13*smoothstep(.035,.12,min(dist.x,dist.y));
+   diffuseColor.rgb=mix(vec3(.12,.097,.07),rock,edgeMix.x*edgeMix.y);
+  }else{
+   float yLog=uvWall.y/.83;
+   float grain=wallNoise(vec2(floor(yLog),.1));
+   float curve=abs(fract(yLog)-.5)*2.;
+   float seam=smoothstep(.94-fw.y,.94+fw.y,curve);
+   vec3 wood=mix(vec3(.23,.082,.028),vec3(.42,.19,.068),grain);
+   wood*=1.-.48*curve*curve+.055*sin(uvWall.y*33.+sin(uvWall.x*1.3)+grain*6.)*(1.-smoothstep(.04,.14,fw.y));
+   diffuseColor.rgb=mix(wood,vec3(.055,.018,.006),seam);
+  }
+  diffuseColor.rgb=mix(diffuseColor.rgb,faceStyle.x==2.?vec3(.26,.105,.04):vec3(.305,.237,.154),smoothstep(.16,.54,max(fw.x,fw.y)));
+ }
+ if(karsHover!=0.&&karsHover==faceStyle.y)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,1.,.71),.35);
+ `)
+}
+export function wallFace(e){
+ if(!draftWalls)return null
+ const ray=new T.Raycaster()
+ ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+ const targets=levels.flatMap(g=>g.userData.cutaway||!g.visible?[]:g.children.filter(m=>m.visible&&!m.userData.cutaway))
+ const hit=ray.intersectObjects(targets,true).find(h=>h.object.isMesh&&h.object.material.visible!==false&&h.object.material.colorWrite!==false)
+ if(!hit||Math.abs(hit.face.normal.z)<.99)return null
+ const obj=hit.object,attr=obj.geometry.attributes.karsFinish
+ if(!obj.userData.wallSection||!attr?.getW(hit.instanceId??0))return null
+ const [wallId,index]=JSON.parse(obj.userData.wallSection)
+ return {wallId,index,side:hit.face.normal.z>0?'front':'back'}
+}
+export function highlightFace(hit){
+ const span=hit&&draftWalls?.get(hit.wallId)?.spans[hit.index]
+ const next=span?(hit.side==='front'?1:-1)*span.serial:0
+ if(faceHover.value!==next){faceHover.value=next;invalidate()}
+}
 function spansFor(o){
  const points=o.points,knots=o.knots??points
  const spans=[],bySample=[]
@@ -397,7 +484,7 @@ function spansFor(o){
  for(let index=0;index<count;index++){
   const end=(index+1)%knots.length
   const n=o.knots&&(o.bends?.[index]||o.out?.[index]||o.in?.[end])?16:1
-  const span={id:o.id,index,key:JSON.stringify([o.id,index]),meshes:[],openings:[]}
+  const span={id:o.id,index,serial:++faceSerial,key:JSON.stringify([o.id,index]),meshes:[],openings:[]}
   const begin=i,from=offset
   for(let j=0;j<n;j++,i++){
    const p=points[i],q=points[(i+1)%points.length]
@@ -416,7 +503,7 @@ function spansFor(o){
   }
   const cuts=(o.openings??[]).filter(op=>op.distance>=from&&op.distance<offset)
   span.openings=cuts.map(op=>op.id)
-  span.signature=JSON.stringify([o.y,o.rise,o.tint,o.front,o.back,samples,
+  span.signature=JSON.stringify([o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),samples,
    join(before,samples[0],samples[1]),!!join(samples.at(-2),samples.at(-1),after),
    cuts.map(op=>({...op,distance:op.distance-from}))])
   spans.push(span)
@@ -449,7 +536,7 @@ export function patchWalls(data,changed){
   const dirty=new Set()
   for(const [i,section] of old.spans.entries()){
    if(section.signature===next.spans[i].signature)next.spans[i]=section
-   else dirty.add(i)
+   else{next.spans[i].serial=section.serial;dirty.add(i)}
   }
   next.bySample=next.bySample.map(span=>next.spans[span.index])
   if(dirty.size)plans.push({o,old,next,dirty})
@@ -486,6 +573,7 @@ export function patchWalls(data,changed){
  return true
 }
 function wall(o,qa,map,plan,dirty){
+ const spansByEdge=(plan??(o.knots||Array.isArray(o.sections)?spansFor(o):null))?.bySample
  const runs=dirty?wallRuns.get(o.id):[]
  wallRuns.set(o.id,runs)
  let at=0
@@ -494,6 +582,14 @@ function wall(o,qa,map,plan,dirty){
  const {L,line:piece,r}=segment(p,q,o.y);if(!L)return
  if(dirty&&!dirty.has(plan.bySample[i].index)){at+=L;return}
  edge=plan?.bySample[i]
+ const owner=spansByEdge?.[i]
+ let section=o.sections?.[owner?.index]
+ const front=section?.front==='stone',back=section?.back==='stone',masonry=front||back
+ const style=(name,both=false)=>({front:front?name:both?section?.front:null,back:back?name:both?section?.back:null})
+ const joinedLeft=!!owner&&spansByEdge[i-1]===owner,joinedRight=!!owner&&spansByEdge[i+1]===owner
+ const prevPoint=o.points[i-1],nextPoint=o.points[i+2]??o.points[0]
+ const left=joinedLeft?-Math.tan((r-Math.atan2(p.y-prevPoint.y,p.x-prevPoint.x))/2):0
+ const right=joinedRight?Math.tan((Math.atan2(nextPoint.y-q.y,nextPoint.x-q.x)-r)/2):0
  const lastRun=runs[i-1]
  // Coplanar continuations share trim. Never follow the wall around a turn.
  zone=lastRun&&Math.abs(lastRun.r-r)<1e-6?lastRun.zone:newZone()
@@ -508,7 +604,28 @@ function wall(o,qa,map,plan,dirty){
    const hi=j===spans.length-1?t+w/2:Math.min(t+w/2,s.to)
    if(hi<=lo)continue
    sides=s.sides
-   piece(color,(lo+hi)/2,h,hi-lo,...rest)
+   const mid=(lo+hi)/2
+   const mitreA=joinedLeft&&Math.abs(lo)<1e-5?left:0
+   const mitreB=joinedRight&&Math.abs(hi-L)<1e-5?right:0
+   if((mitreA||mitreB)&&rest[3]!=='glass'){
+    // A sampled bend is one panel. End planes bisect the turn so the
+    // adjoining samples share the same front and back contact edges.
+    const [depth,up=0,side=0]=rest
+    const g=new T.BoxGeometry(hi-lo,h,depth),pos=g.attributes.position
+    for(let k=0;k<pos.count;k++){
+     const x=pos.getX(k),shift=(x<0?mitreA:mitreB)*(pos.getZ(k)+side)
+     pos.setX(k,x+Math.max(-L*.43,Math.min(L*.43,shift)))
+    }
+    g.computeVertexNormals()
+    const style=rest[3]==='finish'&&paintInfo(section,edge,at+mid)
+    if(style){const data=new Float32Array(pos.count*4);for(let k=0;k<data.length;k+=4)data.set(style,k);g.setAttribute('karsFinish',new T.BufferAttribute(data,4))}
+    const opts={color,roughness:.87}
+    const mesh=new T.Mesh(g,edge?sectionMaterial('bend-'+Number(!!style)+'-'+color,opts):new T.MeshStandardMaterial(opts))
+    mesh.position.set(p.x+mid*Math.cos(r)+side*Math.sin(r),o.y+up+h/2,-p.y-mid*Math.sin(r)+side*Math.cos(r))
+    mesh.rotation.y=r;mesh.castShadow=mesh.receiveShadow=mesh.userData.arch=true
+    tagZone(mesh,zone);trackEdge(mesh,edge);trackPartition(mesh);levels[level].add(mesh)
+   }else if(rest[3]==='finish')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',paintInfo(section,edge,at+mid))
+   else piece(color,mid,h,hi-lo,...rest)
   }
   sides=null
  }
@@ -520,36 +637,75 @@ function wall(o,qa,map,plan,dirty){
  const joins=(before,after)=>before&&after&&Math.abs((q.x-p.x)*(after.y-before.y)-(q.y-p.y)*(after.x-before.x))>.0001
  const prev=o.points[i-1]??(o.closed?o.points.at(-1):null)
  const next=o.points[i+2]??(o.closed?o.points[(i+2)%o.points.length]:null)
- if(a===0&&joins(prev,p)){
+ let butt=false
+ if(a===0&&!joinedLeft&&joins(prev,p)){
   const square=Math.abs((q.x-p.x)*(p.x-prev.x)+(q.y-p.y)*(p.y-prev.y))<.00001
-  a+=square&&b>.55?.5:-.5
+  butt=square&&b>.55
+  a+=butt?.5:-.5
  }
- if(b===L&&joins(q,next))b+=.5
+ if(b===L&&!joinedRight&&joins(q,next))b+=.5
+ if(masonry){
+  // One structural core and applied timber on the reverse only. Split
+  // masonry at real corners, never at a collinear control point.
+  const old=section
+  const stone=(lo,hi,corner)=>{
+   if(hi<=lo)return
+   section=corner?style('quoin',true):old
+   line(o.tint??(qa?0x897e70:0xd6bb90),(lo+hi)/2,H,hi-lo,1,0,0,'finish')
+   section=old
+  }
+  const u=!joinedLeft&&a<=.5&&joins(prev,p)?Math.min(a+1.18,b):a
+  const end=!joinedRight&&b>L&&joins(q,next)?Math.max(u,b-1.68):b
+  stone(a,u,true);stone(u,end,false);stone(end,b,true)
+  if(front&&back)return
+  // Stop reverse-side trim at the inner plane of a returning wall.
+  if(end<b&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
+  if(b<=a)return
+ }
  let mid=(a+b)/2,w=b-a
+ function timber(color,t,h,width,depth,up=0){
+  if(!masonry)return line(color,t,h,width,depth,up)
+  const thickness=(depth-1)/2
+  line(color,t,h,width,thickness,up,(back?1:-1)*(.5+thickness/2))
+ }
  // Build distinct vertical spans. Coplanar plaster and timber caps
  // shimmer in motion, even with identical depth and shadow settings.
  const base=.5,top=.42,panel=H-base-top
- line(0x462b24,mid,top,w,1.04,H-top)
- line(0x65402c,mid,base,w,1.04)
+ const lip=butt?Math.min(.02,w/2):0
+ timber(0x462b24,mid+lip/2,top,w-lip,1.04,H-top)
+ const footStart=(o.openings??[]).some(op=>!op.window&&Math.abs(op.distance-at+op.width/2-a)<.0001)?.095:lip
+ const footEnd=(o.openings??[]).some(op=>!op.window&&Math.abs(op.distance-at-op.width/2-b)<.0001)?.095:0
+ if(w>footStart+footEnd)timber(0x65402c,mid+(footStart-footEnd)/2,base,w-footStart-footEnd,1.04)
+ let cursor
+ if(joinedLeft||joinedRight){
+  const head=joinedLeft&&a===0?0:Math.min(.55,w*.4)
+  const tail=joinedRight&&b===L?0:Math.min(.55,w*.4)
+  if(head>cheekWidth())timber(0x563427,a+(head+cheekWidth())/2,panel,head-cheekWidth(),1.08,base)
+  if(tail)timber(0x563427,b-tail/2,panel,tail,1.08,base)
+  function cheekWidth(){return butt?.04:0}
+  cursor=a+head;fill(b-tail)
+  return
+ }
  const post=Math.min(.55,w),first=a+post/2
- line(0x563427,first,panel,post,1.08,base)
+ const cheek=butt?Math.min(.04,post/2):0
+ timber(0x563427,first+cheek/2,panel,post-cheek,1.08,base)
  if(w<=post)return
  const lastStart=Math.max(a+post,b-post)
- let cursor=a+post
+ cursor=a+post
  function fill(to){
   if(to<=cursor)return
   const width=to-cursor,t=(to+cursor)/2
-  line(o.tint??(qa?0x897e70:0xd6bb90),t,panel,width,1,base)
-  if(o.front!=null)line(o.front,t,panel,width,.015,base,.507)
-  if(o.back!=null)line(o.back,t,panel,width,.015,base,-.507)
+  if(!masonry)line(o.tint??(qa?0x897e70:0xd6bb90),t,panel,width,1,base,0,"finish")
+  if(o.front!=null&&!finishId(section?.front))line(o.front,t,panel,width,.015,base,.507,"finish")
+  if(o.back!=null&&!finishId(section?.back))line(o.back,t,panel,width,.015,base,-.507,"finish")
  }
  for(let j=first+7;j+post/2<lastStart;j+=7){
   fill(j-post/2)
-  line(0x563427,j,panel,post,1.08,base)
+  timber(0x563427,j,panel,post,1.08,base)
   cursor=j+post/2
  }
  fill(lastStart)
- line(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
+ timber(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
  }
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
  const t=op.distance-at;run(last,t-op.width/2);last=t+op.width/2
@@ -560,32 +716,60 @@ function wall(o,qa,map,plan,dirty){
  const half=op.width/2,height=head-sill
  const crownAt=u=>sill+crown(op.width,height,op.arch,u)
  const trim=0x65402c
- for(const sign of [-1,1])line(trim,t+sign*half,crownAt(sign)-sill,.19,1.12,sill)
+ // Fit the jambs to the sill and header. A single arch ribbon avoids
+ // superimposing rectangular trim strips at every turn.
+ const oldSection=section
+ const frameStyle=masonry?style('dressed'):null
+ function joinery(t,h,width,d,up){
+  if(!masonry)return line(trim,t,h,width,d,up)
+  section=frameStyle;line(trim,t,h,width,d,up,0,'finish');section=oldSection
+ }
+ const bottom=sill+(op.window?.09:masonry?-.005:0)
+ if(op.window)joinery(t,.18,op.width+.19,1.12,sill-.09)
  if(!op.arch){
-   if(head<H)line(plaster,t,H-head,op.width,1,head)
-   for(let j=0;j<24;j++){
-     const u=-half*Math.cos(j*Math.PI/24),v=-half*Math.cos((j+1)*Math.PI/24)
-     line(trim,t+(u+v)/2,.18,v-u+.012,1.12,head-.09)
-     if(op.window)line(trim,t+(u+v)/2,.18,v-u,1.12,sill-.09)
-   }
+   if(head<H)line(plaster,t,H-head,op.width,1,head,0,"finish")
+   for(const sign of [-1,1])if(head-.09>bottom)joinery(t+sign*half,head-.09-bottom,.19,1.12,bottom)
+   joinery(t,.18,op.width+.19,1.12,head-.09)
  }else{
    sides=pair(t)
    const shape=new T.Shape()
    shape.moveTo(-half,H)
-   const orientation=new T.Quaternion().setFromAxisAngle(new V(0,1,0),r)
-   let lastX=-half,lastY=crownAt(-1)
-   shape.lineTo(lastX,lastY)
+   const frame=new T.Shape()
+   const inset=Math.min(.095,half*.45)
+   frame.moveTo(-half-inset,bottom)
+   for(let j=0;j<=24;j++){
+    const angle=j*Math.PI/24
+    frame.lineTo(-(half+inset)*Math.cos(angle),crownAt(-Math.cos(angle))+inset*Math.sin(angle))
+   }
+   frame.lineTo(half+inset,bottom);frame.lineTo(half-inset,bottom)
+   for(let j=24;j>=0;j--){
+    const angle=j*Math.PI/24
+    frame.lineTo(-(half-inset)*Math.cos(angle),crownAt(-Math.cos(angle))-inset*Math.sin(angle))
+   }
+   frame.lineTo(-half+inset,bottom)
+   const surround=new T.Mesh(new T.ExtrudeGeometry(frame,{depth:1.12,bevelEnabled:false}).translate(0,0,-.56),
+     edge?sectionMaterial(masonry?'stone-frame':'frame',{color:trim,roughness:.87}):new T.MeshStandardMaterial({color:trim,roughness:.87}))
+   if(masonry){
+    const g=surround.geometry,info=paintInfo(frameStyle,edge,at+t)
+    const data=new Float32Array(g.attributes.position.count*4)
+    for(let k=0;k<data.length;k+=4)data.set(info,k)
+    g.setAttribute('karsFinish',new T.BufferAttribute(data,4))
+   }
+   surround.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
+   surround.rotation.y=r
+   surround.castShadow=surround.receiveShadow=surround.userData.arch=true
+   tagZone(surround,zone);trackEdge(surround,edge);trackPartition(surround)
+   levels[level].add(surround)
+   shape.lineTo(-half,crownAt(-1))
    for(let i=1;i<=24;i++){
      const u=-Math.cos(Math.PI*i/24),x=half*u,y=crownAt(u)
      shape.lineTo(x,y)
-     const mid=t+(x+lastX)/2
-     const rotation=orientation.clone().multiply(new T.Quaternion().setFromAxisAngle(new V(0,0,1),Math.atan2(y-lastY,x-lastX)))
-     box(trim,p.x+mid*Math.cos(r),o.y+(y+lastY)/2,-p.y-mid*Math.sin(r),Math.hypot(x-lastX,y-lastY)+.012,.18,1.12,rotation)
-     lastX=x;lastY=y
    }
    shape.lineTo(half,H)
    const g=new T.ExtrudeGeometry(shape,{depth:1,bevelEnabled:false})
    g.translate(0,0,-.5)
+   const info=paintInfo(section,edge,at+t)
+   if(info){const values=new Float32Array(g.attributes.position.count*4);for(let k=0;k<values.length;k+=4)values.set(info,k);g.setAttribute("karsFinish",new T.BufferAttribute(values,4))}
    const arch=new T.Mesh(g,edge?sectionMaterial('arch',{color:plaster}):new T.MeshStandardMaterial({color:plaster}))
    arch.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
    arch.rotation.y=r
@@ -594,7 +778,7 @@ function wall(o,qa,map,plan,dirty){
    levels[level].add(arch)
  }
  if(op.window){
-   line(qa?0x897e70:0xd6bb90,t,sill,op.width,1)
+   line(qa?0x897e70:0xd6bb90,t,sill,op.width,1,0,0,"finish")
    if(head>sill)line(0x8cbfc1,t,head-sill,op.width,.32,sill,0,'glass')
 
  }
@@ -708,9 +892,10 @@ let landscapeGrid
 export function refreshDraft(map,retain=true,editing=false){
   for(const m of sectionMaterials.values())m.dispose()
   sectionMaterials.clear()
+  faceHover.value=0;faceSerial=0
   draftWalls=editing?new Map():null
   ghost(null)
-  const up=!levels[1].userData.cutaway,showRoof=roofEnabled
+  const up=!levels[1].userData.cutaway,showRoof=roofEnabled,priorLimit=storeyLimit
   for(const group of levels){
     cutaway(group,false)
     for(const child of [...group.children]){
@@ -739,7 +924,8 @@ export function refreshDraft(map,retain=true,editing=false){
     landscapeGrid=null
   }
   build(map,false,retain)
-  floor(retain&&up)
+  if(retain&&map.undergroundFloors?.length&&(priorLimit===Infinity||bands.includes(priorLimit)))setLimit(priorLimit)
+  else floor(retain&&up)
   if(hasRoof)roof(!retain||showRoof)
 }
 function assemble(a,qa){
@@ -805,7 +991,7 @@ export function build(a,qa,retainCamera=false){
  ground=a.terrain
  home=!ground?[3,1,0]:a.native?[ground.west+ground.w/2,0,-ground.south-ground.h/2]:qa?[50,0,-50]:[73,1,-60];focus=qa?[26,66,77]:[8,23,34]
  if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[0,Math.sin(pitch(52))*52,Math.cos(pitch(52))*52]}
- level=0
+ level=a.undergroundFloors?.length?storeyGroup(0):0
  if(ground){
  if(ground.samples){
  const t=ground,faces=new Map(t.faces?.map(f=>[f.cell,f]))
@@ -842,7 +1028,7 @@ export function build(a,qa,retainCamera=false){
  const mesh=new T.Mesh(tri,new T.MeshStandardMaterial({vertexColors:true,flatShading:true}))
  mesh.castShadow=mesh.receiveShadow=true
  mesh.userData.terrain=true
- levels[0].add(mesh);surfaces.push(mesh)
+ levels[level].add(mesh);surfaces.push(mesh)
  }else box(0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
@@ -866,8 +1052,8 @@ export function updateFog(){
  maskFloor(false,storeyLimit);invalidate()
 }
 export function exploration(source,states){
- scene.background.setHex(source?.underground?0x10121a:0x12212a)
- updatePartitions(source?.underground?new Map(states).set(null,0):source?states:null)
+ scene.background.setHex(hasUnderground(source)?0x10121a:0x12212a)
+ updatePartitions(hasUnderground(source)?new Map(states).set(null,0):source?states:null)
  shroud(scene,source,states,setting('fogSoftness',2.5))
  maskFloor(false,storeyLimit);invalidate()
 }
@@ -1523,13 +1709,16 @@ function updateReveal(){
  }
 }
 function applyReveal(mesh){
-  if(mesh.isMesh)blocker(mesh)
+  if(mesh.isMesh&&!mesh.userData.ground)blocker(mesh)
  if(!mesh.isMesh)return
  const originalMat=original.get(mesh)??mesh.material
  for(const mat of [originalMat].flat()){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true
+  const finish=!!mesh.geometry.attributes.karsFinish
+  if(finish)mat.customProgramCacheKey=()=>"kars-wall-finish-v1"
   mat.onBeforeCompile=shader=>{
+   if(finish)finishShader(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsMini={value:miniRect}
@@ -1701,3 +1890,6 @@ export function authorSurface(e){
  }
  return null
 }
+
+// Prepare off-camera materials once behind the initial Play shield.
+export async function warmScene(){await renderer.compileAsync(scene,cam)}

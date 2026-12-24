@@ -1,4 +1,4 @@
-import {crossesLocked} from './rooms.mjs'
+import {crossesLocked,undergroundAt} from './rooms.mjs'
 import {rules} from './rules.mjs'
 import {airspace} from './flight.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
@@ -60,7 +60,7 @@ export function geometry(map){
  const blockedByRoof=roofBlocker(map.objects)
  // Invisible underground lids participate in sight, never camera picking.
  // An open top, floor cut or stairwell retains the authored aperture.
- const lids=map.underground?(map.rooms??[]).filter(r=>!r.orphan&&!r.openTop).map(r=>{
+ const lids=(map.rooms??[]).filter(r=>!r.orphan&&!r.openTop&&undergroundAt(map,r.y)).map(r=>{
   const slabs=map.objects.filter(o=>o.kind==='Floor'&&Math.abs(o.y-r.top)<eps)
   // A ceiling belongs only to the outer top of a group. A real floor
   // still blocks below even where two room volumes share an open span.
@@ -72,7 +72,7 @@ export function geometry(map){
    }
   }
   return {y:r.top,poly:polygon(r),holes}
- }):[]
+ })
  const edges=[],floors=[],flights=[],widths=new Map(),bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){

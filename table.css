@@ -119,3 +119,15 @@
 #kars3d .kars-door button[aria-disabled]{width:32px;height:32px;left:41px;top:-24px;background:#24242a;border-color:#978d79;cursor:not-allowed}
 #kars3d .kars-door button[aria-disabled]>*{opacity:.68;width:20px;height:20px;line-height:20px}
 #kars3d .kars-door button[data-door=pick]{top:24px}
+
+#kars3d .kars-area-manager{position:absolute;left:116px;top:112px;width:min(390px,52vw);max-height:calc(100vh - 220px);overflow:auto;z-index:9;background:#151d24f7;color:#fff3dd;border:1px solid #96754d;border-radius:8px;box-shadow:0 6px 22px #0008;font:14px/1.4 system-ui;padding:12px;pointer-events:auto;overscroll-behavior:contain}
+#kars3d .kars-area-manager :is(header,div,label){display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0}
+#kars3d .kars-area-manager :is(header,label){justify-content:space-between}
+#kars3d .kars-area-manager :is(strong,h4){font:bold 16px/1.4 system-ui;color:#f4daac;margin:5px 0}
+#kars3d .kars-area-manager .area-entry{border-top:1px solid #64737a70;padding:6px}
+#kars3d .kars-area-manager .area-entry:is(:hover,:focus-within){background:#33615e75}
+#kars3d .kars-area-manager span{flex:1 0 100%;overflow-wrap:anywhere}
+#kars3d .kars-area-manager button{color:white;background:#303c45;border:1px solid #7c8589;width:auto;min-height:28px;padding:3px 9px}
+#kars3d .kars-area-manager button:hover{border-color:#87ffe7}
+#kars3d .kars-area-manager input{width:60%;background:#10161c;color:white;padding:4px}
+#kars3d .kars-path.area{max-width:min(620px,75vw)}

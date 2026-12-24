@@ -1,6 +1,6 @@
 import {makeAtlas,discardAtlas,markBand} from './fog-atlas.mjs'
 import * as T from './three.module.js'
-import {roomAt,portalGraph} from './rooms.mjs'
+import {roomAt,portalGraph,roomState,hasUnderground,undergroundAt,floorChanges} from './rooms.mjs'
 const black=new T.MeshBasicMaterial({color:0x10121a,side:T.DoubleSide})
 // A lower ceiling can be coplanar with the next walkable floor. Bias
 // only the two caps in depth, keeping the extrusion closed at the seam.
@@ -8,7 +8,10 @@ const capBlack=black.clone()
 capBlack.polygonOffset=true;capBlack.polygonOffsetUnits=2
 const volumes=new T.Group(),count={value:0},data={value:null}
 let map,states,signature,firstFrame=false,epoch=0,until=0
-const interior={value:false}
+const interior={value:false},below={value:false},switchCount={value:0}
+// Pack only mode changes. Independent from room atlas bands, including
+// entirely roomless levels and fragments beyond the atlas rectangle.
+const switches={value:new Float32Array(64)}
 let atlas
 function drop(){
  discardAtlas(atlas?.color);discardAtlas(atlas?.ramp)
@@ -35,8 +38,40 @@ export function roomFrameDrawn(before,now){
 export function opaqueFog(ray){
  return !!map&&volumes.children.some(m=>m.visible&&m.material[0]===capBlack&&ray.intersectObject(m,false).length>0)
 }
+export const fogIdentity=()=>signature
+// Keep a custom Region private if any part intersects unknown space.
+// Work in horizontal slices separated by real room and storey heights.
+export function exploredVolume(loops,bottom,top,source=map,status=states){
+ if(!source)return true
+ if(!loops.length||!status||!Number.isFinite(bottom)||!Number.isFinite(top)||bottom>top)return false
+ const C=globalThis.ClipperLib
+ if(!C)return false
+ const rooms=(source.rooms??[]).filter(r=>!r.orphan&&r.top>bottom&&r.y<=top)
+ const path=points=>{
+  const p=points.map(v=>({X:Math.round(v.x*10000),Y:Math.round((v.z??v.y)*10000)}))
+  if(!C.Clipper.Orientation(p))p.reverse()
+  return p
+ }
+ const subject=loops.map(path)
+ const cuts=[...new Set([bottom,top,...floorChanges(source.undergroundFloors),...rooms.flatMap(r=>[r.y,r.top])])].filter(v=>v>=bottom&&v<=top).sort((a,b)=>a-b)
+ function overlap(paths,op){
+  const clip=new C.Clipper(),out=[]
+  if(!clip.AddPaths(subject,C.PolyType.ptSubject,true))return true
+  clip.AddPaths(paths,C.PolyType.ptClip,true)
+  const fill=C.PolyFillType.pftNonZero
+  return !clip.Execute(op,out,fill,fill)||out.length>0
+ }
+ for(let i=0;i<Math.max(cuts.length-1,1);i++){
+  const y=(cuts[i]+(cuts[i+1]??cuts[i]))/2
+  const shown=[],hidden=[]
+  for(const r of rooms)if(y>=r.y&&y<r.top)(status.get(r.group)>0?shown:hidden).push(path(r.points))
+  if(hidden.length&&overlap(hidden,C.ClipType.ctIntersection))return false
+  if(undergroundAt(source,y)&&(!shown.length||overlap(shown,C.ClipType.ctDifference)))return false
+ }
+ return true
+}
 export function known(p){
- return !map||(states.get(roomAt(map,p))??(map.underground?0:2))!==0
+ return !map||roomState(map,states,p)!==0
 }
 export function refreshFog(scene,width){
  if(map)shroud(scene,map,states,width)
@@ -44,7 +79,7 @@ export function refreshFog(scene,width){
 export function shroud(scene,source,status=new Map(),width=2.5){
  const walls=source?.objects?.filter(o=>o.kind==='Wall')??[]
  const leaves=source?.doors?.filter(d=>!d.open)??[]
- const key=JSON.stringify([width,source?.underground,source?.revision,source?.rooms,walls,leaves,...status])
+ const key=JSON.stringify([width,source?.underground,source?.undergroundFloors,source?.revision,source?.rooms,walls,leaves,...status])
  const softness=Math.min(5,Math.max(0,width))
  if(map===source&&key===signature)return
  epoch=performance.now();until=0;elapsed.value=0
@@ -70,7 +105,11 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  }
  for(const [id,item] of fading)if(!status.has(id)||epoch>=item.start+1000)fading.delete(id)
  else until=Math.max(until,item.start+1000)
- signature=key;map=source;states=status;interior.value=!!source?.underground
+ signature=key;map=source;states=status;interior.value=hasUnderground(source)
+ below.value=undergroundAt(source,-Infinity)
+ const changes=floorChanges(source?.undergroundFloors)
+ switchCount.value=changes.length
+ switches.value.set(changes)
  for(const m of volumes.children)m.geometry.dispose()
  volumes.clear()
  scene.add(volumes)
@@ -104,7 +143,7 @@ export function shroud(scene,source,status=new Map(),width=2.5){
  if(bands<1){drop();return}
  const dx=Math.min(1536,Math.ceil(w*6))
  const dy=Math.min(Math.floor(4096/bands),Math.ceil(h*6))
- const layout=JSON.stringify([interior.value,x,z,w,h,heights,enabled.value,rooms.map(r=>[r.group,r.y,r.top,r.points])])
+ const layout=JSON.stringify([interior.value,changes,x,z,w,h,heights,enabled.value,rooms.map(r=>[r.group,r.y,r.top,r.points])])
  if(layout!==atlas?.layout){
   drop()
   atlas={layout,rows:[],color:makeAtlas(dx,bands*dy,false),
@@ -151,7 +190,8 @@ export function shroud(scene,source,status=new Map(),width=2.5){
    c.save();c.beginPath()
    c.rect(box.min.x,box.min.y,box.max.x-box.min.x,box.max.y-box.min.y)
    c.clip()
-   c.fillStyle=fill;c.fillRect(0,0,dx,bands*dy)
+   if(layer===color&&switchCount.value)c.clearRect(0,0,dx,bands*dy)
+   else{c.fillStyle=fill;c.fillRect(0,0,dx,bands*dy)}
    c.setTransform(dx/w,0,0,dy/h,-x*dx/w,i*dy-z*dy/h)
    markBand(layer,i,box)
    return c
@@ -275,6 +315,9 @@ export function maskFloor(up,y){
 }
 export function shade(shader,ground=true){
  shader.uniforms.karsInterior=interior
+ shader.uniforms.karsBelow=below
+ shader.uniforms.karsSwitchCount=switchCount
+ shader.uniforms.karsSwitch=switches
  shader.uniforms.groundMask={value:ground!==false}
  shader.uniforms.fogCeiling=ceiling
  shader.uniforms.fogEdge=edge;shader.uniforms.fogEnabled=enabled
@@ -285,19 +328,34 @@ export function shade(shader,ground=true){
  uniform float fogCeiling;
  uniform bool groundMask;
  uniform bool karsInterior;
+ uniform bool karsBelow;
+ uniform int karsSwitchCount;
+ uniform vec4 karsSwitch[16];
+ bool undergroundAtHeight(float y){
+  bool dark=karsBelow;
+  for(int j=0;j<karsSwitchCount;j++){
+   if(y<karsSwitch[j/4][j%4]-.0005)break;
+   dark=!dark;
+  }
+  return dark;
+ }
  uniform int volumeCount;
  uniform sampler2D volumeData;
  uniform vec4 volumeBounds;
  uniform float volumeLimits[65];
  ${featherGLSL}
  vec4 visibilityAt(vec3 p){
-  vec4 outside=karsInterior?vec4(0.):vec4(1.,1.,1.,0.);
+  vec4 outside=undergroundAtHeight(p.y)?vec4(0.):vec4(1.,1.,1.,0.);
   if(volumeCount==0||p.y>=fogCeiling-.025)return outside;
   vec2 uv=(p.xz-volumeBounds.xy)*volumeBounds.zw;
   if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return outside;
   for(int i=0;i<volumeCount;i++){
-   if(p.y>=volumeLimits[i]-.025 && p.y<volumeLimits[i+1]-.025)
-    return vec4(texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount))).rgb,groundMask?featherAt(p.xz,uv,i):0.);
+   float bias=karsSwitchCount>0?.0005:.025;
+   if(p.y>=volumeLimits[i]-bias && p.y<volumeLimits[i+1]-bias){
+    vec4 sampleState=texture2D(volumeData,vec2(uv.x,(float(i)+uv.y)/float(volumeCount)));
+    vec3 state=mix(outside.rgb,sampleState.rgb,sampleState.a);
+    return vec4(state,groundMask?featherAt(p.xz,uv,i):0.);
+   }
   }
   return outside;
  }
