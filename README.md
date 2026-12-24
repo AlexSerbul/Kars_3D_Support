@@ -30,7 +30,7 @@ https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.js
 | Right-click a destination outside combat | Start walking immediately |
 | Stride, Step or Fly in combat | Preview, then left-click to move. Ctrl-click for a waypoint, right-click to undo, Esc to cancel. Change movement type at a pin. |
 | Ctrl+Shift+A | Place a manual area with one owned caster selected |
-| Fly with Ctrl+wheel | Raise or lower the next waypoint one foot per notch. Fly requires a positive native PF2e Fly speed. Select the upper level before planning a balcony landing. |
+| Fly with Ctrl+wheel | Raise or lower the next waypoint one foot per notch. Fly requires a positive native PF2e Fly speed. Keep rolling across levels. The 3D cutaway follows the aim. |
 | Ctrl+wheel during placement | Adjust origin or aim height. Click to commit. Red indicates blocked or excessive range. Click to override. |
 | Hold left mouse | Ping a visible location. GM Shift-hold also aligns cameras of eligible players. |
 | Ctrl+Shift+D | Ruler. Click two floors or miniatures. Ctrl-wheel changes elevation. Esc clears. |
@@ -82,7 +82,8 @@ Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configur
 
 ### Changes in 0.4.0
 
-- Link ground and airborne legs at Ctrl-click pins. Fly starts on the last pin’s horizontal plane. The altitude readout uses scene elevation in feet. Pin at the deck elevation before switching to Stride. Changing mode spends the rest of the current action.
+- Cylinder bodies follow the effective disposition, with blue for friendly, red for hostile and yellow for neutral. PF2e sets this from actor alliance. The selection ring stays independent. Portraits and GLB materials are unchanged.
+- Link ground and airborne legs at Ctrl-click pins. Fly starts on the last pin’s horizontal plane. The altitude readout uses scene elevation in feet. One Fly destination can cross multiple levels. Pin at the deck elevation before switching to Stride. The 3D cutaway changes without reloading the native canvas. Native token levels update on movement. Foundry can automatically switch its underlying 2D level after the last owned token leaves. The 3D planner retains the camera during this handoff. Changing mode spends the rest of the current action.
 - The path readout separates geometric distance from movement spent. Upward flight including diagonals costs double. Straight down costs half. Other flight costs normal speed. The planner carries fractions across pins and rounds the charge up once per action. Search uses one-foot steps and retains exact geometry for contact, treads, action boundaries and destinations.
 - Movement plays at 1.5 grid units per second before native modifiers. Flight checks body clearance against architecture, terrain and miniatures. Open door leaves stay passable. The bounded search can miss long detours. Use intermediate pins. Terrain height uses center samples. Resolve falling, hovering, conditions and extra actions manually. Flight planning is encounter-only.
 - The editor interface and saved scene format are unchanged. Back up your world, stop it, install the latest manifest from Setup and reload all clients. To roll back use the [0.3.3 manifest](https://github.com/AlexSerbul/Kars_3D_Support/releases/download/v0.3.3/module.json).

@@ -87,6 +87,13 @@ export function airspace(map,edges,floors,terrain,{inside,mix,gap,length}){
   const valid=(p,q)=>free(p,q,r,h,others)
   if(!valid(a,a)||!valid(b,b))return null
   if(valid(a,b))return [a,b]
+  // A deck lip often blocks a diagonal even with an open vertical shaft.
+  // Test the two orthogonal alternatives before expanding the search.
+  if(Math.abs(a.y-b.y)>.0005){
+   for(const corner of [{x:a.x,z:a.z,y:b.y},{x:b.x,z:b.z,y:a.y}]){
+    if(valid(a,corner)&&valid(corner,b))return [a,corner,b]
+   }
+  }
   // Bounded best-first search on one-foot voxels, then sweep each shortcut.
   const open=[],best=new Map()
   function add(p,parent){

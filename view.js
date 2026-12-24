@@ -474,7 +474,28 @@ function prop(f){
  }
 }
 let home,focus,ground
-let upperY=Infinity
+let upperY=Infinity,bands=[],storeyLimit=Infinity
+// Index 2 stays reserved for roofs. Each higher storey gets its own
+// batch so a flight preview can expose just the floors below the aim.
+function storeyGroup(y){
+ const i=bands.findLastIndex(base=>base<=y+.0005)
+ return i<0?0:i===0?1:i+2
+}
+export function floorLimit(){return storeyLimit}
+export function floorAt(y){
+ const limit=bands.find(base=>base>y+.0005)??Infinity
+ if(limit!==storeyLimit)setLimit(limit)
+}
+export function setLimit(limit){
+ storeyLimit=limit
+ maskFloor(false,storeyLimit)
+ for(let i=0;i<bands.length;i++){
+  const group=levels[i?i+2:1],hide=bands[i]>=storeyLimit
+  if(group.userData.cutaway!==hide)cutaway(group,hide)
+ }
+ for(const pawn of pawns.values())updateLevel(pawn)
+ invalidate()
+}
 let landscapeGrid
 export function refreshDraft(map,retain=true){
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled
@@ -512,6 +533,9 @@ export function refreshDraft(map,retain=true){
 export function build(a,qa,retainCamera=false){
  partitions.length=0;openingSides.clear();wallRuns.clear();sides=null;wallKey=wallStatus=undefined
  upperY=Math.min(...a.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
+ bands=a.storeys?.length?a.storeys:[upperY]
+ upperY=bands[0]
+ while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
  lamps.clear()
  lightBounds(a)
  ground=a.terrain
@@ -564,7 +588,7 @@ export function build(a,qa,retainCamera=false){
  }
  if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
  }
- for(let o of a.objects){level=o.y>5?1:0
+ for(let o of a.objects){level=storeyGroup(o.y)
  if(['Floor','Foundation'].includes(o.kind)){
   groundBatch=true
   slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
@@ -582,7 +606,7 @@ export function build(a,qa,retainCamera=false){
  for(let f of a.fixtures){
    if(f.rail){
      for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
-       level=base>5?1:0
+       level=storeyGroup(base)
        const u=new V(p.x,p.y,-p.z),v=new V(q.x,q.y,-q.z)
        const mid=u.clone().lerp(v,.5),length=u.distanceTo(v)
        if(length<.001)continue
@@ -595,7 +619,7 @@ export function build(a,qa,retainCamera=false){
      }
    }else if(f.mount){
      const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
-     level=base>5?1:0
+     level=storeyGroup(base)
      let best=Infinity
      for(const {p,q,L,pair} of wallRuns.get(f.host)??[]){
       const u=(q.x-p.x)/L,v=(q.y-p.y)/L
@@ -613,23 +637,17 @@ export function build(a,qa,retainCamera=false){
  flush();for(const group of levels)group.traverse(applyReveal);floor(false);if(!retainCamera)reset()
 }
 export function upstairs(y){return y>=upperY-.0005}
-function updateLevel(p){p.visible=!levels[1].userData.cutaway||!upstairs(p.position.y)}
+function updateLevel(p){p.visible=p.position.y<storeyLimit-.0005}
 export function updateFog(){
  refreshFog(scene,setting('fogSoftness',2.5))
- maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
+ maskFloor(false,storeyLimit);invalidate()
 }
 export function exploration(source,states){
  updatePartitions(source?states:null)
  shroud(scene,source,states,setting('fogSoftness',2.5))
- maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
+ maskFloor(false,storeyLimit);invalidate()
 }
-export function floor(up){
- maskFloor(up,upperY)
- invalidate()
-
- cutaway(levels[1],!up)
- for(const pawn of pawns.values())updateLevel(pawn)
-}
+export function floor(up){setLimit(up?Infinity:upperY)}
 export function reset(){controls.target.set(...home);cam.position.copy(controls.target).add(new V(...focus));controls.update()}
 // The tabletop cylinder is narrower than its gameplay space. Never use
 // miniature dimensions for navigation, distance, adjacency or melee reach.
@@ -685,7 +703,7 @@ export function sync(list,selected){
  }
  for(let [id,t] of list){
  let p=pawns.get(id)
- if(p&&(p.userData.height!==t.height||p.userData.diameter!==t.diameter||p.userData.team!==t.team)){
+ if(p&&(p.userData.height!==t.height||p.userData.diameter!==t.diameter)){
    p.removeFromParent();release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
    p=null
  }
@@ -698,6 +716,7 @@ export function sync(list,selected){
  if(p.userData.team!==t.team||!p.userData.ready){
    p.userData.id=id
    p.userData.team=t.team
+   p.children[2].material.color.set(teamColor(t.team))
    colorBase(p)
  }
  if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready){
@@ -823,7 +842,7 @@ export function doors(states){
       band.position.set(.5-.38/width,Math.min(3,height/2)/height-.5,0)
       leaf.add(band)
       leaf.traverse(applyReveal)
-      levels[a.y>5?1:0].add(leaf)
+      levels[storeyGroup(a.y)].add(leaf)
       if(leaf.parent.userData.cutaway)cutaway(leaf,true)
       sides=openingSides.get(state.opening);trackPartition(leaf);sides=null
       leaf.visible=!covered(leaf.userData.sides,wallStatus)
@@ -1009,7 +1028,7 @@ export function report(){
 }
 export function diagnostics(){
  return {assets:assetStats(),pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
-  upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
+  storeyLimit,upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
   hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
   camera:cam.position.toArray(),focus:controls.target.toArray()}
 }

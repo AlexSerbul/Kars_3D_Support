@@ -100,7 +100,7 @@ function sync(){if(editing)return
  combatSpace.update(canvas.tokens.placeables)
  const sel=new Set(controlled().map(t=>t.id))
  for(const t of canvas.tokens.placeables.filter(allowed)){
-  const id=t.id,team=t.actor.type==='npc'?2:t.isOwner?0:1
+  const id=t.id,team=t.document.disposition===CONST.TOKEN_DISPOSITIONS.FRIENDLY?0:t.document.disposition===CONST.TOKEN_DISPOSITIONS.HOSTILE?2:1
   const shape=body(t)
   list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model:t.document.getFlag(recipe.id,"miniature"),pose:t.actor.hasCondition?.("prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
@@ -145,9 +145,10 @@ async function viewFloor(direction){
   refresh();return
  }
  const levels=Array.from(canvas.scene.availableLevels)
- const i=levels.indexOf(canvas.level)
+ const i=levels.findLastIndex(l=>l.elevation.bottom<v.floorLimit())
  const next=levels[direction?i+direction:(i+1)%levels.length]
- if(!next||next===canvas.level)return
+ if(!next)return
+ if(next===canvas.level){v.floorAt(next.elevation.bottom);refresh();return}
  v.follow(null);switching=true
  try{
   const ids=controlled().map(t=>t.id)
@@ -162,7 +163,7 @@ async function viewFloor(direction){
 }
 function focus(){
  const t=selected()??canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner)
- if(t){if(!linked())v.floor(v.upstairs(t.document.elevation));v.follow(t.id)}
+ if(t){v.floorAt(t.document.elevation);v.follow(t.id)}
 }
 function openSheet(t){
  if(!allowed(t)||t.document.isSecret||!t.actor.testUserPermission(game.user,'LIMITED'))return
@@ -264,7 +265,7 @@ async function start(){if(editing)return
     if(!dynamic)resetVision(!wasLoaded)
     seenDoors=concealed.join(',')
     const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
-    if(!dynamic)v.refreshDraft({...map,objects,native:true},loaded?.split(':')[0]===canvas.scene.id)
+    if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):null},loaded?.split(':')[0]===canvas.scene.id)
     v.doors(map.doors.filter(d=>!concealed.includes(d.opening)).map(d=>({...d,tip:d.open?d.swung:d.closed})))
     v.teamBases(true)
     hints.clear();walk.load(map,dynamic)
@@ -275,7 +276,7 @@ async function start(){if(editing)return
     }
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
-  if(linked())v.floor(v.upstairs(canvas.level.elevation.bottom))
+  if(linked())v.floorAt(canvas.level.elevation.bottom)
   visible=true;root.hidden=false
   
   sync()
@@ -365,7 +366,10 @@ Hooks.once('ready',()=>{if(!supported())return
  game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
  if(sceneOK()&&!visible)start()
 })
-Hooks.on('canvasReady',()=>{if(game.ready&&sceneOK())start()})
+Hooks.on('canvasReady',()=>{
+ if(walk?.transfer()&&canvas.scene!==walk.transfer())stop()
+ if(game.ready&&sceneOK())start()
+})
 // In 14.371 ending the fade during CanvasAnimation.terminateAll() can
 // enqueue a second scroll after that call has captured its work list.
 // Finish just these native text animations before Pixi destroys the layer.
@@ -381,7 +385,7 @@ Hooks.on('canvasTearDown',board=>{
    api.terminateAnimation(name)
   }
  }
- stop()
+ if(!walk?.transfer()||walk.transfer()!==board.scene)stop()
 })
 for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 

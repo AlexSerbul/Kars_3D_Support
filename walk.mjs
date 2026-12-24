@@ -37,7 +37,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  pad.innerHTML='<strong></strong><button data-mode="stride">Stride</button><button data-mode="step">Step</button><button data-mode="fly" title="Ctrl + wheel adjusts altitude by 1 ft">Fly</button><button data-mode="cancel" title="Clear route (Esc)">Cancel</button><output></output>'
  root.append(pad)
  const note=pad.querySelector('output')
- let altitude=null,previewCache
+ let transferring=null,altitude=null,previewCache,previousLimit
  const flySpeed=t=>t?.actor?.system.movement?.speeds?.fly?.value??0
  let map,geo,mode,actor,busy=false,legs=[],labels=[],frame,event
  const reaction=reactions({root,body,allowed,clear:(a,b)=>geo.clear(a,b)})
@@ -89,6 +89,8 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   v.invalidate()
  }
  function cancel(){
+  if(previousLimit!=null)v.setLimit(previousLimit)
+  previousLimit=null
   share(null,null);altitude=mode=actor=event=null;legs=[]
   if(!busy)clear()
   refresh()
@@ -107,7 +109,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   for(const [id,plan] of shared)if(!allowed(plan.t)||!game.combat?.started)forget(id)
   const t=selected()
   if(actor&&actor!==t&&!busy){cancel();return}
-  pad.hidden=!game.combat?.started||!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)
+  pad.hidden=!game.combat?.started||!t?.isOwner||!t.actor.isOfType('character','npc')||!v.point(t.id)&&!mode
   if(t?.isOwner)recover(t)
   const budgetNow=t&&budget(t)
   if(!pad.hidden)pad.querySelector('strong').textContent=(mode==='fly'?flySpeed(t):t.actor.system.movement?.speeds?.land?.value??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(3-budgetNow.actions):'')
@@ -123,7 +125,9 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   const t=selected()
   if(!t?.isOwner)return
   if(choice==='fly'&&!flySpeed(t))return
+  if(choice==='fly')previousLimit??=v.floorLimit()
   altitude=choice==='fly'?(legs.at(-1)?.path.at(-1).y??body(t).y):null
+  if(altitude!=null)v.floorAt(altitude)
   mode=choice;actor=t;event=null;refresh()
   note.textContent=choice==='fly'?'Ctrl + wheel · 1 ft altitude · Ctrl-click to pin':'Left-click to move · Ctrl-click for waypoint · Right-click to undo'
   update()
@@ -167,7 +171,21 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(!game.combat?.started&&mode){cancel();return}
   const unit=body(t)
   const from=legs.at(-1)?.path.at(-1)??unit
-  const dest=kind==='fly'?v.plane(e,altitude??from.y):v.walkPoint(e,0)
+  let dest=kind==='fly'?v.plane(e,altitude??from.y):v.walkPoint(e,0)
+  if(kind==='fly'&&dest){
+   // Use the same pixel center as the committed native waypoint. A tiny
+   // projection offset can otherwise charge another foot or turn a vertical
+   // descent into a diagonal one.
+   // Wheel events can truncate the pointer to whole CSS pixels. Stabilize
+   // nearly integral foot offsets before checking the resulting geometry.
+   for(const axis of ['x','z']){
+    const delta=dest[axis]-from[axis]
+    if(Math.abs(delta-Math.round(delta))<=.1)dest[axis]=from[axis]+Math.round(delta)
+   }
+   const transform=basis(),q=transform.toBoard(dest)
+   const center=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
+   dest=transform.fromBoard(Math.round(q.x-center.x)+center.x,Math.round(q.y-center.y)+center.y,dest.y)
+  }
   const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
   const speed=t.actor.system.movement?.speeds?.land?.value??0
   const route=[from,dest,unit.radius,unit.height,others,kind]
@@ -210,6 +228,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   e.preventDefault();e.stopImmediatePropagation()
   if(mode!=='fly')return
   altitude-=Math.sign(e.deltaY)
+  v.floorAt(altitude)
   move(e)
  }
  // The canvas and its input handlers persist across native level changes.
@@ -262,8 +281,28 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      const safe=contactPath(body(t),points,blockers)
      const stopped=safe!==points
      if(stopped&&!safe.length){ui.notifications.info('Movement blocked at contact.');return false}
-     if(!await t.document.move(waypoints(safe),{showRuler:false,autoRotate:false,animation:{movementSpeed:1.5}}))return false
+     const nativePath=waypoints(safe),doc=t.document
+     const crosses=nativePath.some(p=>p.level!==doc._source.level)
+     if(crosses)transferring=doc.parent
+     if(!await doc.move(nativePath,{showRuler:false,autoRotate:false,animation:{movementSpeed:1.5}}))return false
      await t.movementAnimationPromise
+     if(crosses){
+      // Foundry can rebuild its native canvas after the last owned token
+      // leaves a level. Keep the 3D route alive and rebind the placeable.
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      const deadline=performance.now()+15000
+      while((canvas.loading||!canvas.ready)&&performance.now()<deadline){
+       if(!game.socket.connected||root.hidden)return false
+       await new Promise(resolve=>setTimeout(resolve,30))
+      }
+      transferring=null
+      if(!canvas.ready||canvas.scene!==doc.parent||root.hidden)return false
+      const current=canvas.tokens.get(doc.id)
+      if(!current?.isOwner)return false
+      t=actor=current
+      if(!t.controlled)t.control({releaseOthers:true})
+      refresh()
+     }
      if(stopped){
       if(receipt)await t.document.unsetFlag(id,"travel")
       ui.notifications.info('Movement stopped at contact.')
@@ -291,7 +330,14 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
     v.invalidate()
    }
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}
-  finally{busy=false;cancel()}
+  finally{
+   transferring=null
+   if(previousLimit!=null&&canvas.ready&&canvas.scene===t.document.parent){
+    previousLimit=null
+    v.floorAt(t.document.elevation)
+   }
+   busy=false;cancel()
+  }
  }
  function adjacent(t,d){
   if(!t||t.document.hidden||!d)return false
@@ -327,7 +373,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
  function click(e,t){
   if(busy)return e.button!==0||!t
   if(mode&&e.button===2){
-   if(legs.length){mode=legs.pop().mode;altitude=mode==='fly'?(legs.at(-1)?.path.at(-1).y??body(actor).y):null;preview(e,mode);update()}else cancel()
+   if(legs.length){mode=legs.pop().mode;altitude=mode==='fly'?(legs.at(-1)?.path.at(-1).y??body(actor).y):null;if(previousLimit!=null)v.floorAt(altitude??legs.at(-1)?.path.at(-1).y??body(actor).y);preview(e,mode);update()}else cancel()
    return true
   }
   if(!mode&&e.button===0&&!t){
@@ -343,5 +389,5 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   }
   return true
  }
- return {dispose:()=>routes.reset(),routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
+ return {transfer:()=>transferring,dispose:()=>routes.reset(),routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
 }
