@@ -1,3 +1,4 @@
+import {prepare,tagged} from './door-state.mjs'
 import {eligibility,activeObservers,readSight} from './eligibility.mjs'
 import {coverCache,sameRecipe} from './cover.mjs'
 import {rules,registerRules} from './rules.mjs'
@@ -437,6 +438,7 @@ async function start(){if(editing)return
   }
   if(linked())v.floorAt(canvas.level.elevation.bottom)
   visible=true;root.hidden=false;coverStage()
+  prepareDoors()
   
   sync()
   if(!wasLoaded){
@@ -573,7 +575,27 @@ Hooks.on('canvasTearDown',board=>{
 })
 for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
-Hooks.on('userConnected',refresh)
+function prepareDoors(){
+ const scene=canvas.scene
+ prepare(scene,()=>visible&&!editing&&sceneOK()&&canvas.scene===scene&&game.user.isGM&&
+  game.users.activeGM===game.user&&game.socket.connected,recipe.publish)
+}
+Hooks.on('userConnected',()=>{
+ refresh()
+ if(visible&&!editing)prepareDoors()
+})
+for(const name of ['createWall','updateWall','deleteWall'])Hooks.on(name,wall=>{
+ if(!visible||editing||wall.parent!==canvas.scene||!tagged(wall)||!sceneOK())return
+ const current=map.doors.find(d=>d.id===tagged(wall).leaf)
+ if(!current||name!=='deleteWall'&&Number(current.open)===wall.ds)return
+ const next=recipe.snapshot(canvas.scene)
+ if(next.revision!==map.revision||next.doors.every((d,i)=>map.doors[i]?.open===d.open))return
+ // A native door changes geometry without a Scene revision. Invalidate
+ // accepted vision, in-flight work and routes before another query.
+ loaded=canvas.scene.id+':native-door'
+ observations.clear();resetVision()
+ start()
+})
 Hooks.on('updateScene',(scene,changes)=>{
  if(visible&&!editing&&scene.id===canvas.scene?.id&&'tokenVision' in changes)coverStage()
  if(scene.id!==canvas.scene?.id)return
@@ -588,6 +610,12 @@ function draftBands(data){
  const floors=[...new Set(data.objects.filter(o=>o.kind==='Floor').map(o=>o.y))].sort((a,b)=>a-b)
  return floors.slice(1)
 }
+// Compare Build geometry independently of draft history. A wall-only edit
+// keeps every untouched edge, prop, floor, light and roof in place.
+let priorDraft
+function draftKey({objects,doors,rooms,fixtures,terrain,underground,origin}){
+ return JSON.stringify([objects.map(o=>o.kind==='Wall'?o.id:o),rooms,fixtures,terrain,underground,origin])
+}
 const authoring={
  stairRim:opening,roofClear,
  async roofFaces(o){return (await import('./roofs.js')).describe(o)},
@@ -600,6 +628,7 @@ const authoring={
   for(const el of labels.values())el.hidden=true
   coverStage()
   v.sync(new Map(),new Set())
+  priorDraft=null
   authoring.preview(data,retain)
   releaseAfterPaint()
  },
@@ -607,8 +636,15 @@ const authoring={
   if(!editing)throw Error('No active Build session')
   const issues=recipe.validate(data)
   if(issues.length)throw Error(issues.join(', '))
+  const key=draftKey(data)
+  const walls=data.objects.filter(o=>o.kind==='Wall')
+  const signatures=walls.map(o=>JSON.stringify(o))
+  const changed=retain&&key===priorDraft?.key?walls.filter((o,i)=>signatures[i]!==priorDraft.signatures[i]):null
+  const fast=changed&&v.patchWalls(data,changed)
+  priorDraft={key,signatures}
   map=data
-  v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain)
+  if(fast)return
+  v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
   v.doors(map.doors.map(d=>({...d,tip:d.open?d.swung:d.closed})))
   v.invalidate()
  },

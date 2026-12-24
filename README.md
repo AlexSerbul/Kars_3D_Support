@@ -1,8 +1,18 @@
-# Kars 3D Support 0.4.14
+# Kars 3D Support 0.4.15
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
 **Upgrading from 0.4.2 in a PF2e world?** Install and enable [Kars PF2ePlus](https://github.com/AlexSerbul/Kars_PF2ePlus) alongside Support to retain system-specific movement costs, flanking, HP, reaction prompts and spell card integration. Plus requires Pathfinder Second Edition 8 or later. Support runs independently for manual play. The scene format and editor API remain at version 1.
+
+## Door state and visibility in 0.4.15
+
+During exploration you can click the round door icon while walking to redirect the current token. Escape, a different door or a new destination supersedes the queued interaction. A stationary GM retains direct door controls. The local camera fades only the part of a foreground surface covering the selected miniature. Selection rings and reach do not enlarge that area.
+
+When the active GM enters a Kars scene in 3D Play, Support prepares tagged, nonblocking native Wall doors outside the map for ordinary unlocked doors between two unambiguous rooms. Without a GM, players connected to an unpaused server can use these doors with an owned token and Foundry’s **Open and Close Doors** permission. Both rooms must already be explored by that player. Unknown, ambiguous, exterior, locked and secret doors require a GM. Changes persist for everyone through native door state. The active GM synchronizes them into the 3D scene on return.
+
+Use trusted clients. Foundry enforces door permission and locks. Support checks ownership, proximity, obstruction and room knowledge in the client. A modified client with native door permission can bypass these extra checks. Support never grants players Scene editing rights.
+
+**Removal** — Back up the world. Visit each affected scene in 3D Play as the active GM to synchronize changes. Disable Support before removing generated walls. A GM can identify them by the kars-3d-support.playDoor flag with version 1. Remove only those generated walls. Leaving them in place does not block movement, sight, light or sound.
 
 ## Installation
 

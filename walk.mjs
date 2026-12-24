@@ -1,5 +1,6 @@
+import {backing,sides} from './door-state.mjs'
 import {known} from './shroud.mjs'
-import {lockedGroups,routeAllowed} from './vision.mjs'
+import {visionReady,exploredPair,lockedGroups,routeAllowed} from './vision.mjs'
 import {rules} from './rules.mjs'
 import {settleLanding,matchesWaypoint} from './handoff.mjs'
 import {stroke,strokeMaterial} from './stroke.mjs'
@@ -11,7 +12,7 @@ import {reactions} from './reaction.mjs'
 import {budget} from './ring.mjs'
 import {pathLength} from './spatial.mjs'
 import {concealed} from './rooms.mjs'
-import {publish,id} from './scene.mjs'
+import {snapshot,publish,id} from './scene.mjs'
 
 export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,levelAt,refresh}){
  const ink=overlay(root,v)
@@ -290,7 +291,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   const path=geo.plan(p,end,p.radius,p.height,others,'walk',lockedGroups(map))
   return path?.length>1?path:null
  }
- function redirect(job,end,required=false){
+ function redirect(job,end,required=false,arrive=null){
   if(!runnable(job))return false
   if(end&&!pathTo(job.token,end)){
    const t=job.token,other=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
@@ -299,10 +300,19 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(!required){ui.notifications.info('No reachable destination.');return false}
    end=null
   }
-  job.next={end}
+  job.next={end,arrive}
   drawStop(job.token,end)
   if(!job.fixing)job.fixing=correct(job)
   return true
+ }
+ async function settleSight(job){
+  if(game.users.activeGM||game.user.isGM)return
+  // The final position can arrive one frame ahead of its visibility reply.
+  // Keep the job redirectable until the current sample has been accepted.
+  const start=performance.now(),next=job.next
+  do{
+   await new Promise(requestAnimationFrame)
+  }while(!visionReady()&&runnable(job)&&job.next===next&&performance.now()-start<2500)
  }
  async function correct(job){
   try{
@@ -317,11 +327,22 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     t.stopAnimation({reset:false})
     await d.update(snap,{animate:false,karsRedirect:job.next?.end?'turn':true})
    }
-   if(!runnable(job)||game.combat?.started||!job.next?.end||game.paused&&!game.user.isGM)return
-   const path=pathTo(t,job.next.end)
+   if(job.next?.arrive&&!job.next.end)await settleSight(job)
+   if(!runnable(job)||game.combat?.started||!job.next||game.paused&&!game.user.isGM)return
+   // Read the latest intent only after the animated stop is committed.
+   // A ground redirect or Escape replaces the entire pending interaction.
+   const {end,arrive}=job.next
+   if(!end){
+    if(!arrive)return
+    journey=null;busy=false;cancel(true)
+    return arrive()
+   }
+   const path=pathTo(t,end)
    if(!path){ui.notifications.info('No reachable destination.');return}
    journey=null
-   return travel({plan:[{path,mode:'walk'}],t})
+   const reached=await travel({plan:[{path,mode:'walk'}],t,approach:!!arrive})
+   if(reached&&arrive)return arrive()
+   return reached
   }catch(e){console.error('Kars redirect',e);ui.notifications.warn('Unable to redirect this movement.')}
   finally{
    if(journey===job){journey=null;busy=false;cancel()}
@@ -382,7 +403,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    Promise.resolve(t.movementAnimationPromise).then(done,done)
   })
  })
- async function travel({plan,t}){
+ async function travel({plan,t,approach=false}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
   if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
   const pending=t.document.getFlag(id,'interrupt')
@@ -499,6 +520,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     for(const line of [...marks.children])if(line.userData.segment){line.removeFromParent();line.geometry.dispose();break}
     v.invalidate()
    }
+   if(approach&&job&&!job.next&&journey===job)await settleSight(job)
    return !!job&&!job.next&&journey===job&&length(body(t),job.path.at(-1))<.15
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}
   finally{
@@ -574,8 +596,11 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   v.highlightDoor?.(null)
  }
  function leave(){clearTimeout(leaveTimer);leaveTimer=setTimeout(dismiss,220)}
+ function canApproach(t){
+  return !!journey&&journey.token===t&&!transferring&&!mode&&!game.combat?.started&&runnable(journey)
+ }
  function eligible(d,t){
-  if(!d||mode||busy&&!ticket?.pending||!doorPlay()||root.hidden||root.dataset.editing||!canvas.ready||!game.socket.connected)return false
+  if(!d||mode||busy&&!canApproach(t)||!doorPlay()||root.hidden||root.dataset.editing||!canvas.ready||!game.socket.connected)return false
   const user=game.user
   if(user.isGM)return true
   const a=d.hinge,b=d.closed,w=Math.hypot(b.x-a.x,b.z-a.z)
@@ -594,8 +619,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   return true
  }
  function hoverDoor(e){
-  if(active()&&ticket?.pending)return
-  if(active()||!doorPlay()||!map?.doors?.length)return dismiss()
+  if(active()&&!canApproach(selected())||!doorPlay()||!map?.doors?.length)return dismiss()
   const hit=v.pickFrame?.(e)??v.pickDoor(e)
   if(!hit||v.pick?.(e)){if(ticket)leave();return}
   clearTimeout(leaveTimer)
@@ -629,10 +653,10 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(name==='pointerdown')press=ticket
    if(name==='contextmenu'){lock.hidden=pickLock.hidden=!lock.hidden;return}
    if(name!=='click'||e.button!==0)return
-   if(ticket.pending||busy||e.detail&&press!==ticket)return
+   if(ticket.pending||busy&&!canApproach(ticket.token)||e.detail&&press!==ticket)return
    press=null
    const intent=ticket,{d,scene,revision}=intent
-   const live=scene.getFlag(id,'scene')
+   const live=snapshot(scene)
    if(live?.revision!==revision||JSON.stringify(live.doors.find(x=>x.id===d.id))!==JSON.stringify(d))return dismiss()
    intent.pending=true
    interact(d).catch(()=>ui.notifications.warn('Door request failed. Check the current scene.'))
@@ -649,17 +673,40 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  },capture)
  window.addEventListener('blur',dismiss,capture)
 
- async function interact(d){
-  if(game.user.isGM)return door(d)
-  if(!game.users.activeGM||game.paused||!game.socket.connected){
-   ui.notifications.info('A GM must be present and play unpaused.');return false
+ function offlineWall(d){
+  if(!game.user.hasPermission('WALL_DOORS')){
+   ui.notifications.info('You do not have permission to operate doors.');return
   }
+  if(!visionReady()){ui.notifications.info('Waiting for current room visibility.');return}
+  if(!exploredPair(map,sides(map,d))){
+   ui.notifications.info('Without a GM, both sides must already be explored.');return
+  }
+  const wall=backing(canvas.scene,d)
+  if(!wall||wall.ds!==Number(d.open)){
+   ui.notifications.info('This door needs a GM present.');return
+  }
+  return wall
+ }
+ async function interact(d){
+  if(game.user.isGM&&!busy)return door(d)
+  if(game.paused||!game.socket.connected){
+   ui.notifications.info('Play must be connected and unpaused.');return false
+  }
+  const gm=game.users.activeGM?.id
+  if(!gm&&!visionReady()){
+   const hold=ticket,start=performance.now()
+   do{
+    await new Promise(requestAnimationFrame)
+    if(ticket!==hold||!hold?.pending||!location()||game.users.activeGM)return false
+   }while(!visionReady()&&performance.now()-start<2500)
+  }
+  if(!gm&&!offlineWall(d))return false
   const t=selected(),doc=t?.document,user=game.user,scene=canvas.scene,rev=map.revision
   function permitted(){
    return t&&t===selected()&&t.controlled&&allowed(t)&&!doc.hidden&&t.isOwner&&doc.parent===scene&&
     canvas.ready&&canvas.scene===scene&&canvas.tokens.get(t.id)===t&&map.revision===rev&&
     doc.canUserModify(user,'update')&&t.actor?.testUserPermission(user,'OWNER')&&
-    game.users.activeGM&&!game.paused&&game.socket.connected&&!root.hidden&&!root.dataset.editing&&
+    gm===game.users.activeGM?.id&&!game.paused&&game.socket.connected&&!root.hidden&&!root.dataset.editing&&
     !d.locked&&!concealed(map,d,[body(t)],user.id)
   }
   if(!permitted())return false
@@ -667,8 +714,20 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(blocksClose(unit,d)){
    ui.notifications.info('Step clear of the doorway before closing it.');return false
   }
-  if(adjacent(t,d))return door(d)
-  if(game.combat?.started||busy||mode){
+  async function arrive(){
+   if(game.combat?.started||!permitted()||!adjacent(t,d)||!adjacent(t,d,committed(t)))return false
+   const current=snapshot(scene)
+   const live=current?.doors.find(x=>x.id===d.id)
+   if(current?.revision!==rev||!live||live.open!==d.open||live.locked)return false
+   return door(live)
+  }
+  const job=canApproach(t)?journey:null
+  if(busy&&!job)return false
+  if(adjacent(t,d)){
+   if(!job)return door(d)
+   return redirect(job,null,false,arrive)&&job.fixing
+  }
+  if(game.combat?.started||mode){
    ui.notifications.info('Move within reach of the door first.');return false
   }
   const stops=approachPoints(unit,d)
@@ -677,12 +736,9 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(blocksClose({...unit,...end},d)||!known(end)||!geo.walk(end,end,unit.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
    const path=pathTo(t,end)
    if(!path)continue
-   if(!await travel({plan:[{mode:'walk',path}],t}))return false
-   if(game.combat?.started||!permitted()||!adjacent(t,d))return false
-   const current=scene.getFlag(id,'scene')
-   const live=current?.doors.find(x=>x.id===d.id)
-   if(current?.revision!==rev||!live||live.open!==d.open||live.locked)return false
-   return door(live)
+   if(job)return redirect(job,end,false,arrive)&&job.fixing
+   if(!await travel({plan:[{mode:'walk',path}],t,approach:true}))return false
+   return arrive()
   }
   ui.notifications.info('No reachable approach to this door.')
   return false
@@ -690,8 +746,17 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  async function door(d){
   if(!game.user.isGM){
    const t=selected()
-   if(!game.users.activeGM||game.paused)return ui.notifications.info('A GM must be present and play unpaused.')
+   if(game.paused||!game.socket.connected)return false
    if(!adjacent(t,d))return ui.notifications.info('Select an owned miniature near this doorway.')
+   if(!game.users.activeGM){
+    const wall=offlineWall(d)
+    if(!wall||!adjacent(t,d,committed(t)))return false
+    if(d.open&&canvas.tokens.placeables.some(o=>o.actor&&blocksClose(committed(o),d))){
+     ui.notifications.info('The doorway is obstructed.');return false
+    }
+    await wall.update({ds:d.open?0:1})
+    return true
+   }
    await t.document.setFlag(id,'doorRequest',{door:d.id,open:!d.open,revision:map.revision,nonce:foundry.utils.randomID()})
    return true
   }
@@ -706,6 +771,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  }
  function click(e,t){
   if(busy){
+   if(journey&&!t&&(e.button===0||e.button===2)&&(v.pickDoor(e)??v.pickFrame?.(e)))return true
    if(journey&&e.button===2&&!t&&!game.combat?.started&&!transferring){
     const end=v.walkPoint(e,0)
     if(end)redirect(journey,end)

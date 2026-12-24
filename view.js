@@ -256,22 +256,27 @@ function inside(map,x,y,z){
  return group||map.underground?[group,group]:null
 }
 function emit(type,color,x,y,z,w,h,d,r=0){
- const k=level+'_'+type+'_'+color+'_'+groundBatch
- if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,transforms:[]})
+ const k=edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
+ if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
  m.scale(new V(w,h,d)).setPosition(x,y,z)
+ if(edge)m.tint=color
  if(partHost)m.host=partHost
  if(sides)m.sides=sides
  batches.get(k).transforms.push(m)
 }
 function flush(){
- for(let {level,type,color,groundBatch,transforms} of batches.values()){
- const mat=type==='quad'?glows[color]:new T.MeshStandardMaterial({color,roughness:.87})
+ for(let {level,type,color,groundBatch,transforms,edge} of batches.values()){
+ const mat=type==='quad'?glows[color]:edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
  if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
+ if(edge){
+  trackEdge(b,edge)
+  transforms.forEach((m,i)=>b.setColorAt(i,new T.Color(m.tint)))
+ }
  if(transforms.some(m=>m.sides)){b.userData.parts=transforms;partitions.push(b)}
  if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
  b.userData.ground=groundBatch
@@ -357,16 +362,125 @@ function segment(p,q,len=0){
 function crown(width,height,arch,u){
  return height-(arch?Math.min(width/2,height*.4)*(1-Math.sqrt(Math.max(0,1-u*u))):0)
 }
-function wall(o,qa,map){
- const runs=[];wallRuns.set(o.id,runs)
+// A logical edge owns all the straight samples between two placed knots.
+// The authored wall stays intact. Closing edges have their own final index.
+let draftWalls,edge
+// Shared Build-only material programs survive replacing the last arch,
+// window or wall instance in the current preview.
+const sectionMaterials=new Map()
+function sectionMaterial(key,opts){
+ if(!sectionMaterials.has(key))sectionMaterials.set(key,new T.MeshStandardMaterial(opts))
+ return sectionMaterials.get(key)
+}
+function spansFor(o){
+ const points=o.points,knots=o.knots??points
+ const spans=[],bySample=[]
+ let offset=0,i=0
+ const count=knots.length-(o.closed?0:1)
+ for(let index=0;index<count;index++){
+  const end=(index+1)%knots.length
+  const n=o.knots&&(o.bends?.[index]||o.out?.[index]||o.in?.[end])?16:1
+  const span={id:o.id,index,key:JSON.stringify([o.id,index]),meshes:[],openings:[]}
+  const begin=i,from=offset
+  for(let j=0;j<n;j++,i++){
+   const p=points[i],q=points[(i+1)%points.length]
+   if(!p||!q)return
+   bySample[i]=span
+   offset+=Math.hypot(q.x-p.x,q.y-p.y)
+  }
+  const samples=points.slice(begin,i).concat(points[i%points.length])
+  const before=points[begin-1]??(o.closed?points.at(-1):null)
+  const after=points[i+1]??(o.closed?points[(i+1)%points.length]:null)
+  const join=(p,q,r)=>{
+   if(!p||!q||!r)return 0
+   const x=q.x-p.x,z=q.y-p.y,u=r.x-q.x,v=r.y-q.y
+   if(Math.abs(x*v-z*u)<=.0001)return 0
+   return Math.abs(x*u+z*v)<.00001?1:2
+  }
+  const cuts=(o.openings??[]).filter(op=>op.distance>=from&&op.distance<offset)
+  span.openings=cuts.map(op=>op.id)
+  span.signature=JSON.stringify([o.y,o.rise,o.tint,o.front,o.back,samples,
+   join(before,samples[0],samples[1]),!!join(samples.at(-2),samples.at(-1),after),
+   cuts.map(op=>({...op,distance:op.distance-from}))])
+  spans.push(span)
+ }
+ if(i!==points.length-(o.closed?0:1))return
+ return {spans,bySample}
+}
+function trackEdge(mesh,section){
+ if(!section)return
+ mesh.userData.wallSection=section.key
+ section.meshes.push(mesh)
+}
+function dropMeshes(items){
+ const gone=new Set(items)
+ partitions=partitions.filter(m=>!gone.has(m))
+ for(const m of gone){
+  cutaway(m,false)
+  m.removeFromParent()
+  if(m.isInstancedMesh)m.dispose()
+  else m.geometry.dispose()
+  if(!m.userData.state&&!m.userData.wallSection)m.material.dispose()
+ }
+}
+export function patchWalls(data,changed){
+ if(!draftWalls)return false
+ const plans=[]
+ for(const o of changed){
+  const old=draftWalls.get(o.id),next=spansFor(o)
+  if(!old||!next||next.spans.length!==old.spans.length)return false
+  const dirty=new Set()
+  for(const [i,section] of old.spans.entries()){
+   if(section.signature===next.spans[i].signature)next.spans[i]=section
+   else dirty.add(i)
+  }
+  next.bySample=next.bySample.map(span=>next.spans[span.index])
+  if(dirty.size)plans.push({o,old,next,dirty})
+ }
+ // The Editor submits the replacement leaf in the same event.
+ if(previewGroup){
+  const prior=previewGroup
+  prior.visible=false
+  queueMicrotask(()=>{if(previewGroup===prior)ghost(null)})
+ }
+ const removed=[]
+ for(const {old,dirty} of plans)for(const i of dirty){
+  removed.push(...old.spans[i].meshes)
+  for(const id of old.spans[i].openings)openingSides.delete(id)
+ }
+ const states=new Map(data.doors.map(d=>[d.id,{...d,tip:d.open?d.swung:d.closed}]))
+ for(const [id,leaf] of leaves){
+  if(JSON.stringify(leaf.userData.state)===JSON.stringify(states.get(id)))states.delete(id)
+  else{removed.push(leaf);leaves.delete(id)}
+ }
+ if(!plans.length&&!removed.length&&!states.size)return true
+ dropMeshes(removed)
+ for(const {o,next,dirty} of plans){
+  draftWalls.set(o.id,next);level=storeyGroup(o.y)
+  wall(o,true,data,next,dirty)
+ }
+ flush()
+ for(const {next,dirty} of plans)for(const i of dirty)for(const mesh of next.spans[i].meshes){
+  applyReveal(mesh)
+  if(mesh.parent.userData.cutaway)cutaway(mesh,true)
+ }
+ doors([...states.values()])
+ dirtyShadows();invalidate()
+ return true
+}
+function wall(o,qa,map,plan,dirty){
+ const runs=dirty?wallRuns.get(o.id):[]
+ wallRuns.set(o.id,runs)
  let at=0
  o.points.forEach((p,i)=>{
  const q=o.points[i+1]||(o.closed&&o.points[0]);if(!q)return
  const {L,line:piece,r}=segment(p,q,o.y);if(!L)return
+ if(dirty&&!dirty.has(plan.bySample[i].index)){at+=L;return}
+ edge=plan?.bySample[i]
  const H=Math.max(1,o.rise??10)
  const spans=wallSections(map,p,q,o.y+H/2)
  const pair=t=>spans.find(s=>s.to>=t)?.sides??null
- runs.push({p,q,L,pair})
+ runs[i]={p,q,L,pair}
  function line(color,t,h,w,...rest){
   for(let j=0;j<spans.length;j++){
    const s=spans[j]
@@ -452,11 +566,11 @@ function wall(o,qa,map){
    shape.lineTo(half,H)
    const g=new T.ExtrudeGeometry(shape,{depth:1,bevelEnabled:false})
    g.translate(0,0,-.5)
-   const arch=new T.Mesh(g,new T.MeshStandardMaterial({color:plaster}))
+   const arch=new T.Mesh(g,edge?sectionMaterial('arch',{color:plaster}):new T.MeshStandardMaterial({color:plaster}))
    arch.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
    arch.rotation.y=r
    arch.castShadow=arch.receiveShadow=arch.userData.arch=true
-   trackPartition(arch);sides=null
+   trackEdge(arch,edge);trackPartition(arch);sides=null
    levels[level].add(arch)
  }
  if(op.window){
@@ -465,7 +579,7 @@ function wall(o,qa,map){
 
  }
  }
- run(last,L);at+=L
+ run(last,L);at+=L;edge=null
  })
 }
 // Wall fixtures use the saved mount origin. Cutaways hide the fitting but
@@ -500,8 +614,9 @@ function prop(f,map){
  const dark=0x482920,oak=f.tint??0x875034,gold=0xe5ac52
  if(['Round pillar','Square pillar'].includes(f.asset)){
   const column=f.asset==='Round pillar'?cyl:box,h=f.height??10*s
-  column(oak,x,y+h/2,z,1.55*s,h,1.55*s,r)
-  for(const lift of [.2*s,h-.2*s])column(dark,x,y+lift,z,2*s,.4*s,2*s,r)
+  const cap=Math.min(.4*s,h*.25)
+  column(oak,x,y+h/2,z,1.55*s,h-2*cap,1.55*s,r)
+  for(const lift of [cap/2,h-cap/2])column(dark,x,y+lift,z,2*s,cap,2*s,r)
   return
  }
  if(f.asset==='Light'){
@@ -531,8 +646,8 @@ function prop(f,map){
      part(oak,0,3.16,-.7,w,.68,.22)
    }
  }else if(f.asset==='Bed'){
-   part(dark,0,.55,0,4,1.1,7)
-   part(0x35535b,0,1.38,0,3.82,.55,6.8)
+   part(dark,0,.55,.1,4,1.1,6.8)
+   part(0x35535b,0,1.38,.1,3.82,.55,6.8)
    part(oak,0,1.25,-3.4,4,2.5,.2)
    part(0xf5ddbb,0,1.81,-2.45,3,.32,1.25)
  }else if(f.asset==='Chest'){
@@ -543,7 +658,7 @@ function prop(f,map){
  }else if(f.asset==='Shelf'){
    for(const i of [-1,1])part(dark,i*1.9,3,0,.2,6,1.4)
    part(dark,0,3,-.63,3.6,6,.14)
-   for(let i=0;i<5;i++)part(oak,0,.1+i*1.45,0,3.6,.2,1.4)
+   for(let i=0;i<5;i++)part(oak,0,.1+i*1.45,.07,3.6,.2,1.26)
  }
 }
 let home,focus,ground
@@ -570,7 +685,10 @@ export function setLimit(limit){
  invalidate()
 }
 let landscapeGrid
-export function refreshDraft(map,retain=true){
+export function refreshDraft(map,retain=true,editing=false){
+  for(const m of sectionMaterials.values())m.dispose()
+  sectionMaterials.clear()
+  draftWalls=editing?new Map():null
   ghost(null)
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled
   for(const group of levels){
@@ -611,7 +729,11 @@ function assemble(a,qa){
   slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
   groundBatch=false
  }
- if(o.kind==='Wall')wall(o,qa||a.native,a)
+ if(o.kind==='Wall'){
+  const plan=draftWalls&&!previewGroup?spansFor(o):null
+  if(plan)draftWalls.set(o.id,plan)
+  wall(o,qa||a.native,a,plan)
+ }
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
    sides=inside(a,t.x,t.y-.05,t.z)
    box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
@@ -638,7 +760,7 @@ function assemble(a,qa){
      const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
      level=storeyGroup(base)
      let best=Infinity
-     for(const {p,q,L,pair} of wallRuns.get(f.host)??[]){
+     for(const {p,q,L,pair} of wallRuns.get(f.host)?.filter(Boolean)??[]){
       const u=(q.x-p.x)/L,v=(q.y-p.y)/L
       const x=f.mount.center.x-p.x,z=f.mount.center.z-p.y
       const t=Math.max(0,Math.min(L,x*u+z*v))
@@ -897,12 +1019,13 @@ export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(dr
 export function render(){
  const before=performance.now()
  if(tickRooms(before))again=true
- animateFlights(before);settleTurns(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling();reprojectDoor()
+ animateFlights(before);settleTurns(before);revealPawns(before);stepCamera();controls.update();ceiling();reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  uploadFog(renderer)
  projectAreas(renderer,scene)
  const restore=prepareBuffer()
+ updateReveal()
  renderer.render(scene,cam);displayFrames++
  const done=painted;painted=null;done?.()
  // Animate only the newly rendered live canvas. No saved scene pixels,
@@ -1184,7 +1307,6 @@ export function outline(id,color){
  }
 }
 
-const mini=new T.Vector4(0,0,0,0)
 let observed,following
 const keys=new Set()
 let stamp=0,yawSpeed=0
@@ -1193,7 +1315,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
@@ -1239,12 +1361,62 @@ function stepCamera(){
  cam.position.add(controls.target)
  again=true
 }
+// Crop a depth-only pass to the actual miniature, excluding the selection
+// ring and HUD. Use the main viewport's pixel lattice at every render scale.
+const silhouette=new T.Scene()
+silhouette.matrixWorldAutoUpdate=false
+const solid=new T.MeshBasicMaterial({colorWrite:false})
+const miniDepth={value:null},miniRect=new T.Vector4()
+const bounds=new T.Box3(),projection=new T.Matrix4()
+let maskTarget
+function clearReveal(){
+ maskTarget?.dispose()
+ maskTarget=null;miniDepth.value=null;miniRect.z=0
+}
 function updateReveal(){
+ miniRect.z=0;miniDepth.value=null
  const p=pawns.get(observed)
- if(!p?.visible){mini.w=0;return}
- const c=p.position.clone()
- c.y+=p.userData.height/2
- mini.set(c.x,c.y,c.z,Math.max(6,c.distanceTo(cam.position)*.085))
+ if(!p?.visible||!p.parent||p.children[0].material.opacity<=0)return
+ cam.updateMatrixWorld()
+ p.updateMatrixWorld(true)
+ bounds.makeEmpty()
+ const parts=silhouette.children
+ for(const [i,part] of p.children.entries()){
+  if(!part.visible||i>=3&&!part.userData.figure)continue
+  parts.push(part)
+  bounds.expandByObject(part)
+ }
+ if(!parts.length)return
+ const w=canvas.width,h=canvas.height
+ projection.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
+ if(bounds.distanceToPoint(cam.position)<cam.near)bounds.setFromCenterAndSize(new V(),new V(2,2,2))
+ else bounds.applyMatrix4(projection)
+ const x=Math.max(0,Math.floor((bounds.min.x+1)*w/2)-2)
+ const y=Math.max(0,Math.floor((bounds.min.y+1)*h/2)-2)
+ const width=Math.min(w,Math.ceil((bounds.max.x+1)*w/2)+2)-x
+ const height=Math.min(h,Math.ceil((bounds.max.y+1)*h/2)+2)-y
+ const prior=renderer.getRenderTarget(),shadows=renderer.shadowMap.enabled
+ try{
+  if(!(width>0&&height>0))return
+  if(!maskTarget||width>maskTarget.width||height>maskTarget.height){
+   const rw=Math.ceil(Math.max(width,maskTarget?.width??0)/128)*128
+   const rh=Math.ceil(Math.max(height,maskTarget?.height??0)/128)*128
+   clearReveal()
+   maskTarget=new T.WebGLRenderTarget(rw,rh,{format:T.RedFormat,depthTexture:new T.DepthTexture(rw,rh)})
+  }
+  maskTarget.viewport.set(-x,-y,w,h)
+  // Respect cutout textures and sidedness on imported figures.
+  silhouette.overrideMaterial=p.children[2].visible?solid:null
+  renderer.shadowMap.enabled=false
+  renderer.setRenderTarget(maskTarget)
+  renderer.render(silhouette,cam)
+  miniDepth.value=maskTarget.depthTexture
+  miniRect.set(x,y,width,height)
+ }finally{
+  parts.length=0
+  renderer.setRenderTarget(prior)
+  renderer.shadowMap.enabled=shadows
+ }
 }
 function applyReveal(mesh){
   if(mesh.isMesh)blocker(mesh)
@@ -1256,20 +1428,16 @@ function applyReveal(mesh){
   mat.onBeforeCompile=shader=>{
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
-   shader.uniforms.karsMini={value:mini}
-   shader.fragmentShader='uniform vec4 karsMini;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
+   shader.uniforms.karsMini={value:miniRect}
+   shader.uniforms.karsDepth=miniDepth
+   shader.fragmentShader='uniform vec4 karsMini;\nuniform highp sampler2D karsDepth;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
     #include <clipping_planes_fragment>
-    if(karsMini.w>0.0){
-     vec3 ray=-vViewPosition;
-     vec3 aim=(viewMatrix*vec4(karsMini.xyz,1.0)).xyz;
-     float depth=dot(aim,ray)/max(dot(ray,ray),.0001);
-     vec3 worldRay=ray*mat3(viewMatrix);
-     vec3 target=karsMini.xyz-cameraPosition;
-     if(depth>1.0&&dot(target.xz,target.xz-worldRay.xz)>0.0&&cameraPosition.y+worldRay.y>karsMini.y-2.3){
-      float radius=length(aim-ray*depth)/karsMini.w;
-      float alpha=smoothstep(.52,1.,radius);
+    vec2 pixel=gl_FragCoord.xy-karsMini.xy;
+    if(all(greaterThanEqual(pixel,vec2(0.)))&&all(lessThan(pixel,karsMini.zw))){
+     float bodyDepth=texelFetch(karsDepth,ivec2(pixel),0).r;
+     if(bodyDepth<1.&&gl_FragCoord.z<bodyDepth){
       float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
-      if(alpha<1.&&alpha<=dither)discard;
+      if(dither>.08)discard;
      }
     }`)
   }

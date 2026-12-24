@@ -1,3 +1,4 @@
+import {applyDoors} from './door-state.mjs'
 export const id='kars-3d-support',version=1
 export const slots=Object.freeze(['wood','plaster','glass','metal','fabric','light'])
 const assets=new Map()
@@ -45,7 +46,7 @@ export function snapshot(scene){
  if(!data)return null
  const errors=validate(data)
  if(errors.length)throw Error(errors.join(', '))
- return structuredClone(data)
+ return applyDoors(scene,structuredClone(data))
 }
 const publishing=new WeakSet()
 export async function publish(scene,data,expected,size){

@@ -90,6 +90,17 @@ export function lit(map,p){
 }
 export function detectedByUser(t){return !detected||detected.has(t.id)}
 let discoveryEnabled
+export function exploredPair(map,pair){
+ if(!pair||pending||!last||game.users.activeGM||game.user.isGM)return false
+ const sc=canvas.scene,uid=game.user.id,settings=sc.getFlag(id,'exploration')?.[uid]??{}
+ const memory=game.user.getFlag(id,'rooms.'+sc.id)
+ return pair.every(group=>{
+  if(!states.get(group)||settings.policy?.[group]==='hide')return false
+  if(settings.policy?.[group]==='reveal')return true
+  return memory?.rooms?.includes(group)&&(memory.generation??null)===(sc.getFlag(id,'fogGeneration')??null)&&
+   (memory.epoch??null)===(settings.epoch??null)&&(memory.reset?.[group]??null)===(settings.reset?.[group]??null)
+ })
+}
 export function lockedGroups(map){
  return game.user.isGM||game.users.activeGM?[]:[...new Set((map.rooms??[]).filter(r=>!r.orphan&&!states.get(r.group)).map(r=>r.group))]
 }
@@ -138,13 +149,13 @@ export function vision({map,v,native,body,clear,refresh,changed}){
  }
  if(!own.length){
   for(const t of [...game.user.targets])t.setTarget(false,{releaseOthers:false})
-  const key=JSON.stringify([audienceKey,map.revision,generation,settings])
+  const key=JSON.stringify([audienceKey,map.revision,map.doors.map(d=>d.open),generation,settings])
   if(last===key)return
   return apply(key,new Map(),{records:new Map(),discoveries:new Map(),history:new Map()})
  }
  const bodies=new Map(all.map(t=>[t.id,sample(t,body,refresh)]))
  const counts=new Map(all.map(t=>[t.id,checkpoints.get(t.id).count]))
- const key=JSON.stringify([scene.id,generation,map.revision,all.map(t=>[t.id,t.isOwner,t.controlled,bodies.get(t.id),counts.get(t.id),checkpoints.get(t.id).serial]),settings])
+ const key=JSON.stringify([scene.id,generation,map.revision,map.doors.map(d=>d.open),all.map(t=>[t.id,t.isOwner,t.controlled,bodies.get(t.id),counts.get(t.id),checkpoints.get(t.id).serial]),settings])
  if(last===key&&!pending)return
  runner??=scheduler(refresh)
 
