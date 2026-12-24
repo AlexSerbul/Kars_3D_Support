@@ -51,7 +51,6 @@ function draw(time){
 controls.addEventListener('change',motion)
 export function motion(animate=true){
  invalidate()
- if(full)return
  if(animate)continuous=true
  if(!moving){moving=true;resize()}
  clearTimeout(settle)
@@ -59,7 +58,7 @@ export function motion(animate=true){
 }
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',()=>{geometryChanged();invalidate()})
-let full=false;export function toggleScale(){full=!full;resize();return full}
+export function toggleScale(){return game.settings.set('kars-3d-support','adaptive',!setting('adaptive',true))}
 // Resizing a WebGL drawing buffer clears it immediately. Never clear the
 // last painted frame from a timer, an input handler or an asynchronous sync.
 // Collapse quality and viewport changes into the next real draw.
@@ -73,7 +72,8 @@ function resize(){
 }
 function prepareBuffer(){
  if(!bufferDirty)return
- const ratio=full?1:setting('resolution',100)/100*Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight)))
+ const budget=setting('adaptive',true)?Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight))):1
+ const ratio=setting('resolution',100)/100*budget
  if(renderer.getPixelRatio()!==ratio||canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))
   renderer.setDrawingBufferSize(innerWidth,innerHeight,ratio)
  bufferDirty=false
@@ -1083,7 +1083,7 @@ export function focusAt(p){
  const d=new V(p.x,p.y,-p.z).sub(controls.target)
  controls.target.add(d);cam.position.add(d);controls.update();invalidate()
 }
-export function quality(){full=false;resize();renderer.shadowMap.enabled=setting('shadows',true);dirtyShadows();invalidate()}
+export function quality(){resize();renderer.shadowMap.enabled=setting('shadows',true);dirtyShadows();invalidate()}
 export function report(){
  const avg=xs=>xs.reduce((a,b)=>a+b,0)/Math.max(1,xs.length)
  return {samples:intervals.length,fps:intervals.length?1000/avg(intervals):null,frameMs:avg(intervals),

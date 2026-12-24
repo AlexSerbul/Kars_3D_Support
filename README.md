@@ -40,7 +40,7 @@ https://github.com/AlexSerbul/Kars_3D_Support/releases/latest/download/module.js
 | Ctrl+Shift+Z | Retarget occupants of a committed area or remove one |
 | Ctrl+Shift+J | Export local performance counters |
 | Ctrl+Shift+3 | Toggle native 2D and 3D |
-| Ctrl+Shift+U, Ctrl+Shift+R, Ctrl+Shift+B | Cycle floors, toggle roofs, change resolution |
+| Ctrl+Shift+U, Ctrl+Shift+R, Ctrl+Shift+B | Cycle floors, toggle roofs, toggle adaptive resolution |
 
 Rebind shortcuts in Configure Controls if the browser reserves one. For narrow stairs use O and zoom in. Switch to the balcony view before choosing a destination on the upper floor. Turn O off to restore perspective.
 
@@ -122,7 +122,7 @@ Under Configure Settings, adjust **3D fog softness (ft)** for this browser. The 
 
 ### Changes in 0.2.5
 - On a supported 3D board, clean up a pending native status-text scroll when changing scenes. The module uses Foundry’s animation API during canvas teardown. It leaves the core installation and scrolling preference unchanged.
-- Balanced rendering reduces the 3D pixel count during camera movement and restores detail at rest. Ctrl+Shift+B toggles full resolution. Native sheets, token labels and route text keep their normal resolution.
+- **3D resolution (%)** sets your scale from 40 to 100, default 100. **Adaptive 3D resolution** defaults on. At 16:9, it caps the 3D buffer at 1920 × 1080 at rest and about 1066 × 600 in motion before applying your scale. Turn it off to use the chosen percentage of the viewport throughout. At 2560 × 1440, 100% gives the full viewport and 75% gives 1920 × 1080. Ctrl+Shift+B toggles the adaptive setting for this client. Native sheets, token labels and route text keep their normal resolution.
 - Prefer stairs with Shift when the linked upper floor or a neighboring step intercepts a click. Ordinary clicks still work for selecting that floor. Use O to separate tightly overlapping projections.
 - Render profiled cliff cells and validate a roof opening across trimmed panels using the original roof outline. See API.md for editor details.
 

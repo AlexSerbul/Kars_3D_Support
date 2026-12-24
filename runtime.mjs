@@ -315,6 +315,7 @@ Hooks.once('init',()=>{
   ['distance','3D draw distance (ft)',900,{min:160,max:1500,step:20}],
   ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
  ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
+ game.settings.register(id,'adaptive',{name:'Adaptive 3D resolution',hint:'Limit the 3D buffer before applying 3D resolution (%). At 16:9 the limits are 1920 × 1080 at rest and about 1066 × 600 in motion. Turn off to use the selected percentage of the viewport at all times.',scope:'client',type:Boolean,default:true,config:true,onChange:()=>v?.quality()})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
  game.settings.register(id,'skipBoard',{name:'Skip covered 2D drawing in 3D',scope:'client',type:Boolean,default:true,config:true,onChange:()=>{if(visible&&!editing)coverStage()}})
@@ -376,7 +377,7 @@ Hooks.once('init',()=>{
  bind('Retarget or remove committed areas','KeyZ',()=>area.manage())
  bind('Place 3D area','KeyA',()=>area.begin())
  bind('Toggle roof','KeyR',()=>v.toggleRoof())
- bind('Toggle balanced resolution','KeyB',()=>v.toggleScale())
+ bind('Toggle adaptive 3D resolution','KeyB',()=>v.toggleScale())
 })
 Hooks.once('ready',()=>{if(!supported())return
  game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
