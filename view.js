@@ -5,7 +5,7 @@ import {roomAt} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,assetStats} from './models.mjs'
-import {tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
+import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {footprint} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
 import {makeRoof} from './roofs.js'
@@ -1090,6 +1090,7 @@ function clearClick(ray,first){
   // Door clicks use the same nearest visible solids as the scene.
   // Exclude cutaway shadow casters and the leaf's own handle.
   ray.far=first.distance-.001
+  if(opaqueFog(ray))return false
   const blockers=[]
   for(const level of levels)if(!level.userData.cutaway)level.traverseVisible(m=>{
    if(m.isMesh&&!m.userData.state&&m.parent!==first.object&&!original.has(m)&&!m.material.transparent)blockers.push(m)
@@ -1124,9 +1125,15 @@ export function pickFrame(e){
 }
 export function doorAnchor(d){
  const a=d.hinge,b=d.closed
- const [clientX,clientY]=project((a.x+b.x)/2,a.y+(d.height??8)*.5,(a.z+b.z)/2)
- if(clientX<0||clientY<0||clientX>=innerWidth||clientY>=innerHeight)return
- if(pickFrame({clientX,clientY})?.id===d.id)return [clientX,clientY]
+ // Prefer a stable anchor on the aperture. If its centre is obscured,
+ // offer only a point that the same depth-tested pointer can actually hit.
+ for(const [end,height] of [[b,.5],[b,.3],[b,.72],[d.open&&d.swung,.5]]){
+  if(!end)continue
+  const [clientX,clientY]=project((a.x+end.x)/2,a.y+(d.height??8)*height,(a.z+end.z)/2)
+  if(clientX<0||clientY<0||clientX>=innerWidth||clientY>=innerHeight)continue
+  const hit=end===b?pickFrame({clientX,clientY}):pickDoor({clientX,clientY})
+  if(hit?.id===d.id)return [clientX,clientY]
+ }
 }
 
 
@@ -1307,18 +1314,37 @@ export function diagnostics(){
 // Draft previews use the same mesh builders in a temporary, synchronous
 // assembly context. Their spatial lists never enter Play or author picking.
 let previewGroup
+// Keep only materials used by the current preview. Disposing the last
+// reference between pointer events also evicts Three's compiled program.
+let previewMaterials=new Map()
+function previewMaterial(mat,next){
+ mat.color?.lerp(new T.Color(0x71ffcc),.65)
+ mat.emissive?.setHex(0x12564a)
+ mat.transparent=true;mat.opacity=.62;mat.depthWrite=false
+ // Stock, untextured ghost materials only. Use linear colors to avoid
+ // aliasing distinct shades rounded to the same RGB by toJSON.
+ if(!mat.isMeshStandardMaterial||mat.map)return mat
+ const spec=mat.toJSON()
+ delete spec.uuid
+ const key=JSON.stringify([spec,mat.color.toArray(),mat.emissive.toArray()])
+ const retained=next.get(key)??previewMaterials.get(key)
+ if(retained&&retained!==mat)mat.dispose()
+ next.set(key,retained??mat)
+ return retained??mat
+}
 export function ghost(data,map){
+ const previous=new Set(previewMaterials.values()),next=new Map()
  if(previewGroup){
   previewGroup.removeFromParent()
   previewGroup.traverse(m=>{
    if(!m.isMesh)return
    if(m.isInstancedMesh)m.dispose()
    if(!Object.values(shapes).includes(m.geometry))m.geometry.dispose()
-   for(const mat of [m.material].flat())mat.dispose()
+   for(const mat of [m.material].flat())if(!previous.has(mat))mat.dispose()
   })
   previewGroup=null;invalidate()
  }
- if(!data)return
+ if(!data){for(const mat of previous)mat.dispose();previewMaterials.clear();return}
  const saved={levels,surfaces,treads,partitions,wallRuns,openingSides,batches,level,sides,groundBatch,partHost}
  const lights=emitters.length
  const objects=data.objects??[],fixtures=data.fixtures??[]
@@ -1341,17 +1367,17 @@ export function ghost(data,map){
   }
   for(const g of levels)for(const m of [...g.children]){
    if(m.material===glows.shade){m.dispose();continue}
-   for(const mat of [m.material].flat()){
-    mat.color?.lerp(new T.Color(0x71ffcc),.65)
-    mat.emissive?.setHex(0x12564a)
-    mat.transparent=true;mat.opacity=.62;mat.depthWrite=false
-   }
+   m.material=Array.isArray(m.material)
+    ?m.material.map(mat=>previewMaterial(mat,next))
+    :previewMaterial(m.material,next)
    m.castShadow=m.receiveShadow=false
    m.raycast=()=>{}
    previewGroup.add(m)
   }
   scene.add(previewGroup);invalidate()
  }finally{
+  for(const [key,mat] of previewMaterials)if(!next.has(key))mat.dispose()
+  previewMaterials=next
   emitters.length=lights
   ;({levels,surfaces,treads,partitions,wallRuns,openingSides,batches,level,sides,groundBatch,partHost}=saved)
  }

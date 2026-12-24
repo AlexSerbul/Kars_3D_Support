@@ -105,9 +105,9 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   v.invalidate()
  }
 
- function cancel(){
+ function cancel(keepDoor=false){
   if(journey){interrupt();return}
-  dismiss()
+  if(keepDoor!==true)dismiss()
   if(previousLimit!=null)v.setLimit(previousLimit)
   previousLimit=null
   share(null,null);altitude=mode=actor=event=null;legs=[]
@@ -510,30 +510,50 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     previousLimit=null
     v.floorAt(t.document.elevation)
    }
-   busy=false;cancel()
+   busy=false;cancel(!!ticket?.pending)
   }
  }
- function adjacent(t,d){
+ // An animated placeable can lag behind on a background GM tab.
+ // Door authority uses only the server-applied TokenDocument coordinates.
+ // Animated sight and discovery continue to consume played positions.
+ function committed(t){
+  const doc=t.document,{x,y,elevation}=doc._source
+  const center=doc.getCenterPoint({x,y,elevation,width:doc.width,height:doc.height,shape:doc.shape})
+  return {...body(t),...basis().fromBoard(center.x,center.y,elevation)}
+ }
+ function adjacent(t,d,p){
   if(!t||t.document.hidden||!d)return false
-  const p=body(t),a=d.hinge,b=d.closed
-  if(p.y>=a.y+d.height||p.y+p.height<=a.y||pointGap(p,a,b)>p.radius+5)return false
-  return reachableHandle(p,d)
+  return reachableHandle(p??body(t),d)
  }
  function reachableHandle(p,d){
-  const a=d.hinge,b=d.closed,dx=b.x-a.x,dz=b.z-a.z
-  const k=Math.min(.85,Math.max(.15,((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz||1)))
-  const x=a.x+dx*k,z=a.z+dz*k,dist=Math.hypot(p.x-x,p.z-z)
-  if(dist<.8)return true
-  const y=Math.min(a.y+d.height*.5,p.y+p.height*.5)
-  return geo.clear({...p,y},{x:x+(p.x-x)*.75/dist,y,z:z+(p.z-z)*.75/dist})
+  const a=d.hinge
+  if(p.y>=a.y+d.height||p.y+p.height<=a.y)return false
+  // A swung leaf and the clear threshold are both usable, from either side.
+  for(const b of d.open?[d.closed,d.swung]:[d.closed]){
+   if(!b||pointGap(p,a,b)>p.radius+5)continue
+   const dx=b.x-a.x,dz=b.z-a.z
+   const k=Math.min(.9,Math.max(.1,((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz||1)))
+   const x=a.x+dx*k,z=a.z+dz*k,dist=Math.hypot(p.x-x,p.z-z)
+   const y=Math.min(a.y+d.height*.5,p.y+p.height*.5)
+   const offset=d.open?0:Math.min(.75,dist)
+   if(geo.clear({...p,y},{x:x+(p.x-x)*offset/(dist||1),y,z:z+(p.z-z)*offset/(dist||1)}))return true
+  }
+  return false
  }
+ function blocksClose(p,d){
+  return d.open&&p.y<d.hinge.y+d.height&&p.y+p.height>d.hinge.y&&pointGap(p,d.hinge,d.closed)<p.radius-.001
+ }
+
  Hooks.on('updateToken',(doc,changes,options,userId)=>{
   if(!changes.flags?.[id]?.doorRequest?.nonce)return
   const request=doc.getFlag(id,'doorRequest')
-  if(!request||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
+  if(!request||request.nonce!==changes.flags[id].doorRequest.nonce||!canvas.ready||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
   const user=game.users.get(userId)
   const leaf=map.doors.find(d=>d.id===request.door)
-  if(!leaf||leaf.locked||request.open!==!leaf.open||root.dataset.editing||!user||!doc.object||concealed(map,leaf,[body(doc.object)],userId)||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
+  if(!leaf||leaf.locked||request.open!==!leaf.open||root.dataset.editing||!user?.active||!doc.object||
+    !doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER'))return
+  const p=committed(doc.object)
+  if(concealed(map,leaf,[p],userId)||!adjacent(doc.object,leaf,p))return
   door(leaf)
  })
  // Only Play owns these controls. Never forward a pointer through a disabled icon.
@@ -545,17 +565,17 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  const [toggle,lock,pickLock]=panel.children
  // The mounted view survives scene teardown. Dismiss its ticket while retaining the controls.
  const capture={capture:true}
- let ticket,leaveTimer
+ let ticket,leaveTimer,press
  function dismiss(){
   clearTimeout(leaveTimer)
   if(!ticket)return
-  ticket=null
+  ticket=press=null
   panel.hidden=true
   v.highlightDoor?.(null)
  }
  function leave(){clearTimeout(leaveTimer);leaveTimer=setTimeout(dismiss,220)}
  function eligible(d,t){
-  if(!d||active()||!doorPlay()||root.hidden||root.dataset.editing||!canvas.ready||!game.socket.connected)return false
+  if(!d||mode||busy&&!ticket?.pending||!doorPlay()||root.hidden||root.dataset.editing||!canvas.ready||!game.socket.connected)return false
   const user=game.user
   if(user.isGM)return true
   const a=d.hinge,b=d.closed,w=Math.hypot(b.x-a.x,b.z-a.z)
@@ -574,6 +594,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   return true
  }
  function hoverDoor(e){
+  if(active()&&ticket?.pending)return
   if(active()||!doorPlay()||!map?.doors?.length)return dismiss()
   const hit=v.pickFrame?.(e)??v.pickDoor(e)
   if(!hit||v.pick?.(e)){if(ticket)leave();return}
@@ -584,7 +605,10 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!eligible(d,token))return
   ticket={d,scene:canvas.scene,user,token,revision:map.revision}
   if(!location())return
-  const icons=CONFIG.controlIcons,locked=user.isGM&&d.locked
+  paintDoor(d,false)
+ }
+ function paintDoor(d,expanded){
+  const user=game.user,icons=CONFIG.controlIcons,locked=user.isGM&&d.locked
   const path=d.open?icons.doorOpen:locked?icons.doorLocked:user.isGM&&d.secret?icons.doorSecret:icons.doorClosed
   toggle.querySelector('img').src=foundry.utils.getRoute(path)
   toggle.setAttribute('aria-label',d.open?'Close door':'Open door')
@@ -592,7 +616,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   lock.querySelector('img').src=foundry.utils.getRoute(icons.doorLocked)
   lock.querySelector('img').hidden=!!locked
   lock.querySelector('i').hidden=!locked
-  lock.hidden=pickLock.hidden=true
+  lock.hidden=pickLock.hidden=!expanded
   panel.hidden=false
   v.highlightDoor?.(d.id)
  }
@@ -602,17 +626,21 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   panel.addEventListener(name,e=>{
    e.preventDefault();e.stopPropagation()
    if(!ticket||!toggle.contains(e.target)||!location())return
+   if(name==='pointerdown')press=ticket
    if(name==='contextmenu'){lock.hidden=pickLock.hidden=!lock.hidden;return}
    if(name!=='click'||e.button!==0)return
-   const {d,scene,revision}=ticket
-   dismiss()
+   if(ticket.pending||busy||e.detail&&press!==ticket)return
+   press=null
+   const intent=ticket,{d,scene,revision}=intent
    const live=scene.getFlag(id,'scene')
-   if(live?.revision!==revision||JSON.stringify(live.doors.find(x=>x.id===d.id))!==JSON.stringify(d))return
+   if(live?.revision!==revision||JSON.stringify(live.doors.find(x=>x.id===d.id))!==JSON.stringify(d))return dismiss()
+   intent.pending=true
    interact(d).catch(()=>ui.notifications.warn('Door request failed. Check the current scene.'))
+    .finally(()=>{intent.pending=false})
   })
  }
  window.addEventListener('keydown',e=>{
-  if(ticket&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();dismiss()}
+  if(ticket&&e.key==='Escape'){if(busy){dismiss();return}e.preventDefault();e.stopImmediatePropagation();dismiss()}
  },capture)
  window.addEventListener('pointerdown',e=>{
   if(!ticket||panel.contains(e.target))return
@@ -635,18 +663,25 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     !d.locked&&!concealed(map,d,[body(t)],user.id)
   }
   if(!permitted())return false
-  if(adjacent(t,d))return door(d)
-  if(d.open||game.combat?.started||busy||mode)return false
   const unit=body(t)
-  for(const end of approachPoints(unit,d)){
-   if(!known(end)||!geo.walk(end,end,unit.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
+  if(blocksClose(unit,d)){
+   ui.notifications.info('Step clear of the doorway before closing it.');return false
+  }
+  if(adjacent(t,d))return door(d)
+  if(game.combat?.started||busy||mode){
+   ui.notifications.info('Move within reach of the door first.');return false
+  }
+  const stops=approachPoints(unit,d)
+  if(d.open&&d.swung)stops.push(...approachPoints(unit,{...d,closed:d.swung}))
+  for(const end of stops){
+   if(blocksClose({...unit,...end},d)||!known(end)||!geo.walk(end,end,unit.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
    const path=pathTo(t,end)
    if(!path)continue
    if(!await travel({plan:[{mode:'walk',path}],t}))return false
    if(game.combat?.started||!permitted()||!adjacent(t,d))return false
    const current=scene.getFlag(id,'scene')
    const live=current?.doors.find(x=>x.id===d.id)
-   if(current?.revision!==rev||!live||live.open||live.locked)return false
+   if(current?.revision!==rev||!live||live.open!==d.open||live.locked)return false
    return door(live)
   }
   ui.notifications.info('No reachable approach to this door.')
@@ -661,10 +696,8 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    return true
   }
   const next=structuredClone(map),leaf=next.doors.find(x=>x.id===d.id)
-  const tip=leaf.closed
   if(leaf.open)for(const t of canvas.tokens.placeables.filter(t=>t.actor)){
-   const p=body(t)
-   if(p.y<leaf.hinge.y+leaf.height&&p.y+p.height>leaf.hinge.y&&pointGap(p,leaf.hinge,tip)<p.radius-.001){
+   if(blocksClose(committed(t),leaf)){
     ui.notifications.warn('Door blocked by a miniature');return false
    }
   }
@@ -686,11 +719,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   }
   if(!mode&&!t&&(e.button===2||e.button===0)){
    const hit=v.pickDoor(e)??v.pickFrame?.(e)
-   if(hit){
-    const d=map.doors.find(x=>x.id===hit.id)
-    if(e.button===0&&eligible(d,selected()))interact(d)
-    return true
-   }
+   if(hit)return true
   }
   const explore=!mode&&e.button===2&&!t&&!game.combat?.started&&selected()?.isOwner
   if(!explore&&!(mode&&e.button===0))return false
@@ -701,5 +730,15 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   }
   return true
  }
- return {transfer:()=>transferring,dispose:()=>{for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel();map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data);routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
+ return {transfer:()=>transferring,dispose:()=>{for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
+   // Retain the presentation, never a press from a prior scene revision.
+   if(ticket){
+    const d=map.doors.find(x=>x.id===ticket.d.id)
+    if(!d||ticket.scene!==canvas.scene||JSON.stringify([d.hinge,d.closed])!==JSON.stringify([ticket.d.hinge,ticket.d.closed]))dismiss()
+    else{
+     ticket={...ticket,d,revision:data.revision,pending:false}
+     if(location())paintDoor(d,!lock.hidden)
+    }
+   }
+   routes.request(map,geo.clear,"warm",{bodies:new Map(),own:[],pairs:[]})}}
 }

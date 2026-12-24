@@ -1,4 +1,4 @@
-# Kars 3D Support 0.4.13
+# Kars 3D Support 0.4.14
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
@@ -28,7 +28,7 @@ In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [late
 - The default soft fog edge remains 2.5 feet. Repeated reveals reuse edge textures and update changed floor bands. Choose zero softness for hard edges.
 - Travel updates follow animated progress. Adaptive resolution waits for a quiet interval before restoring detail. Scenes with many torches prioritize nearby dynamic lights.
 - Optional rules providers can request cover on demand and restrict identification by observer.
-- Hover over a door or its empty frame in Play to outline the visible leaf and show a round door control. Left-click to operate it. Right-click shows two inactive placeholders for locks and tools. Escape dismisses the controls.
+- Hover over a door or its empty frame in Play to outline the visible leaf and show a round door control. Only the round icon operates the door. Right-click shows two inactive placeholders for locks and tools. Escape dismisses the controls.
 
 ## Controls
 
@@ -42,7 +42,7 @@ In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [late
 | Left-click, Shift-click | Select an owned miniature, change multiple selection |
 | Hover, Alt, right-click miniature | Inspect, show all visible rings, pin your ring |
 | T, Shift+T | Target under pointer, add or remove one. T on empty ground clears targets. |
-| Left-click a door | Toggle. During exploration one selected owned token can walk to a closed door before requesting Open. Players need an owned token, an active GM viewing the same 3D scene and unpaused play. |
+| Left-click the round door icon | Open or close. During exploration one selected owned token can walk into reach before acting. Keep the threshold clear for closing. Players need an owned token, an active GM viewing the same 3D scene and unpaused play. |
 | Right-click a destination outside combat | Start walking immediately |
 | Walk or Fly in combat | Preview, then left-click to move. Ctrl-click for a waypoint, right-click to undo, Esc to cancel. Change movement type at a pin. |
 | Ctrl+Shift+A | Place a manual area with one owned caster selected |

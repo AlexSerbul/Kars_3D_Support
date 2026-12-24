@@ -30,6 +30,11 @@ export function roomFrameDrawn(before,now){
  epoch+=stall;until+=stall
  for(const item of fading.values())item.start+=stall
 }
+// Only opaque, active fog volumes block an interaction ray. The soft
+// feather at an already known doorway is visual and cannot block input.
+export function opaqueFog(ray){
+ return !!map&&volumes.children.some(m=>m.visible&&m.material[0]===capBlack&&ray.intersectObject(m,false).length>0)
+}
 export function known(p){
  return !map||(states.get(roomAt(map,p))??(map.underground?0:2))!==0
 }
@@ -94,6 +99,8 @@ export function shroud(scene,source,status=new Map(),width=2.5){
    ramp:enabled.value?makeAtlas(dx,bands*dy,true):null}
   data.value=atlas.color.texture;edge.value=atlas.ramp?.texture??null
  }
+ // Each interval uses two limits, including the last band after a scene switch.
+ limits.value[bands]=heights[bands]
  const {color,ramp,rows}=atlas
  for(let i=0;i<bands;i++){
   const y=limits.value[i]=heights[i]

@@ -317,7 +317,7 @@ async function mount(){
    refresh()
   }catch(err){console.error('Kars actor drop',err);ui.notifications.error('Foundry could not place the actor. Check permissions and the compendium entry.')}
  })
- v.onOverlay(redraw)
+ v.onOverlay(()=>{if(!editing&&visible)redraw()})
  v.surface.addEventListener('webglcontextlost',()=>{if(visible){protect(canvas.scene);stop();recovery()}})
  v.surface.addEventListener('pointerdown',e=>{down=e},true)
  v.surface.addEventListener('pointermove',e=>{if(!e.buttons){if(area.move(e))return;walk.move(e);const t=pick(e);if(hover!==t){hover=t;refresh()}v.highlight(t?.id);v.surface.style.cursor=t?'pointer':'grab'}})
@@ -351,7 +351,8 @@ async function mount(){
  window.addEventListener('blur',release)
 }
 // Keep the PIXI ticker, transforms, hooks and native animations running.
-// Skip rasterizing the covered stage only on boards without native vision.
+// Native sight needs the stage in Play. Local GM editing uses the draft
+// alone. Restore the stage before leaving Build or changing scenes.
 let coveredStage
 function restoreStage(){
  if(coveredStage&&!coveredStage.destroyed)coveredStage.renderable=true
@@ -359,8 +360,9 @@ function restoreStage(){
 }
 function coverStage(){
  const stage=canvas.stage
- if(coveredStage!==stage||canvas.scene.tokenVision||!game.settings.get(recipe.id,'skipBoard'))restoreStage()
- if(!coveredStage&&stage?.renderable&&!canvas.scene.tokenVision&&game.settings.get(recipe.id,'skipBoard')){
+ const skip=game.settings.get(recipe.id,'skipBoard')&&(!canvas.scene.tokenVision||editing&&game.user.isGM)
+ if(coveredStage!==stage||!skip)restoreStage()
+ if(!coveredStage&&stage?.renderable&&skip){
   coveredStage=stage
   stage.renderable=false
  }
@@ -478,7 +480,7 @@ Hooks.once('init',()=>{
  game.settings.register(id,'movementSpeed',{name:'Token Movement Animation Speed',hint:'Feet per second for new 3D movement. Does not change rules or action costs.',scope:'world',config:true,type:new foundry.data.fields.NumberField({nullable:false,min:5,max:100,step:5}),default:20})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
- game.settings.register(id,'skipBoard',{name:'Skip covered 2D drawing in 3D',scope:'client',type:Boolean,default:true,config:true,onChange:()=>{if(visible&&!editing)coverStage()}})
+ game.settings.register(id,'skipBoard',{name:'Skip covered 2D drawing in 3D',scope:'client',type:Boolean,default:true,config:true,onChange:()=>{if(visible)coverStage()}})
  game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>{if(on)start();else{++epoch;stop();uncover()}}})
  game.keybindings.register(id,'cancel',{
   name:'Cancel active 3D interaction',editable:[{key:'Escape'}],
@@ -595,6 +597,8 @@ const authoring={
   if(canvas.scene.id!==scene.id)throw Error('Scene changed')
   const retain=visible&&loaded?.startsWith(scene.id+':')
   stop();editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
+  for(const el of labels.values())el.hidden=true
+  coverStage()
   v.sync(new Map(),new Set())
   authoring.preview(data,retain)
   releaseAfterPaint()
