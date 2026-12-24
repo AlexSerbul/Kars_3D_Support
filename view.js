@@ -57,9 +57,24 @@ function motion(){
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',invalidate)
 let full=false;export function toggleScale(){full=!full;resize();return full}
-function resize(){controls.rotateSpeed=innerHeight*.23/360;cam.far=setting("distance",900);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();const ratio=full?1:setting("resolution",100)/100*Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight)))
- if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio)
- if(canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))renderer.setSize(innerWidth,innerHeight);invalidate()}
+// Resizing a WebGL drawing buffer clears it immediately. Never clear the
+// last painted frame from a timer, an input handler or an asynchronous sync.
+// Collapse quality and viewport changes into the next real draw.
+let bufferDirty=true
+function resize(){
+ controls.rotateSpeed=innerHeight*.23/360
+ cam.far=setting('distance',900);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()
+ canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'
+ bufferDirty=true
+ invalidate()
+}
+function prepareBuffer(){
+ if(!bufferDirty)return
+ const ratio=full?1:setting('resolution',100)/100*Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight)))
+ if(renderer.getPixelRatio()!==ratio||canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))
+  renderer.setDrawingBufferSize(innerWidth,innerHeight,ratio)
+ bufferDirty=false
+}
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 scene.add(new T.HemisphereLight(0xfff4e4,0x9593ad,1.45))
@@ -793,6 +808,7 @@ export function render(){
  const before=performance.now()
  if(tickRooms(before))again=true
  animateFlights(before);revealPawns(before);stepCamera();controls.update();updateReveal();ceiling()
+ prepareBuffer()
  renderer.render(scene,cam)
  const drawn=performance.now()
  roomFrameDrawn(before,drawn)
