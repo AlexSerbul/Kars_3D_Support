@@ -1,3 +1,5 @@
+import {roomAt} from './rooms.mjs'
+import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,assetStats} from './models.mjs'
 import {tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
@@ -183,6 +185,39 @@ const cube=new T.BoxGeometry()
 const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
 shapes.quad.rotateX(-Math.PI/2)
 let batches=new Map(),level=0,groundBatch=false
+let sides=null,wallStatus,wallKey
+const partitions=[],openingSides=new Map(),wallRuns=new Map()
+function trackPartition(mesh){
+ if(!sides)return
+ mesh.userData.sides=sides
+ if(mesh.isLight)mesh.userData.power=mesh.intensity
+ partitions.push(mesh)
+}
+function updatePartitions(status){
+ wallStatus=status
+ const key=JSON.stringify([...status??[]].filter(([,state])=>state===0).map(([id])=>id))
+ if(key===wallKey)return
+ wallKey=key
+ // Repack only on discovery changes. Omitted pieces participate in
+ // neither the color pass nor the shadow pass. Keep shared draw batches.
+ for(const mesh of partitions){
+  if(mesh.isInstancedMesh){
+   let n=0
+   for(const m of mesh.userData.parts)if(!covered(m.sides,status))mesh.setMatrixAt(n++,m)
+   mesh.count=n;mesh.instanceMatrix.needsUpdate=true
+   mesh.boundingSphere=null
+  }else{
+   const hide=covered(mesh.userData.sides,status)
+   if(mesh.isLight)mesh.intensity=hide?0:mesh.userData.power
+   else mesh.visible=!hide
+  }
+ }
+ if(partitions.length)dirtyShadows()
+}
+function inside(map,x,y,z){
+ const group=roomAt(map,{x,y,z})
+ return group?[group,group]:null
+}
 function emit(type,color,x,y,z,w,h,d,r=0){
  const k=level+'_'+type+'_'+color+'_'+groundBatch
  if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,transforms:[]})
@@ -190,6 +225,7 @@ function emit(type,color,x,y,z,w,h,d,r=0){
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
  m.scale(new V(w,h,d)).setPosition(x,y,z)
+ if(sides)m.sides=sides
  batches.get(k).transforms.push(m)
 }
 function flush(){
@@ -198,6 +234,7 @@ function flush(){
  if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  let b=new T.InstancedMesh(shapes[type],mat,transforms.length)
+ if(transforms.some(m=>m.sides)){b.userData.parts=transforms;partitions.push(b)}
  b.userData.ground=groundBatch
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
  transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
@@ -281,12 +318,27 @@ function segment(p,q,len=0){
 function crown(width,height,arch,u){
  return height-(arch?Math.min(width/2,height*.4)*(1-Math.sqrt(Math.max(0,1-u*u))):0)
 }
-function wall(o,qa){
+function wall(o,qa,map){
+ const runs=[];wallRuns.set(o.id,runs)
  let at=0
  o.points.forEach((p,i)=>{
  const q=o.points[i+1]||(o.closed&&o.points[0]);if(!q)return
- const {L,line,r}=segment(p,q,o.y);if(!L)return
+ const {L,line:piece,r}=segment(p,q,o.y);if(!L)return
  const H=Math.max(1,o.rise??10)
+ const spans=wallSections(map,p,q,o.y+H/2)
+ const pair=t=>spans.find(s=>s.to>=t)?.sides??null
+ runs.push({p,q,L,pair})
+ function line(color,t,h,w,...rest){
+  for(let j=0;j<spans.length;j++){
+   const s=spans[j]
+   const lo=j===0?t-w/2:Math.max(t-w/2,s.from)
+   const hi=j===spans.length-1?t+w/2:Math.min(t+w/2,s.to)
+   if(hi<=lo)continue
+   sides=s.sides
+   piece(color,(lo+hi)/2,h,hi-lo,...rest)
+  }
+  sides=null
+ }
  let last=0
  function run(a,b){
  if(b<=a)return
@@ -308,6 +360,7 @@ function wall(o,qa){
  }
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
  const t=op.distance-at;run(last,t-op.width/2);last=t+op.width/2
+ openingSides.set(op.id,pair(t))
  const sill=op.window?Math.min(3,H):0
  const head=Math.min(H,sill+(op.height??(op.window?4:8)))
  const plaster=qa?0x897e70:0xd6bb90
@@ -323,6 +376,7 @@ function wall(o,qa){
      if(op.window)line(trim,t+(u+v)/2,.18,v-u,1.12,sill-.09)
    }
  }else{
+   sides=pair(t)
    const shape=new T.Shape()
    shape.moveTo(-half,H)
    const orientation=new T.Quaternion().setFromAxisAngle(new V(0,1,0),r)
@@ -343,6 +397,7 @@ function wall(o,qa){
    arch.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
    arch.rotation.y=r
    arch.castShadow=arch.receiveShadow=arch.userData.arch=true
+   trackPartition(arch);sides=null
    levels[level].add(arch)
  }
  if(op.window){
@@ -378,7 +433,7 @@ function prop(f){
  }
  if(f.asset==='Light'){
    const lamp=new T.PointLight(f.color??0xffbb77,f.power??50,f.range??30,2)
-   lamp.position.set(x,y,z);lamps.add(lamp);return
+   lamp.position.set(x,y,z);trackPartition(lamp);lamps.add(lamp);return
  }
  if(f.asset==='Torch'){
    part(dark,0,0,.08,.46,.72,.16)
@@ -387,7 +442,7 @@ function prop(f){
    part(gold,0,1.1,.58,.42,.5,.42)
    const lamp=new T.PointLight(new T.Color(1,.48,.14),42,40,2)
    lamp.position.set(x-.58*s*Math.sin(r),y+1.37*s,z-.58*s*Math.cos(r))
-   lamps.add(lamp)
+   trackPartition(lamp);lamps.add(lamp)
    const p=lamp.position
    emit('ember',0xffc75c,p.x,p.y+.16*s,p.z,.24*s,.36*s,.24*s,r)
    return
@@ -455,6 +510,7 @@ export function refreshDraft(map,retain=true){
   if(hasRoof)roof(!retain||showRoof)
 }
 export function build(a,qa,retainCamera=false){
+ partitions.length=0;openingSides.clear();wallRuns.clear();sides=null;wallKey=wallStatus=undefined
  upperY=Math.min(...a.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
  lamps.clear()
  lightBounds(a)
@@ -514,8 +570,11 @@ export function build(a,qa,retainCamera=false){
   slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
   groundBatch=false
  }
- if(o.kind==='Wall')wall(o,qa||a.native)
- if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1;box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
+ if(o.kind==='Wall')wall(o,qa||a.native,a)
+ if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
+   sides=inside(a,t.x,t.y-.05,t.z)
+   box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
+   sides=null
    treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
  }
@@ -530,12 +589,23 @@ export function build(a,qa,retainCamera=false){
        const axis=v.sub(u).normalize(),ref=Math.abs(axis.y)>.99?new V(0,0,1):new V(0,1,0)
        const lateral=ref.cross(axis).normalize()
        const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(axis,lateral,axis.clone().cross(lateral)))
+       sides=inside(a,mid.x,base+.05,-mid.z)
        box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation)
+       sides=null
      }
    }else if(f.mount){
      const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
      level=base>5?1:0
-     prop(f)
+     let best=Infinity
+     for(const {p,q,L,pair} of wallRuns.get(f.host)??[]){
+      const u=(q.x-p.x)/L,v=(q.y-p.y)/L
+      const x=f.mount.center.x-p.x,z=f.mount.center.z-p.y
+      const t=Math.max(0,Math.min(L,x*u+z*v))
+      const d=Math.hypot(x-t*u,z-t*v)
+      if(d<best){best=d;sides=pair(t)}
+     }
+     if(!wallRuns.has(f.host)){const {x,y,z}=f.mount.center;sides=inside(a,x,y+.05,z)}
+     prop(f);sides=null
    }
  }
  roofParts(a.objects)
@@ -549,6 +619,7 @@ export function updateFog(){
  maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
 }
 export function exploration(source,states){
+ updatePartitions(source?states:null)
  shroud(scene,source,states,setting('fogSoftness',2.5))
  maskFloor(!levels[1].userData.cutaway,upperY);invalidate()
 }
@@ -754,6 +825,8 @@ export function doors(states){
       leaf.traverse(applyReveal)
       levels[a.y>5?1:0].add(leaf)
       if(leaf.parent.userData.cutaway)cutaway(leaf,true)
+      sides=openingSides.get(state.opening);trackPartition(leaf);sides=null
+      leaf.visible=!covered(leaf.userData.sides,wallStatus)
       leaves.set(id,leaf)
     }
     if(leaf.userData.state?.open!==state.open)dirtyShadows()
@@ -766,7 +839,7 @@ export function doors(states){
 export function pickDoor(e){
   const ray=new T.Raycaster()
   ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
-  const hits=ray.intersectObjects([...leaves.values()].filter(m=>!m.parent.userData.cutaway),false)
+  const hits=ray.intersectObjects([...leaves.values()].filter(m=>m.visible&&!m.parent.userData.cutaway),false)
   return hits[0]?.object.userData.state
 }
 

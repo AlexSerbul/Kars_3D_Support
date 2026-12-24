@@ -180,3 +180,25 @@ assert.equal(segments.attributes.position.getX(6),2)
 assert.equal(segments.attributes.other.getX(6),3)
 ribbon.geometry.dispose();ribbon.material.dispose();segments.dispose()
 console.log('PASS depth-tested connected paths and independent outline segments')
+
+const {wallSections,covered}=await import('./partitions.mjs')
+{
+ const pt=(x,y)=>({x,y})
+ const rect=(group,l,t,r,b,y=0)=>({group,y,top:y+10,points:[pt(l,t),pt(r,t),pt(r,b),pt(l,b)]})
+ const house={rooms:[rect('hall',0,0,20,10),rect('left',0,10,8,20),rect('right',8,10,20,20),rect('upper',0,0,20,20,10)]}
+ const spans=wallSections(house,pt(0,10),pt(20,10),5)
+ assert.deepEqual(spans.map(s=>[s.from,s.to]),[[0,8],[8,20]])
+ const state=new Map([['hall',0],['left',0],['right',2],['upper',0]])
+ assert.equal(covered(spans[0].sides,state),true)
+ assert.equal(covered(spans[1].sides,state),false)
+ assert.equal(covered(spans[0].sides,null),false)
+ assert.equal(covered(wallSections(house,pt(0,0),pt(20,0),5)[0].sides,state),false)
+ state.set('hall',1)
+ assert.equal(covered(spans[0].sides,state),false)
+ assert.equal(covered(wallSections(house,pt(0,10),pt(20,10),15)[0].sides,state),true)
+ state.set('hall',0)
+ const rotated={rooms:house.rooms.map(r=>({...r,points:r.points.map(({x,y})=>pt(x-y,x+y))}))}
+ const diagonal=wallSections(rotated,pt(10,30),pt(-10,10),5)
+ assert.deepEqual(diagonal.map(s=>covered(s.sides,state)),[false,true])
+}
+console.log('PASS shared, exterior, remembered, stacked and diagonal wall sections')

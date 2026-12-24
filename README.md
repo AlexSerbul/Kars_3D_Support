@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Preview runtime 0.3.2 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
+Preview runtime 0.3.3 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
 
 Foundry manifest URL
 
@@ -78,6 +78,10 @@ For a model use a self-contained GLB 2.0 up to 32 MiB, for example assets/figure
 The ruler shows horizontal, vertical and direct distances. Range uses creature volumes. Walk cost estimates a path around terrain using the first token's dimensions or Medium for a point. It excludes other creatures. The movement planner checks actual blockers. Committed areas remain at their placed coordinates on the source token's flags. Select current occupants with Ctrl+Shift+Z. The owner or GM can remove an area there. Deleting its source removes the area.
 
 Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configure Settings. Reload after changing antialiasing. Ctrl+Shift+J exports active frame intervals, render time, heap where available, geometry, asset and query counts. It excludes user, scene and token data.
+
+### Changes in 0.3.3
+
+Walls between two undiscovered rooms stay under the shroud. The renderer omits their trim, door leaves, mounted torches and shadows too. A known side restores that section. Remembered rooms retain their boundaries until exploration is reset. Exterior walls remain visible. This requires published room volumes. The editor API, collision and visibility rules are unchanged.
 
 ### Changes in 0.3.2
 
