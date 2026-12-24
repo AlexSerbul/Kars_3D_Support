@@ -1,6 +1,6 @@
 import {leavesOnly} from './queries.mjs'
 import {tools} from './tools.mjs'
-import {movement,stats,cached,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
+import {nativeFog,movement,stats,cached,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
@@ -392,6 +392,7 @@ Hooks.once('init',()=>{
  bind('Toggle adaptive 3D resolution','KeyB',()=>v.toggleScale())
 })
 Hooks.once('ready',()=>{if(!supported())return
+ nativeFog()
  game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,performance:()=>({...v?.report(),queries:stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
  if(sceneOK()&&!visible)start()
 })
@@ -422,6 +423,7 @@ for(const name of ['refreshToken','createToken','deleteToken','updateToken','con
 Hooks.on('updateScene',(scene,changes)=>{
  if(visible&&!editing&&scene.id===canvas.scene?.id&&'tokenVision' in changes)coverStage()
  if(scene.id!==canvas.scene?.id||!changes.flags?.[recipe.id])return
+ if('fogGeneration' in changes.flags[recipe.id])resetVision()
  if(!sceneOK()){stop()}
  else if(visible||!loaded)start()
 })

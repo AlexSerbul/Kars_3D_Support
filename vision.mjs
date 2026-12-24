@@ -7,6 +7,28 @@ let asPlayer=false,runner,records
 export function stats(){return {...runner?.stats}}
 export function cached(a,b){return records?.get(a.id+':'+b.id)}
 export function previewVision(){if(game.user.isGM){asPlayer=!asPlayer;resetVision();ui.notifications.info(asPlayer?'Previewing selected token vision':'GM view')}}
+// Foundry emits this acknowledgement only after the native dialog is
+// confirmed. One GM invalidates the scene, including disconnected users.
+// A unique generation defeats delayed user writes and clock skew.
+export function nativeFog(){
+ let queue=Promise.resolve()
+ game.socket.on('resetFog',({sceneId}={})=>{
+  if(!game.user.isGM||game.users.activeGM?.id!==game.user.id)return
+  queue=queue.then(async()=>{
+   const scene=game.scenes.get(sceneId)
+   if(scene?.getFlag(id,'scene')?.version!==1)return
+   const key='rooms.'+sceneId
+   const forgotten=game.users.filter(u=>u.getFlag(id,key)!=null).map(u=>({
+    _id:u.id,['flags.'+id+'.'+key]:new foundry.data.operators.ForcedDeletion()
+   }))
+   try{
+    if(forgotten.length)await User.updateDocuments(forgotten)
+   }finally{
+    await scene.setFlag(id,'fogGeneration',foundry.utils.randomID())
+   }
+  }).catch(err=>{console.error('Kars 3D fog reset',err);ui.notifications.warn('Could not complete the 3D fog reset. Check room exploration.')})
+ })
+}
 const saves=new Map()
 function persist(user,store,next){
  const state=saves.get(store)??{}
@@ -66,10 +88,11 @@ export function vision({map,v,native,body,clear,refresh}){
  const all=canvas.tokens.placeables.filter(t=>native(t)&&(!asPlayer||!t.document.hidden)),own=all.filter(t=>asPlayer?t.controlled:t.isOwner)
  const selection=own.filter(t=>t.controlled)
  const observers=selection.length?selection:own
- const settings=scene.getFlag(id,'exploration')?.[uid]??{}
+ const rules=scene.getFlag(id,'exploration')??{},settings=rules[uid]??{}
+ const generation=scene.getFlag(id,'fogGeneration')??null
  const bodies=new Map(all.map(t=>[t.id,sample(t,body,refresh)]))
  const counts=new Map(all.map(t=>[t.id,checkpoints.get(t.id).count]))
- const key=JSON.stringify([scene.id,map.revision,all.map(t=>[t.id,t.isOwner,t.controlled,bodies.get(t.id),counts.get(t.id),checkpoints.get(t.id).serial]),settings])
+ const key=JSON.stringify([scene.id,generation,map.revision,all.map(t=>[t.id,t.isOwner,t.controlled,bodies.get(t.id),counts.get(t.id),checkpoints.get(t.id).serial]),settings])
  if(last===key)return
  runner??=scheduler(refresh)
 
@@ -89,7 +112,7 @@ export function vision({map,v,native,body,clear,refresh}){
  records=ready.records
  const store='rooms.'+scene.id
  const prior=saves.get(store)?.next??saves.get(store)?.current??game.user.getFlag(id,store)??{}
- const memory=(prior.epoch??null)===(settings.epoch??null)?structuredClone(prior):{}
+ const memory=(prior.generation??null)===generation&&(prior.epoch??null)===(settings.epoch??null)?structuredClone(prior):{}
  for(const [room,nonce] of Object.entries(settings.reset??{})){
   if(memory.reset?.[room]===nonce)continue
   memory.rooms=memory.rooms?.filter(r=>r!==room)
@@ -103,6 +126,7 @@ export function vision({map,v,native,body,clear,refresh}){
   for(const u of game.users){
    if(u.isGM||u.id===uid)continue
    const past=u.getFlag(id,store)
+   if((past?.generation??null)!==generation||(past?.epoch??null)!==(rules[u.id]?.epoch??null))continue
    for(const room of past?.tokens?.[t.id]??[]){
     if((past.stamp?.[room]??0)>Math.max(settings.reset?.[room]??0,settings.epoch??0))rooms.add(room)
    }
@@ -116,7 +140,7 @@ export function vision({map,v,native,body,clear,refresh}){
  v.exploration(map,states)
  const stamp={...memory.stamp}
  for(const [room,state] of states)if(state===2&&(stamp[room]??0)<=Math.max(settings.epoch??0,settings.reset?.[room]??0))stamp[room]=Date.now()
- const next={...result.memory,stamp,epoch:settings.epoch??null,reset:settings.reset??{}}
+ const next={...result.memory,stamp,generation,epoch:settings.epoch??null,reset:settings.reset??{}}
  if(!asPlayer&&JSON.stringify(prior)!==JSON.stringify(next)){
   persist(game.user,store,next)
  }
