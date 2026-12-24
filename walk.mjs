@@ -1,11 +1,15 @@
 import * as T from './three.module.js'
-import {geometry,actions,length,pointGap} from './navigation.mjs'
+import {reserved,overlay,badge} from './ink.mjs'
+import {contactPath,geometry,actions,length,pointGap} from './navigation.mjs'
 import {reactions} from './reaction.mjs'
 import {change,budget} from './ring.mjs'
 import {pathLength} from './spatial.mjs'
+import {concealed} from './rooms.mjs'
 import {publish,id} from './scene.mjs'
 
 export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
+ const ink=overlay(root,v)
+ const trace=ink.line('trace'),leaders=ink.line('leader',false),nodes=ink.line('route-node')
  const marks=new T.Group()
  v.space.add(marks)
  const lineMat=new T.LineDashedMaterial({color:0xffffff,opacity:.88,dashSize:.65,gapSize:.35,linewidth:2,depthTest:false,transparent:true})
@@ -24,7 +28,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   ghost.position.set(p.x,p.y+unit.height/2,-p.z)
  }
  const ringMat=new T.MeshBasicMaterial({color:0x66f6e1,depthTest:false,transparent:true})
- const ring=new T.RingGeometry(.69,.88,40).rotateX(-Math.PI/2)
+ const ring=new T.RingGeometry(.16,.23,40).rotateX(-Math.PI/2)
  const pad=document.createElement('div')
  pad.className='kars-path'
  pad.hidden=true
@@ -71,7 +75,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   for(const m of marks.children)if(m.geometry!==ring&&m.geometry!==footprint)m.geometry.dispose()
   marks.clear();ghost.visible=false
   for(const el of labels)el.remove()
-  labels=[]
+  labels=[];trace('');leaders('');nodes('')
   v.invalidate()
  }
  function cancel(){
@@ -111,26 +115,35 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   el.className='kars-stop';el.textContent=label
   if(moving)el.dataset.destination=actor.id
   if(label.startsWith('!'))el.classList.add('warning')
-  if(label.startsWith('Pin'))el.style.transform='translate(-100%,8px)'
+  if(label.startsWith('Pin'))el.classList.add('pin')
+  if(label.includes('◆')){
+   el.classList.add('action-stop')
+   const step=label.includes('Step')
+   const icon=document.createElement('i')
+   icon.className='fa-solid '+(step?'fa-shoe-prints':'fa-person-walking')
+   const cost=document.createElement('b');cost.textContent='◆'
+   el.replaceChildren(icon,document.createTextNode(step?'Step':'Stride'),cost,document.createTextNode(label.split('◆')[1].trim()))
+  }
   el.point=p;labels.push(el);root.append(el)
  }
  function project(){
-  const used=[]
+  if(!labels.length)return
+  const used=reserved(root,v)
+  let path='',dots='',links=''
+  for(const m of marks.children){
+   if(!m.isLine)continue
+   const pts=m.geometry.attributes.position
+   for(let i=0;i<pts.count;i++)path+=(i?'L':'M')+v.project(pts.getX(i),pts.getY(i),-pts.getZ(i))
+  }
   for(const el of labels){
    const p=el.point,[x,y]=v.project(p.x,p.y,p.z)
-   // Keep route costs clear of the native Chat feed and adjacent action pins.
-   if(el.textContent.includes('◆')){
-    const right=innerWidth-Math.min(370,innerWidth*.28)
-    const left=Math.min(x+14,right-148)
-    let top=Math.max(8,y-42)
-    while(used.some(q=>Math.abs(left-q.left)<148&&Math.abs(top-q.top)<33))top-=34
-    used.push({left,top})
-    el.style.transform='none'
-    el.style.left=Math.max(6,left)+'px';el.style.top=Math.max(6,top)+'px'
-   }else{
-    el.style.left=x+'px';el.style.top=y+'px'
+   if(!el.dataset.destination){
+    const r=el.classList.contains('warning')?5:4
+    dots+='M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0'
    }
+   links+=badge(el,x,y,used,el.classList.contains('pin')?-1:1)
   }
+  trace(path);nodes(dots);leaders(links)
  }
  v.onOverlay(project)
  function preview(e,kind){
@@ -153,7 +166,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
    for(const group of reaction.events(t,move))marker(group.p,'!'+(group.reactors.length>1?' ×'+group.reactors.length:''))
    const geo=new T.BufferGeometry().setFromPoints(move.path.map(p=>new T.Vector3(p.x,p.y+.2,-p.z)))
    const line=new T.Line(geo,lineMat);line.computeLineDistances()
-   line.renderOrder=4
+   line.renderOrder=4;line.visible=false
    marks.add(line)
    feet+=pathLength(move.path)
    if(mode)marker(move.path.at(-1),(move.mode==='step'?'⇥ Step':'➜ Stride')+' ◆  '+feet.toFixed(1)+' ft')
@@ -173,7 +186,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
   if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
   actor=t;busy=true;update()
-  const transform=basis()
+  const transform=basis(),initialGeometry=geo
   const point=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
   ghost.visible=false
   marker(plan.at(-1).path.at(-1),'Destination',true)
@@ -188,8 +201,21 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
     project()
     async function advance(points){
      if(!points.length)return true
-     if(!await t.document.move(waypoints(points),{showRuler:false,autoRotate:false}))return false
+     if(geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
+      ui.notifications.warn('Scene changed. Replan from the current position.')
+      return false
+     }
+     const blockers=canvas.tokens.placeables.filter(o=>o!==t&&o.actor&&o.isVisible&&!o.document.hidden&&!allowed(o)).map(body)
+     const safe=contactPath(body(t),points,blockers)
+     const stopped=safe!==points
+     if(stopped&&!safe.length){ui.notifications.info('Movement blocked at contact.');return false}
+     if(!await t.document.move(waypoints(safe),{showRuler:false,autoRotate:false}))return false
      await t.movementAnimationPromise
+     if(stopped){
+      if(game.combat?.started)await change(t,-1)
+      ui.notifications.info('Movement stopped at contact.')
+      return false
+     }
      return length(body(t),points.at(-1))<.15
     }
     let cursor=0,feet=0
@@ -225,7 +251,7 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
   if(!request||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
   const user=game.users.get(userId)
   const leaf=map.doors.find(d=>d.id===request.door)
-  if(!user||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
+  if(!leaf||root.dataset.editing||!user||!doc.object||concealed(map,leaf,[body(doc.object)],userId)||!doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER')||!adjacent(doc.object,leaf))return
   door(leaf)
  })
  async function door(d){

@@ -1,0 +1,94 @@
+import * as T from './three.module.js'
+import {center,distance,flankGeometry} from './spatial.mjs'
+
+// A sector paints the approach to a legal center, never a new collision radius.
+// Test the centers first. Extend only the innermost contact strip to the mini.
+export function sectors(foe,mover,partners,others,reach,base,geo){
+ const contact=foe.radius+mover.radius,outer=contact+reach-5
+ const paths=[]
+ if(outer<contact||!Number.isFinite(outer))return paths
+ const steps=Math.max(1,Math.min(96,Math.ceil((outer-contact)/.2)))
+ const slices=360,delta=Math.PI*2/slices
+ const target=center(foe)
+ for(let i=0;i<slices;i++){
+  const angle=(i+.5)*delta,dx=Math.cos(angle),dz=Math.sin(angle)
+  let start=null,end=null,y
+  function finish(){
+   if(start===null)return
+   const near=start===contact?base:Math.max(base,start-.1)
+   paths.push({x:foe.x,z:foe.z,y,near,far:Math.min(outer,end+.1),a:i*delta,b:(i+1)*delta})
+   start=null
+  }
+  for(let j=0;j<=steps;j++){
+   const d=contact+(outer-contact)*j/steps
+   const p={...mover,x:foe.x+dx*d,z:foe.z+dz*d,y:foe.y}
+   p.y=geo.surface(p)
+   if(p.y==null||distance(p,foe)>reach+1e-6||!partners.some(a=>flankGeometry(p,a,foe))||
+      !geo.walk(p,p,p.radius,p.height,others)||!geo.clear(center(p),target)){
+    finish();continue
+   }
+   if(start!==null&&Math.abs(y-p.y)>.15)finish()
+   if(start===null){start=d;y=p.y}
+   end=d
+  }
+  finish()
+ }
+ return paths
+}
+
+// Union the radial strips before drawing an edge. No bright internal seams.
+export function surfaceZones(paths,layer){
+ const groups=[]
+ for(const path of paths){
+  const {x,z,y,far:r}=path
+  const matches=groups.filter(g=>Math.abs(g.y-y)<.15&&x+r>=g.l&&x-r<=g.r&&z+r>=g.b&&z-r<=g.t)
+  const g=matches.shift()??{y,l:x-r,r:x+r,b:z-r,t:z+r,paths:[]}
+  if(!g.paths.length)groups.push(g)
+  for(const other of matches){
+   g.paths.push(...other.paths);groups.splice(groups.indexOf(other),1)
+   g.l=Math.min(g.l,other.l);g.b=Math.min(g.b,other.b);g.r=Math.max(g.r,other.r);g.t=Math.max(g.t,other.t)
+  }
+  g.paths.push(path)
+  g.l=Math.min(g.l,x-r);g.r=Math.max(g.r,x+r);g.b=Math.min(g.b,z-r);g.t=Math.max(g.t,z+r)
+ }
+ for(const g of groups){
+  const w=g.r-g.l+.5,h=g.t-g.b+.5,s=Math.min(48,1536/Math.max(w,h))
+  const c=document.createElement('canvas')
+  c.width=Math.ceil(w*s);c.height=Math.ceil(h*s)
+  const ctx=c.getContext('2d')
+  ctx.scale(c.width/w,c.height/h)
+  ctx.translate(.25-g.l,.25-g.b)
+  ctx.beginPath()
+  for(const {x,z,near,far,a,b} of g.paths){
+   ctx.moveTo(x+near*Math.cos(a),z+near*Math.sin(a))
+   ctx.lineTo(x+far*Math.cos(a),z+far*Math.sin(a))
+   ctx.lineTo(x+far*Math.cos(b),z+far*Math.sin(b))
+   ctx.lineTo(x+near*Math.cos(b),z+near*Math.sin(b))
+   ctx.closePath()
+  }
+  ctx.fillStyle='white';ctx.fill()
+  const texture=new T.CanvasTexture(c)
+  texture.flipY=false
+  const mat=new T.ShaderMaterial({
+   transparent:true,depthWrite:false,side:T.DoubleSide,
+   uniforms:{mask:{value:texture},texel:{value:new T.Vector2(1/c.width,1/c.height)}},
+   vertexShader:'varying vec2 st; void main(){st=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+   fragmentShader:`varying vec2 st;
+    uniform sampler2D mask;
+    uniform vec2 texel;
+    void main(){
+     vec2 d=max(fwidth(st)*.95,texel);
+     float a=texture2D(mask,st).a;
+     float low=min(min(texture2D(mask,st+vec2(d.x,0.)).a,texture2D(mask,st-vec2(d.x,0.)).a),
+                   min(texture2D(mask,st+vec2(0.,d.y)).a,texture2D(mask,st-vec2(0.,d.y)).a));
+     gl_FragColor=mix(vec4(.09,.93,.78,.39),vec4(.52,1.,.93,.98),1.-low);
+     gl_FragColor.a*=a;
+    }`
+  })
+  const surface=new T.Mesh(new T.PlaneGeometry(w,h).rotateX(-Math.PI/2),mat)
+  surface.position.set((g.l+g.r)/2,g.y+.085,-(g.b+g.t)/2)
+  surface.userData.disposeZone=()=>{mat.dispose();texture.dispose()}
+  surface.renderOrder=2
+  layer.add(surface)
+ }
+}

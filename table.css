@@ -42,3 +42,50 @@
 #kars3d .perspective span{pointer-events:auto;background:#171320;color:#f5e6c9;border:1px solid #997341;line-height:22px;width:24px;border-radius:50%}
 #kars3d .ring-tools .flank-rule{width:auto;padding-inline:5px;font-size:12px}
 #kars3d .range{background:#160f1be6;padding:1px 5px;border-radius:3px}
+
+/* Screen-space ink is never a pointer target. */
+#kars3d .kars-ink{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#kars3d .kars-ink path{pointer-events:none}
+#kars3d .under{stroke:#110f1ecf;stroke-width:5}
+#kars3d .trace{stroke:#fff;stroke-width:2.6;stroke-dasharray:6 6}
+#kars3d .route-node{fill:#e6b65d;stroke:#fff0ce;stroke-width:1.6}
+#kars3d .aim-dot{fill:white;stroke:white;stroke-width:2}
+#kars3d .area-rim{stroke:#fffffff5;stroke-width:1.8;filter:drop-shadow(0 1px 1px #1118)}
+#kars3d .affected{stroke:white;stroke-width:3;filter:drop-shadow(0 0 3px white)}
+#kars3d .leader{stroke:#fff7dccc;stroke-width:1.4}
+#kars3d .invalid :is(.area-rim,.trace,.aim-dot,.affected){stroke:#ff5249}
+#kars3d .invalid .aim-dot{fill:#ff5249}
+#kars3d .kars-stop,#kars3d .kars-stop[data-destination]{transform:none;z-index:4;border:1px solid #80705d;padding:5px 9px;font:600 14px/18px system-ui;color:#fff7e3;box-shadow:0 2px 5px #09051178;background:#130e1af7;gap:7px}
+#kars3d .kars-stop.invalid{color:#ffe0da;border-color:#ff7160;background:#5a1114f7}
+#kars3d .kars-stop.pin{color:#e7dafa;border-color:#987cbb}
+#kars3d .kars-stop.warning{box-sizing:border-box;padding:4px 7px;min-width:31px;min-height:31px;border:2px solid #ffce75;color:#ffde8f;background:#61190b;font-weight:900;font-size:20px}
+#kars3d .action-stop b{font-size:17px;line-height:1;color:#fff;border-left:1px solid #756855;padding-left:7px}
+#kars3d .kars-path,#kars3d .reaction-path{z-index:5;background:#120e1bf5;box-shadow:0 4px 14px #11091385;border:1px solid #83694a;gap:7px;font:600 14px/1.4 system-ui;padding:8px 10px}
+#kars3d .kars-path button,#kars3d .reaction-path button,#kars3d .ring-tools button{background:#211b29;border:1px solid #685745;border-radius:5px;color:#f9edda;box-shadow:0 1px 3px #1008176b}
+#kars3d .kars-path button[aria-pressed=true]{background:#483327;border-color:#f6c370;box-shadow:inset 0 0 0 1px #b07b3d}
+#kars3d .kars-path output{font-size:13px;color:#e1d4c4}
+#kars3d .kars-path button:hover,#kars3d .ring-tools button:hover{border-color:#f2c77f}
+#kars3d .area input[type=number]{width:60px}
+#kars3d .area input[type=number],#kars3d .area select{border:1px solid #685745;background:#251d2d;color:#fff}
+#kars3d .area label{gap:4px;white-space:nowrap}
+#kars3d .pawn-label{--icon:clamp(28px,calc(var(--r) * .35),104px)}
+#kars3d .status-icon{width:var(--icon);height:var(--icon)}
+#kars3d .art{display:block;object-fit:cover;border:2px solid #231a2a;outline:1px solid #e0c083;box-shadow:0 2px 6px #000a}
+#kars3d .rank{display:grid;place-items:center;right:-10%;bottom:-9%;width:54%;height:54%;min-width:16px;min-height:16px;font:700 max(11px,calc(var(--icon)*.31))/1 system-ui;color:#fff9e5;background:#110e16;border:1px solid #dbc699}
+#kars3d .life,#kars3d .hp-entry{width:clamp(112px,calc(1.14 * var(--r)),330px);border-radius:5px;box-shadow:0 2px 6px #07060c99;outline:2px solid #211823}
+#kars3d .life{background:linear-gradient(to right,#4ba7dfdd var(--temp),transparent var(--temp)),linear-gradient(to right,hsl(var(--hue) 60% 46%) var(--health),#231921 var(--health))}
+#kars3d .range{top:calc(25px - var(--r));border:1px solid #857058;padding:2px 6px}
+#kars3d .perspective{top:calc(-1 * var(--r) - 32px)}
+#kars3d .perspective span{width:32px;line-height:30px;font-size:16px}
+#kars3d .ring-tools{gap:5px;top:calc(var(--r) + 29px)}
+#kars3d .ring-tools button{width:35px;height:35px;font:700 22px system-ui}
+#kars3d .glyphs{grid-template-columns:repeat(3,35px);gap:3px}
+#kars3d .glyphs button{color:#fff}
+#kars3d .glyphs .spent{color:#07060a;background:#9c8f7c}
+#kars3d .ring-tools .flank-rule{width:auto;font-size:13px}
+
+#kars3d:has(.area:not([hidden])) .kars-path:not(.area){display:none}
+#kars3d .kars-path.area{bottom:108px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 40px);justify-content:center}
+#kars3d .area output{flex-basis:100%;text-align:center}
+#kars3d .status-icon .art{box-sizing:border-box}
+#kars3d .action-stop i{font-size:16px;color:#f9dfa7}

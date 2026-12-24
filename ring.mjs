@@ -58,13 +58,15 @@ function icons(el,t){
  const a=t.actor
  for(const [type,side] of [['condition',-1],['effect',1]]){
   let i=0
-  for(const item of a.itemTypes[type]??[]){
-   if(item.active===false||item.isExpired||(!t.isOwner&&(item.isIdentified===false||item.system.unidentified||item.system.tokenIcon?.show===false)))continue
+  const items=(a.itemTypes[type]??[]).filter(item=>item.active!==false&&!item.isExpired&&(t.isOwner||item.isIdentified!==false&&!item.system.unidentified&&item.system.tokenIcon?.show!==false))
+  for(const item of items){
    const badge=node(el,'span','status-icon')
-   const angle=(i%5-2)*.49
+   const row=Math.floor(i/5),count=Math.min(5,items.length-row*5)
+   const angle=(i%5-(count-1)/2)*.43/(1+row*.45)
    badge.style.setProperty('--dx',side*Math.cos(angle))
    badge.style.setProperty('--dy',Math.sin(angle))
-   badge.style.setProperty('--row',Math.floor(i++/5)*28+'px')
+   badge.style.setProperty('--row','calc('+row+' * var(--icon) * 1.18)')
+   i++
    const img=node(badge,'img','art')
    img.src=item.img
    const rank=item.value??item.badge?.value

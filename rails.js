@@ -21,7 +21,7 @@ function stairEdge(stair,offset,start=0){
  }
  return []
 }
-function opening(stair,y){
+export function opening(stair,y){
  const path=stair.stairs.path
  const total=path.slice(1).reduce((sum,p,i)=>sum+length(path[i],p),0)
  let start=Math.max(0,total-stair.stairs.headRun)

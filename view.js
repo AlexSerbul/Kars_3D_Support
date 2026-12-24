@@ -1,3 +1,5 @@
+import {footprint} from './navigation.mjs'
+import {cliff} from './terrain.mjs'
 import {makeRoof} from './roofs.js'
 import {railRuns} from './rails.js'
 import * as T from './three.module.js'
@@ -88,7 +90,14 @@ function cutaway(root,hide){
  root.userData.cutaway=hide
 }
 let hasRoof=false,roofEnabled=true,roofSignature=''
-function roof(show){
+let forceRoof=false,areaFocus=null
+export function aimRoof(p){
+ if(!areaFocus&&!p)return
+ areaFocus=p?new V(p.x,p.y,-p.z):null
+ roofSignature='';invalidate()
+}
+export function roof(show,force=forceRoof){
+ forceRoof=force
  roofEnabled=show;roofSignature='';invalidate()
 }
 export function toggleRoof(){if(hasRoof)roof(!roofEnabled)}
@@ -116,9 +125,14 @@ function ceiling(){
   ray.set(cam.position,delta.normalize())
   for(const hit of ray.intersectObjects(roofs,false))hide.add(hit.object.userData.group)
  }
- for(const m of roofs)if(m.userData.base>at.y+.2&&covers(m,at))hide.add(m.userData.group)
+ // An owner aiming down into an exposed floor needs to see the origin.
+ // This changes the camera mask only, never sight or targeting eligibility.
  for(const m of roofs){
-  const hidden=!roofEnabled||hide.has(m.userData.group)
+  if(m.userData.base>at.y+.2&&covers(m,at)||
+     areaFocus&&m.userData.base>areaFocus.y+.2&&covers(m,areaFocus))hide.add(m.userData.group)
+ }
+ for(const m of roofs){
+  const hidden=!roofEnabled||!forceRoof&&hide.has(m.userData.group)
   if(m.userData.cutaway!==hidden)cutaway(m,hidden)
  }
 }
@@ -173,20 +187,35 @@ const glows={shade:gradient('#170b0bee',false)}
 function disc(x,y,z,w,d=w,type='shade'){emit('quad',type,x,y+.04,z,w,1,d)}
 const surfaces=[],treads=[]
 function slab(o,holes,cuts=[]){
- function surface(points){
+ function surface(points,inner=points===o.points?cuts:[]){
    const s=new T.Shape(points.map(p=>new T.Vector2(p.x,p.y)))
-   if(points===o.points)for(const cut of cuts)s.holes.push(new T.Path(cut.map(p=>new T.Vector2(p.x,p.y))))
-   const depth=o.kind==="Foundation"&&o.depth>0?o.depth:.5
+   for(const cut of inner)s.holes.push(new T.Path(cut.map(p=>new T.Vector2(p.x,p.y))))
+   const depth=o.depth>0?o.depth:.5
    const geo=new T.ExtrudeGeometry(s,{depth,bevelEnabled:false})
    geo.rotateX(-Math.PI/2);geo.translate(0,o.y-depth,0)
-   const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color:0x9b6b4c}))
+   const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color:o.tint??0x9b6b4c}))
    mesh.castShadow=mesh.receiveShadow=true
    levels[level].add(mesh)
-   mesh.userData.y=o.y
+   mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
  const poly=o.points
  const orthogonal=[poly,...cuts].every(poly=>poly.every((p,i)=>{const q=poly[(i+1)%poly.length];return p.x===q.x||p.y===q.y}))
+ if(holes.some(h=>h.points)||!orthogonal&&holes.length){
+  const C=globalThis.ClipperLib,clip=new C.Clipper(),tree=new C.PolyTree()
+  function add(pts,type){
+   const p=pts.map(q=>({X:Math.round(q.x*10000),Y:Math.round(q.y*10000)}))
+   if(!C.Clipper.Orientation(p))p.reverse()
+   clip.AddPath(p,type,true)
+  }
+  add(poly,C.PolyType.ptSubject)
+  for(const c of cuts)add(c,C.PolyType.ptClip)
+  for(const h of holes)add(h.points??[{x:h.west,y:h.south},{x:h.east,y:h.south},{x:h.east,y:h.north},{x:h.west,y:h.north}],C.PolyType.ptClip)
+  clip.Execute(C.ClipType.ctDifference,tree,C.PolyFillType.pftNonZero,C.PolyFillType.pftNonZero)
+  const read=n=>n.Contour().map(q=>({x:q.X/10000,y:q.Y/10000}))
+  for(const n of tree.Childs())surface(read(n),n.Childs().map(read))
+  return
+ }
  if(!orthogonal||!holes.length&&!cuts.length)surface(poly)
  if(!orthogonal)return
  // Split at opening edges as well as board joints. Openings can reach the slab rim.
@@ -211,7 +240,7 @@ function slab(o,holes,cuts=[]){
      if(holes.length||cuts.length)surface([{x:l,y:a},{x:r,y:a},{x:r,y:b},{x:l,y:b}])
      for(let x=l;x<r;){
        const w=Math.min(r-x,6+Math.abs((a*4+x)%13))
-       if(w>.045&&b-a>.037)box([0xb4835a,0xab7953,0x966848,0xa67450][Math.abs(Math.floor(x+a*4))%4],x+w/2,o.y,-z,w-.045,.035,b-a-.037)
+       if(w>.045&&b-a>.037)box(o.tint??[0xb4835a,0xab7953,0x966848,0xa67450][Math.abs(Math.floor(x+a*4))%4],x+w/2,o.y,-z,w-.045,.035,b-a-.037)
        x+=w
      }
    }
@@ -240,7 +269,9 @@ function wall(o,qa){
  if(a===0&&joins(prev,p))a-=.5
  if(b===L&&joins(q,next))b+=.5
  let mid=(a+b)/2,w=b-a
- line(qa?0x897e70:0xd6bb90,mid,H,w,1)
+ if(o.front!=null)line(o.front,mid,H,w,.015,0,.507)
+ if(o.back!=null)line(o.back,mid,H,w,.015,0,-.507)
+ line(o.tint??(qa?0x897e70:0xd6bb90),mid,H,w,1)
  line(0x462b24,mid,.42,w,1.02,H-.42)
  line(0x65402c,mid,.5,w,1.02)
  const post=Math.min(.55,w)
@@ -303,8 +334,24 @@ function prop(f){
  const {center,scale:s,heading:r}=f.mount
  const x=center.x,z=-center.z,y=center.y
  // Workshop positive Z points toward Three negative Z, including local offsets.
- function part(c,a,b,localZ,w,h,l){const d=-localZ;box(c,x+s*(a*Math.cos(r)+d*Math.sin(r)),y+b*s,z+s*(d*Math.cos(r)-a*Math.sin(r)),s*w,s*h,s*l,r)}
- const dark=0x482920,oak=0x875034,gold=0xe5ac52
+ const roll=(f.roll??0)*Math.PI/180,shape=footprint(f)
+ function part(c,a,b,localZ,w,h,l){
+  const d=-localZ*Math.cos(roll)+(b-shape.original/2)*Math.sin(roll)
+  const lift=shape.h/2+(b-shape.original/2)*Math.cos(roll)+localZ*Math.sin(roll)
+  const rotation=roll?new T.Quaternion().setFromEuler(new T.Euler(roll,r,0,'YXZ')):r
+  box(c,x+s*(a*Math.cos(r)+d*Math.sin(r)),y+lift*s,z+s*(d*Math.cos(r)-a*Math.sin(r)),s*w,s*h,s*l,rotation)
+ }
+ const dark=0x482920,oak=f.tint??0x875034,gold=0xe5ac52
+ if(['Round pillar','Square pillar'].includes(f.asset)){
+  const column=f.asset==='Round pillar'?cyl:box,h=f.height??10*s
+  column(oak,x,y+h/2,z,1.55*s,h,1.55*s,r)
+  for(const lift of [.2*s,h-.2*s])column(dark,x,y+lift,z,2*s,.4*s,2*s,r)
+  return
+ }
+ if(f.asset==='Light'){
+   const lamp=new T.PointLight(f.color??0xffbb77,f.power??50,f.range??30,2)
+   lamp.position.set(x,y,z);lamps.add(lamp);return
+ }
  if(f.asset==='Torch'){
    part(dark,0,0,.08,.46,.72,.16)
    part(dark,0,0,.35,.18,.19,.55)
@@ -388,7 +435,24 @@ export function build(a,qa,retainCamera=false){
  if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[0,Math.sin(pitch(52))*52,Math.cos(pitch(52))*52]}
  level=0
  if(ground){
- box(0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
+ if(ground.samples){
+ const t=ground,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h)
+ g.rotateX(-Math.PI/2)
+ const a=g.attributes.position
+ for(let i=0;i<a.count;i++)a.setY(i,t.samples[(t.h-Math.floor(i/(t.w+1)))*(t.w+1)+i%(t.w+1)])
+ g.computeVertexNormals();g.translate(t.w/2+t.west,0,-t.h/2-t.south)
+ const tri=g.toNonIndexed();g.dispose()
+ const colors=[],rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
+ for(let row=0;row<t.h;row++)for(let col=0;col<t.w;col++){
+  const color=cliff(t,t.west+col+.5,t.south+t.h-row-.5)?rock:earth
+  for(let i=0;i<6;i++)colors.push(color.r,color.g,color.b)
+ }
+ tri.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+ const mesh=new T.Mesh(tri,new T.MeshStandardMaterial({vertexColors:true,flatShading:true}))
+ mesh.castShadow=mesh.receiveShadow=true
+ mesh.userData.terrain=true
+ levels[0].add(mesh);surfaces.push(mesh)
+ }else box(0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
  const v=g.attributes.position;for(let i=0;i<v.count;i++)v.setY(i,t.heights[(t.h-Math.floor(i/(t.w+1)))*(t.w+1)+i%(t.w+1)])
@@ -400,8 +464,8 @@ export function build(a,qa,retainCamera=false){
  for(let o of a.objects){level=o.y>5?1:0
  if(['Floor','Foundation'].includes(o.kind))slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
  if(o.kind==='Wall')wall(o,qa||a.native)
- if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1;box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth)
-   treads.push({stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
+ if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1;box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
+   treads.push({angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
  }
  const supports=new Map(a.objects.map(o=>[o.id,o]))
@@ -507,27 +571,36 @@ export function project(x,y,z){
 export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam);return ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>h.object.userData.id)?.object.userData.id}
 export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).position.clone().sub(controls.target);cam.position.add(delta);controls.target.add(delta);controls.update();invalidate()}
 const overlays=new Set()
-export function onOverlay(draw){overlays.add(draw)}
+export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
 export function render(){stepCamera();controls.update();updateReveal();ceiling();renderer.render(scene,cam);for(const draw of overlays)draw();return renderer.info.render}
 
+function treadHit(ray,t,hit){
+ if(!t.angle)return ray.intersectBox(t.bounds,hit)
+ const axis=new V(0,1,0),local=ray.clone()
+ local.origin.sub(t.center).applyAxisAngle(axis,-t.angle).add(t.center)
+ local.direction.applyAxisAngle(axis,-t.angle)
+ if(!local.intersectBox(t.bounds,hit))return false
+ hit.sub(t.center).applyAxisAngle(axis,t.angle).add(t.center)
+ return true
+}
 export function walkPoint(e,y){return groundPoint(e,y,true)}
 export function groundPoint(e,y,walking=false){
   const ray=new T.Raycaster()
   ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
-  const surface=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway),false).find(h=>h.face.normal.y>.99)
+  const surface=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway&&(!walking||!m.userData.noWalk)),false).find(h=>h.object.userData.terrain||h.face.normal.y>.99)
   if(walking){
     const hit=new V()
     let distance=surface?.distance??Infinity,step
     for(const tread of treads){
-      if(levels[tread.level].userData.cutaway||!ray.ray.intersectBox(tread.bounds,hit))continue
+      if(levels[tread.level].userData.cutaway||!treadHit(ray.ray,tread,hit))continue
       const d=hit.distanceTo(ray.ray.origin)
       if(d<distance){distance=d;step=tread.stop}
     }
     if(step)return step
   }
-  if(surface)return {x:surface.point.x,y:surface.object.userData.y,z:-surface.point.z}
+  if(surface)return {x:surface.point.x,y:surface.object.userData.y??surface.point.y,z:-surface.point.z}
   const p=ray.ray.intersectPlane(new T.Plane(new V(0,1,0),0),new V())
-  return ground&&p&&p.x>=ground.west&&p.x<=ground.west+ground.w&&-p.z>=ground.south&&-p.z<=ground.south+ground.h?{x:p.x,y:0,z:-p.z}:null
+  return ground&&!ground.samples&&p&&p.x>=ground.west&&p.x<=ground.west+ground.w&&-p.z>=ground.south&&-p.z<=ground.south+ground.h?{x:p.x,y:0,z:-p.z}:null
 }
 
 const leaves=new Map()
@@ -626,13 +699,13 @@ export function outline(id,color){
 const mini=new T.Vector4(0,0,0,0)
 let observed,following
 const keys=new Set()
-let stamp=0
+let stamp=0,yawSpeed=0
 export function observe(id){
  if(id!==observed)following=false
  observed=id
 }
-export function follow(id){observe(id);following=!!id;if(id)center(id)}
-export function releaseCamera(){keys.clear();following=false;observed=null}
+export function follow(id){observe(id);following=!!id;if(id)invalidate()}
+export function releaseCamera(){keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
@@ -647,6 +720,7 @@ function pitch(distance){
 let previous=controls.getDistance(),adjusting=false
 controls.addEventListener('change',()=>{
  const d=controls.getDistance()
+ if(savedAngle!=null){previous=d;return}
  if(!adjusting&&Math.abs(d-previous)>.001){
   const angle=controls.getPolarAngle()+pitch(previous)-pitch(d)
   previous=d
@@ -660,14 +734,19 @@ function stepCamera(){
  stamp=now
  if(following&&pawns.get(observed)?.visible){
   const delta=pawns.get(observed).position.clone().sub(controls.target)
+  if(delta.lengthSq()>.00001){
+   delta.multiplyScalar(1-Math.exp(-12*dt))
+   requestAnimationFrame(invalidate)
+  }
   cam.position.add(delta);controls.target.add(delta)
  }
- if(!keys.size)return
+ if(!keys.size&&Math.abs(yawSpeed)<.0001){yawSpeed=0;return}
  const held=k=>Number(keys.has('Key'+k))
  const direction=new V(held('D')-held('A'),0,held('S')-held('W')).normalize()
  const up=new V(0,1,0)
  direction.applyAxisAngle(up,controls.getAzimuthalAngle()).multiplyScalar(dt*controls.getDistance()*.65)
- cam.position.sub(controls.target).applyAxisAngle(up,(held('Q')-held('E'))*dt*T.MathUtils.degToRad(100))
+ yawSpeed+=((held('Q')-held('E'))*T.MathUtils.degToRad(100)-yawSpeed)*(1-Math.exp(-18*dt))
+ cam.position.sub(controls.target).applyAxisAngle(up,yawSpeed*dt)
  controls.target.add(direction)
  cam.position.add(controls.target)
  requestAnimationFrame(invalidate)
@@ -714,4 +793,20 @@ export function tactical(){
  const offset=new V().setFromSpherical(new T.Spherical(controls.getDistance(),next,controls.getAzimuthalAngle()))
  cam.position.copy(controls.target).add(offset)
  controls.update();invalidate()
+}
+export function plane(e,y){
+ const ray=new T.Raycaster()
+ ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+ const p=ray.ray.intersectPlane(new T.Plane(new V(0,1,0),-y),new V())
+ return p&&{x:p.x,y,z:-p.z}
+}
+export function focusAt(p){
+ const d=new V(p.x,p.y,-p.z).sub(controls.target)
+ controls.target.add(d);cam.position.add(d);controls.update();invalidate()
+}
+export function diagnostics(){
+ return {lamps:lamps.children.length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
+  upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
+  hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
+  camera:cam.position.toArray(),focus:controls.target.toArray()}
 }

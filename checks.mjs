@@ -54,3 +54,14 @@ assert.equal(trigger(stride(-3,1,2,5),zone),8)
 assert.equal(trigger(stride(-1,0),zone),null)
 assert.deepEqual(atDistance(stride(-1,2,6).path,6),p(5))
 console.log('PASS starting inside, Step exemption, entering, counting after exit and 5 ft inclusive')
+
+import {contactPath} from './navigation.mjs'
+const path=[p(2),p(20)]
+const stopped=contactPath(a,path,[cylinder(16,0,0),cylinder(10,0,0)])
+assert.equal(stopped.length,2)
+assert.ok(stopped[1].x<5&&stopped[1].x>4.95)
+assert.equal(contactPath(a,path,[cylinder(10,5,0)]),path)
+assert.equal(contactPath(a,path,[cylinder(10,0,5)]),path)
+assert.equal(contactPath(a,path,[]),path)
+assert.deepEqual(contactPath(a,path,[cylinder(5,0,0)]),[])
+console.log('PASS first contact, vertical separation, tangent, empty path and immediate contact')

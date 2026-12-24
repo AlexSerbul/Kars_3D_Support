@@ -1,3 +1,9 @@
+import {terrainHeight,cliff,slope} from './terrain.mjs'
+import {infill} from './roofs.js'
+import {opening} from './rails.js'
+import {geometry} from './navigation.mjs'
+import {roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
+let editing=false
 import * as recipe from './scene.mjs'
 import * as spatial from './spatial.mjs'
 import {paint} from './ring.mjs'
@@ -13,7 +19,7 @@ const supported=()=>game.version==='14.371' && game.system?.id==='pf2e' && game.
 const sceneOK=()=>supported()&&canvas.ready&&canvas.scene.getFlag('kars-3d-support','scene')?.version===1&&canvas.grid.isGridless
 let root,v,down,hover,queued=false,visible=false,loading,pinned,alt=false
 const labels=new Map()
-const allowed=t=>!!(t?.actor&&t.isVisible&&!t.document.hidden)
+const allowed=t=>!!(t?.actor&&t.isVisible&&!t.document.hidden&&(t.isOwner||!t.actor.hasCondition?.("undetected")&&!t.actor.hasCondition?.("unnoticed")))
 const controlled=()=>canvas.tokens.controlled.filter(allowed)
 const one=arr=>arr.length===1?arr[0]:null
 const selected=()=>one(controlled())
@@ -36,18 +42,21 @@ function pick(e){return canvas.tokens.get(v.pick(e))}
 function redraw(){
  for(const [id,el] of labels){
    const p=v.point(id)
-   el.hidden=!p||!(alt||id===hover?.id||id===pinned)
+   el.hidden=!p||area?.active&&!alt||!(alt||id===hover?.id||id===pinned)
    if(!el.hidden){
     const pawn=v.pawns.get(id),q=pawn.position
     const bottom=v.project(q.x,q.y,-q.z)
-    const r=Math.max(48,Math.abs(bottom[1]-p[1])*.92+20)
+    const edge=v.project(q.x+v.miniDiameter(pawn.userData)/2,q.y,-q.z)
+    const edgeZ=v.project(q.x,q.y,-q.z+v.miniDiameter(pawn.userData)/2)
+    const radius=Math.hypot(edge[0]-bottom[0],edgeZ[0]-bottom[0])
+    const r=Math.max(74,radius*1.55+16,Math.abs(bottom[1]-p[1])*.78+radius*.46+22)
     el.style.setProperty('--r',r+'px')
     el.style.left=p[0]+'px';el.style.top=(p[1]*.6+bottom[1]*.4)+'px'
     el.style.zIndex=id===hover?.id?3:id===pinned?2:1
    }
  }
 }
-function refresh(){
+function refresh(){if(editing)return
  if(!visible||!sceneOK()||queued)return
  queued=true
  requestAnimationFrame(()=>{queued=false;if(visible&&sceneOK())sync()})
@@ -68,7 +77,15 @@ function perspective(a,b){
  const flank=a.isFlanking(b)
  return {cover:record.cover,state,flank,reverse:reverse?walk.clear(spatial.center(to),spatial.center(from),true):null,ruling:b.document.getFlag(recipe.id,'flank')?.[a.id]}
 }
-function sync(){
+let seenDoors=''
+function hiddenOpenings(){
+ if(game.user.isGM||!map.doors.some(d=>d.secret))return []
+ const eyes=canvas.tokens.placeables.filter(t=>allowed(t)&&t.isOwner).map(body)
+ return map.doors.filter(d=>hiddenDoor(map,d,eyes,game.user.id)).map(d=>d.opening)
+}
+function sync(){if(editing)return
+ if(!game.user.isGM&&hiddenOpenings().join(',')!==seenDoors){loaded=canvas.scene.id+':visibility';start();return}
+ area.prune()
  const a=selected(), b=target(),list=new Map()
  combatSpace.update(canvas.tokens.placeables)
  const sel=new Set(controlled().map(t=>t.id))
@@ -158,6 +175,13 @@ async function mount(){
  combatSpace=melee({body,allowed,clear:(a,b)=>walk.clear(a,b)})
  walk=(await import('./walk.mjs')).walking({root,v,selected,allowed,body,basis,levelAt,refresh})
  area=templates({root,v,body,allowed,selected,walk,refresh})
+ for(const event of ['drop','pointermove','pointerdown','pointerup','dblclick']){
+  root.addEventListener(event,e=>{
+   if(!editing||e.button===1||e.buttons===4)return
+   if(e.type==='pointermove'&&e.buttons===0||e.type!=='pointermove')Hooks.callAll('kars3dInput',e)
+   e.stopPropagation()
+  },true)
+ }
  v.surface.addEventListener('dragover',e=>{if(visible)e.preventDefault()})
  v.surface.addEventListener('drop',async e=>{
   if(!visible||!sceneOK())return
@@ -210,18 +234,21 @@ async function mount(){
  window.addEventListener('keyup',e=>{if(e.key==='Alt')release()})
  window.addEventListener('blur',release)
 }
-async function start(){
+async function start(){if(editing)return
  if(!sceneOK())return
  if(!game.settings.get(recipe.id,'enabled'))return
  try{
   await (loading??=mount())
-  if(!sceneOK())return
+  if(editing||!sceneOK())return
   const key=canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision
   const wasLoaded=loaded?.split(":")[0]===canvas.scene.id
   if(key!==loaded){
      map=recipe.snapshot(canvas.scene)
-    v.refreshDraft({...map,native:true},loaded?.split(':')[0]===canvas.scene.id)
-    v.doors(map.doors.map(d=>({...d,tip:d.open?d.swung:d.closed})))
+    const concealed=hiddenOpenings()
+    seenDoors=concealed.join(',')
+    const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
+    v.refreshDraft({...map,objects,native:true},loaded?.split(':')[0]===canvas.scene.id)
+    v.doors(map.doors.filter(d=>!concealed.includes(d.opening)).map(d=>({...d,tip:d.open?d.swung:d.closed})))
     v.teamBases(true)
     hints.clear();walk.load(map)
     loaded=key
@@ -238,8 +265,8 @@ async function start(){
   v.invalidate()
  }catch(e){stop();console.error('KARS',e);ui.notifications.error('Kars 3D failed to load. Native board restored.')}
 }
-function stop(){
- area?.cancel();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
+function stop(){if(editing)v?.roof(true,false);editing=false;if(root)delete root.dataset.editing;
+ area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
 }
 Hooks.once('init',()=>{
@@ -259,7 +286,7 @@ Hooks.once('init',()=>{
  game.keybindings.register(id,'target',{
   name:'Target miniature in 3D',editable:[{key:'KeyT'}],reservedModifiers:['Shift'],
   precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
-  onDown:ctx=>{if(!visible)return false;aim(hover,ctx.isShift);return true}
+  onDown:ctx=>{if(editing||!visible)return false;aim(hover,ctx.isShift);return true}
  })
  for(const key of ['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyO']){
   game.keybindings.register(id,'camera'+key,{
@@ -271,7 +298,7 @@ Hooks.once('init',()=>{
  }
  const bind=(name,key,action)=>game.keybindings.register(id,key,{
   name,editable:[{key,modifiers:['Shift','Control']}],onDown:()=>{
-   if(!sceneOK()||(!visible&&key!=='Digit3'))return false
+   if(editing||!sceneOK()||(!visible&&key!=='Digit3'))return false
    action()
    return true
   }})
@@ -283,7 +310,7 @@ Hooks.once('init',()=>{
    name:direction>0?'View floor above':'View floor below',
    editable:[{key}],precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
    onDown:ctx=>{
-    if(!visible&&!switching)return false
+    if(editing||!visible&&!switching)return false
     if(!ctx.repeat&&visible)viewFloor(direction)
     return true
    },
@@ -295,7 +322,7 @@ Hooks.once('init',()=>{
  bind('Toggle balanced resolution','KeyB',()=>v.toggleScale())
 })
 Hooks.once('ready',()=>{if(!supported())return
- game.modules.get('kars-3d-support').api={version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
+ game.modules.get('kars-3d-support').api={terrainHeight,cliff,slope,authoring,geometry,roomAt,portalGraph,zonesAt,diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),get visible(){return visible}}
  if(sceneOK()&&!visible)start()
 })
 Hooks.on('canvasReady',()=>{if(game.ready&&sceneOK())start()})
@@ -307,3 +334,29 @@ Hooks.on('updateScene',(scene,changes)=>{
  if(!sceneOK()){stop()}
  else if(visible||!loaded)start()
 })
+const authoring={
+ stairRim:opening,roofClear:o=>infill(o).valid,
+ async roofFaces(o){return (await import('./roofs.js')).describe(o)},
+ async open(scene,data){
+  if(!game.user.isGM||!canvas.ready||canvas.scene.id!==scene.id||!canvas.grid.isGridless)throw Error('View a gridless scene as GM first.')
+  await (loading??=mount())
+  if(canvas.scene.id!==scene.id)throw Error('Scene changed')
+  const retain=visible&&loaded?.startsWith(scene.id+':')
+  stop();editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
+  v.sync(new Map(),new Set())
+  authoring.preview(data,retain)
+ },
+ preview(data,retain=true){
+  if(!editing)throw Error('No active Build session')
+  const issues=recipe.validate(data)
+  if(issues.length)throw Error(issues.join(', '))
+  map=data
+  v.refreshDraft({...map,native:true},retain)
+  v.doors(map.doors.map(d=>({...d,tip:d.open?d.swung:d.closed})))
+  v.invalidate()
+ },
+ level:(y,roof)=>{v.floor(v.upstairs(y));v.roof(roof,true)},
+ focus:p=>v.focusAt(p),plane:(e,y)=>v.plane(e,y),pick:e=>v.walkPoint(e,0),
+ project:p=>v.project(p.x,p.y,p.z),overlay:fn=>v.onOverlay(fn),
+ close:async()=>{if(editing){const id=canvas.scene?.id;v.roof(true,false);stop();loaded=id+':draft';await start()}}
+}

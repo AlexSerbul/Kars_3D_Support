@@ -7,6 +7,15 @@ function faces(o){
  const {direction,overhang:h,gradient,intercept,eaves}=o.roof
  const p=o.points.map(point)
  if(o.kind==='Patch')return [{p,y:q=>o.y+intercept+q.dot(gradient),edges:eaves.map(point)}]
+ if(o.roof.cone){
+  const center=p.reduce((q,x)=>q.add(x),new T.Vector2()).multiplyScalar(1/p.length)
+  const radius=p[0].distanceTo(center)+h
+  const ring=p.map(q=>q.clone().sub(center).setLength(radius).add(center))
+  return ring.map((a,i)=>{
+   const b=ring[(i+1)%ring.length],normal=a.clone().lerp(b,.5).sub(center)
+   return {p:[a,b,center],edges:[],y:q=>o.y+o.rise*(1-q.clone().sub(center).dot(normal)/normal.lengthSq())}
+  })
+ }
  if(p.length!==4)return []
  let u=p[1].clone().sub(p[0]),v=p[3].clone().sub(p[0])
  if(direction%2)[u,v]=[v,u]
@@ -51,14 +60,17 @@ function spans(a,b,p,triangles,emit){
 }
 
 export function makeRoof(objects){
- const panels=[],walls=[]
+ const panels=[],walls=[],glass=[]
  const vertex=(q,y)=>[q.x,y,-q.y]
  let count=0
  for(const o of objects)if(o.roof)for(const {p,y,edges} of faces(o)){
-   const triangles=T.ShapeUtils.triangulateShape(p,[])
+   const holes=(o.roof.holes??[]).map(r=>r.map(point))
+   const triangles=T.ShapeUtils.triangulateShape(p,holes)
+   p.push(...holes.flat())
    if(!triangles.length)continue
    count++
    for(const tri of triangles)for(const i of tri)panels.push(...vertex(p[i],y(p[i])))
+   if(o.openings?.length)continue
    for(let i=1;i<edges.length;i+=2)spans(edges[i-1],edges[i],p,triangles,(a,b)=>{
      if(Math.max(y(a),y(b))<=o.y+.001)return
      const offset=b.clone().sub(a).normalize().rotateAround(new T.Vector2(),Math.PI/2).multiplyScalar(.5)
@@ -72,14 +84,84 @@ export function makeRoof(objects){
      quad(A,E,H,D);quad(B,C,G,F)
    })
  }
+ for(const o of objects)if(o.roof&&o.openings?.length)for(const strip of infill(o).strips){
+  const {u,v,offset,lo,hi,A,B}=strip
+  const out=strip.glass?glass:walls
+  const side=strip.glass?.25:1
+  const edge=(p,a,b,k)=>[vertex(p.clone().addScaledVector(offset,k*side),a),vertex(p.clone().addScaledVector(offset,k*side),b)]
+  const [a,e]=edge(u,lo,A,1),[b,f]=edge(v,hi,B,1),[c,g]=edge(v,hi,B,-1),[d,h]=edge(u,lo,A,-1)
+  const quad=(p,q,r,s)=>out.push(...p,...q,...r,...p,...r,...s)
+  quad(a,b,f,e);quad(c,d,h,g);quad(e,f,g,h);quad(a,d,c,b);quad(a,e,h,d);quad(b,c,g,f)
+ }
  if(!count)return null
  const geometry=new T.BufferGeometry()
- geometry.setAttribute('position',new T.Float32BufferAttribute([...panels,...walls],3))
+ geometry.setAttribute('position',new T.Float32BufferAttribute([...panels,...walls,...glass],3))
  geometry.computeVertexNormals()
  geometry.addGroup(0,panels.length/3,0)
  geometry.addGroup(panels.length/3,walls.length/3,1)
  const mesh=new T.Mesh(geometry,[0x88412e,0xd6bb90].map(color=>new T.MeshStandardMaterial({color,side:T.DoubleSide})))
+ if(glass.length){
+  geometry.addGroup((panels.length+walls.length)/3,glass.length/3,2)
+  mesh.material.push(new T.MeshStandardMaterial({color:0x8cbfc1,transparent:true,opacity:.29,depthWrite:false,side:T.DoubleSide}))
+ }
  mesh.userData.roofFaces=count
  mesh.castShadow=mesh.receiveShadow=true
  return mesh
+}
+export function describe(o){
+ const plain=({x,y})=>({x,y})
+ return faces(o).map(({p,edges,y})=>{
+  const intercept=y(new T.Vector2())-o.y
+  return {points:p.map(plain),roof:{eaves:edges.map(plain),intercept,
+   gradient:{x:y(new T.Vector2(1,0))-o.y-intercept,y:y(new T.Vector2(0,1))-o.y-intercept}}}
+ })
+}
+// Treat each sloping infill as a set of vertical strips. Shared by the
+// roof mesh, navigation and authoring validation, including ridge crossings.
+export function infill(o){
+ const strips=[],coverage=new Map()
+ for(const {p,y,edges} of faces(o)){
+  const holes=(o.roof.holes??[]).map(r=>r.map(point))
+  const triangles=T.ShapeUtils.triangulateShape(p,holes)
+  p.push(...holes.flat())
+  for(let i=1;i<edges.length;i+=2)spans(edges[i-1],edges[i],p,triangles,(a,b)=>{
+   const n=a.distanceTo(b)
+   if(n<1e-6||Math.max(y(a),y(b))<=o.y+.001)return
+   const offset=b.clone().sub(a).normalize().rotateAround(new T.Vector2(),Math.PI/2).multiplyScalar(.5)
+   let start=0,dir=1,at=0
+   for(let j=0;j<o.points.length;j++){
+    const u=point(o.points[j]),v=point(o.points[(j+1)%o.points.length]),l=u.distanceTo(v)
+    if(Math.abs(a.distanceTo(u)+a.distanceTo(v)-l)<.001&&Math.abs(b.distanceTo(u)+b.distanceTo(v)-l)<.001){
+     start=at+a.distanceTo(u);dir=a.distanceTo(u)<b.distanceTo(u)?1:-1;break
+    }
+    at+=l
+   }
+   const cuts=new Set([0,n]),holes=[]
+   for(const op of o.openings??[]){
+    const c=(op.distance-start)*dir,left=c-op.width/2,right=c+op.width/2
+    if(right<=0||left>=n)continue
+    holes.push({op,c})
+    for(let k=0;k<=24;k++)if(!k||k===24||op.arch)cuts.add(Math.max(0,Math.min(n,c-op.width/2*Math.cos(k*Math.PI/24))))
+   }
+   const list=[...cuts].sort((u,v)=>u-v)
+   for(let k=1;k<list.length;k++){
+    const l=list[k-1],r=list[k],mid=(l+r)/2
+    if(r-l<.00001)continue
+    const u=a.clone().lerp(b,l/n),v=a.clone().lerp(b,r/n)
+    const top=q=>Math.max(o.y,Math.min(y(q),y(q.clone().add(offset)),y(q.clone().sub(offset)))-.015)
+    const hit=holes.find(({op,c})=>Math.abs(mid-c)<op.width/2)
+    const add=(lo,hi,A,B,glass=false)=>strips.push({u,v,offset,lo,hi,A,B,glass})
+    if(!hit){add(o.y,o.y,top(u),top(v));continue}
+    const {op,c}=hit,sill=o.y+(op.window?3:0)
+    const head=x=>sill+op.height-(op.arch?Math.min(op.width/2,op.height*.4)*(1-Math.sqrt(Math.max(0,1-((x-c)*2/op.width)**2))):0)
+    const L=head(l),R=head(r)
+    if(L<=top(u)+.001&&R<=top(v)+.001)coverage.set(op.id,(coverage.get(op.id)??0)+r-l)
+    if(op.window){
+     add(o.y,o.y,sill,sill);add(sill,sill,L,R,true)
+    }
+    add(L,R,top(u),top(v))
+   }
+  })
+ }
+ return {strips,valid:(o.openings??[]).every(op=>Math.abs((coverage.get(op.id)??0)-op.width)<.002)}
 }

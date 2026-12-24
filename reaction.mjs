@@ -4,6 +4,7 @@ import {atDistance,trigger,length} from './navigation.mjs'
 import {center,reaches} from './spatial.mjs'
 import {reachOf,tolerance} from './melee.mjs'
 
+const unknown=t=>t.actor.hasCondition('undetected')||t.actor.hasCondition('unnoticed')
 function ready(t){
  return budget(t)?.reaction&&t.actor.canAttack&&t.actor.items.some(i=>['reactive-strike','attack-of-opportunity'].includes(i.slug))
 }
@@ -16,8 +17,9 @@ export function reactions({root,body,allowed,clear}){
    if(other===t||!allowed(other)||!other.actor.isOfType('creature')||!t.actor.isEnemyOf(other.actor))continue
    if((execute||game.user.isGM)&&!ready(other))continue
    const threat=body(other),mover=body(t)
-   const observed=!t.actor.hasCondition('undetected')&&!t.actor.hasCondition('unnoticed')
-   if(!observed&&execute)continue
+   if(!execute&&unknown(other))continue
+   const observed=!unknown(t)
+   if(!observed&&(execute||game.user.isGM))continue
    const reach=reachOf(other),extra=tolerance()
    const feet=trigger(action,p=>{
     const at={...mover,...p}
@@ -36,7 +38,7 @@ export function reactions({root,body,allowed,clear}){
    const pending=t.document.getFlag(id,'interrupt')
    if(!pending||pending.combat!==game.combat.id||pending.expires<Date.now())continue
    for(const other of canvas.tokens.placeables.filter(allowed)){
-    if(!other.isOwner||!pending.reactors.includes(other.id)||other.document.getFlag(id,'answer')===pending.key)continue
+    if(!other.isOwner||!ready(other)||unknown(t)||!pending.reactors.includes(other.id)||other.document.getFlag(id,'answer')===pending.key)continue
     const key=pending.key+other.id
     current.add(key)
     if(prompts.has(key))continue
@@ -67,13 +69,14 @@ export function reactions({root,body,allowed,clear}){
   for(const el of prompts.values())el.style.bottom=(182+i++*54)+'px'
  }
  async function wait(t,group){
+  if(unknown(t))return true
   const reactors=group.reactors.filter(r=>allowed(r)&&ready(r))
   if(!reactors.length)return true
   const key=foundry.utils.randomID()
   const pending={key,combat:game.combat.id,reactors:reactors.map(r=>r.id),expires:Date.now()+120000}
   await t.document.setFlag(id,'interrupt',pending)
   try{
-   while(reactors.some(r=>allowed(r)&&ready(r)&&r.document.getFlag(id,'answer')!==key)){
+   while(!unknown(t)&&reactors.some(r=>allowed(r)&&ready(r)&&r.document.getFlag(id,'answer')!==key)){
     if(!game.combat?.started||game.combat.id!==pending.combat||root.hidden||Date.now()>pending.expires||t.document.getFlag(id,'interrupt')?.key!==key)return false
     await new Promise(resolve=>setTimeout(resolve,120))
    }

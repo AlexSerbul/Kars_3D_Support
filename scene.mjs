@@ -16,6 +16,8 @@ export function validate(s){
  if(s?.version!==version)return ['Unsupported scene version']
  if(!Number.isSafeInteger(s.revision)||s.revision<1)errors.push('Invalid revision')
  if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
+ const t=s.terrain
+ if(t?.samples&&(!Number.isInteger(t.w)||!Number.isInteger(t.h)||t.w<1||t.h<1||t.w>600||t.h>600||!Array.isArray(t.samples)||t.samples.length!==(t.w+1)*(t.h+1)||!t.samples.every(number)))errors.push('Invalid terrain samples')
  const ids=new Set()
  const unique=o=>typeof o?.id==='string'&&o.id.length>0&&!ids.has(o.id)&&ids.add(o.id)
  if(!Array.isArray(s.objects)||s.objects.length>4096)return ['Invalid object list']
@@ -52,7 +54,15 @@ async function commit(scene,data,expected){
  if(prior)for(const key of Object.keys(prior))if(!(key in next))next[key]=null
  const issues=validate(next)
  if(issues.length)throw Error(issues.join(', '))
- await scene.setFlag(id,'scene',next)
+ // One Scene update keeps a new Level and the recipe in the same revision.
+ if(next.nativeLevels&&scene.levels?.size===1){
+  const upper=Math.min(...next.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
+  if(!Number.isFinite(upper))throw Error('Add an upper floor above 5 ft first')
+  const ground=scene.levels.sorted[0].toObject()
+  const levels=[{...ground,elevation:{...ground.elevation,top:upper}},
+   {_id:foundry.utils.randomID(),name:'Upper floor',elevation:{bottom:upper,top:upper+40},visibility:{levels:[ground._id]},sort:ground.sort+100000}]
+  await scene.update({levels,['flags.'+id+'.scene']:next})
+ }else await scene.setFlag(id,'scene',next)
  return next.revision
 }
 export function coordinates(rect,grid,origin){

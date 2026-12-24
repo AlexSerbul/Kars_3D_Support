@@ -1,6 +1,9 @@
+import {terrainHeight,cliff,slope} from './terrain.mjs'
+import {infill} from './roofs.js'
+import {railRuns} from './rails.js'
 // Continuous geometry in feet. Search nodes are internal only. Routes start
 // and end at the requested coordinates and smooth across unobstructed edges.
-import {pathLength} from './spatial.mjs'
+import {pathLength,intersects} from './spatial.mjs'
 const eps=.0005
 export const length=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z,a.y-b.y)
 const flat=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
@@ -23,7 +26,11 @@ function inside(p,poly){
  return hit
 }
 const polygon=o=>o.points.map(p=>({x:p.x,y:o.y,z:p.y}))
-const sizes={Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
+const sizes={'Round pillar':[2,2,10],'Square pillar':[2,2,10],Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
+export function footprint(f){
+ const [w,d,h]=sizes[f.asset]??[0,0,0],r=(f.roll??0)*Math.PI/180
+ return {w,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
+}
 export function geometry(map){
  const edges=[],floors=[],flights=[],bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
@@ -41,12 +48,16 @@ export function geometry(map){
   if(['Floor','Foundation'].includes(o.kind)){
    const cuts=map.objects.filter(c=>c.kind==='FloorCut'&&c.floorOwner===o.id).map(polygon)
    for(const s of map.objects.filter(s=>s.stairs?.slab===o.id))for(const c of s.stairs.cuts){
-    cuts.push([[c.west,c.south],[c.west,c.north],[c.east,c.north],[c.east,c.south]].map(([x,z])=>({x,z,y:o.y})))
+    if(c.points)cuts.push(c.points.map(p=>({x:p.x,z:p.y,y:o.y})))
+    else cuts.push([[c.west,c.south],[c.west,c.north],[c.east,c.north],[c.east,c.south]].map(([x,z])=>({x,z,y:o.y})))
    }
-   floors.push({y:o.y,poly:polygon(o),cuts})
+   floors.push({y:o.y,noWalk:o.noWalk,poly:polygon(o),cuts})
    for(const cut of cuts)cut.forEach((a,i)=>edge(a,cut[(i+1)%cut.length],0,o.y,o.y+.1,'void'))
   }
   if(o.stairs)flights.push(o.stairs.stops)
+  if(o.roof&&o.openings?.length)for(const {u,v,lo,hi,A,B,glass} of infill(o).strips){
+   edge({x:u.x,y:lo,z:u.y},{x:v.x,y:hi,z:v.y},.5,Math.min(lo,hi),Math.max(A,B),glass?'glass':'solid')
+  }
   if(o.kind!=='Wall')continue
   let offset=0
   const pts=polygon(o)
@@ -76,18 +87,21 @@ export function geometry(map){
  }
  for(const d of map.doors)if(!d.open)edge(d.hinge,d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
  for(const f of map.fixtures){
+  if(f.rail)for(const {p,q,post} of railRuns(map.objects,f,map.fixtures)){
+   if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,'rail')
+  }
   if(!f.mount||!Object.hasOwn(sizes,f.asset))continue
-  const [w,d,h]=sizes[f.asset],{center:p,heading:r,scale:s}=f.mount
+  const {w,d,h}=footprint(f),{center:p,heading:r,scale:s}=f.mount
   const points=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>({
    x:p.x+s*(a*w*Math.cos(r)-b*d*Math.sin(r))/2,y:p.y,z:p.z+s*(a*w*Math.sin(r)+b*d*Math.cos(r))/2}))
-  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+h*s,'prop'))
+  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),'prop'))
  }
  function surface(p){
   let y=null
   const t=map.terrain
-  if(t&&p.x>=t.west&&p.x<=t.west+t.w&&p.z>=t.south&&p.z<=t.south+t.h)y=0
+  y=terrainHeight(t,p)
   for(const f of floors){
-   if(f.y>p.y+1.01||!inside(p,f.poly)||f.cuts.some(c=>inside(p,c)))continue
+   if(f.noWalk||f.y>p.y+1.01||!inside(p,f.poly)||f.cuts.some(c=>inside(p,c)))continue
    y=Math.max(y??-Infinity,f.y)
   }
   return y
@@ -110,12 +124,15 @@ export function geometry(map){
   return true
  }
  function walk(a,b,r,h,others=[]){
-  if(Math.abs(a.y-b.y)>1.01)return false
+  const t=map.terrain
+  const follows=t?.samples&&Math.abs(a.y-terrainHeight(t,a))<.01&&Math.abs(b.y-terrainHeight(t,b))<.01
+  if(Math.abs(a.y-b.y)>1.01&&!follows)return false
   const n=Math.max(1,Math.ceil(flat(a,b)))
   const nearby=new Set()
   for(let i=0;i<=n;i++){
    const p=mix(a,b,i/n),y=surface(p)
    if(y===null||Math.abs(y-p.y)>1.01)return false
+   if(t?.samples&&y===terrainHeight(t,p)&&(cliff(t,p.x,p.z)||slope(t,p.x,p.z)>(t.walkLimit??60)))return false
    if(i%5===0||i===n){
     const width=Math.ceil((r+5)/10)
     for(let x=-width;x<=width;x++)for(let z=-width;z<=width;z++){
@@ -130,6 +147,13 @@ export function geometry(map){
    if(segmentGap(a,b,e.a,e.b)<r+e.r-(e.type==='prop'?.01:eps))return false
   }
   return !others.some(t=>t.y<Math.max(a.y,b.y)+h&&t.y+t.height>Math.min(a.y,b.y)&&pointGap(t,a,b)<r+t.radius-eps)
+ }
+ function landings(stops,r=2.5){
+  const at=(p,q,y)=>{
+   const scale=(r+.55)/flat(p,q)
+   return {x:p.x+(p.x-q.x)*scale,z:p.z+(p.z-q.z)*scale,y}
+  }
+  return [at(stops[0],stops[1],Math.floor(stops[0].y)),at(stops.at(-1),stops.at(-2),stops.at(-1).y)]
  }
  function plan(a,b,r=2.5,h=5,others=[]){
   const valid=(x,y)=>walk(x,y,r,h,others)
@@ -170,14 +194,11 @@ export function geometry(map){
    }
    return null
   }
-  if(Math.abs(a.y-b.y)<=1.01&&surface(a)===a.y&&surface(b)===b.y)return horizontal(a,b)
+  if((Math.abs(a.y-b.y)<=1.01||map.terrain?.samples&&terrainHeight(map.terrain,a)===a.y&&terrainHeight(map.terrain,b)===b.y)&&surface(a)===a.y&&surface(b)===b.y)return horizontal(a,b)
   for(const stops of flights){
    const first=stops[0],last=stops.at(-1)
-   const landing=(p,q,y)=>{
-    const scale=(r+.55)/flat(p,q)
-    return {x:p.x+(p.x-q.x)*scale,z:p.z+(p.z-q.z)*scale,y}
-   }
-   const chain=[landing(first,stops[1],Math.floor(first.y)),...stops,landing(last,stops.at(-2),last.y)]
+   const [low,high]=landings(stops,r)
+   const chain=[low,...stops,high]
    function attach(p){
     const i=stops.findIndex(t=>length(p,t)<.09)
     if(i>=0)return {index:i+1,path:[p]}
@@ -193,7 +214,7 @@ export function geometry(map){
   }
   return null
  }
- return {surface,walk,clear,plan,edges}
+ return {surface,walk,clear,plan,edges,landings}
 }
 export function actions(legs,speed){
  const result=[]
@@ -250,4 +271,28 @@ export function trigger(action,inside){
   walked+=d
  }
  return null
+}
+
+// Sweep a foot point through expanded cylinders only at execution. The
+// preview, shared path and advisory markers never contain unseen blockers.
+export function contactPath(start,points,blockers){
+ if(!blockers.length)return points
+ const expanded=blockers.map(b=>({...b,y:b.y-start.height+eps,
+  height:b.height+start.height-2*eps,radius:b.radius+start.radius-eps}))
+ for(let i=0;i<points.length;i++){
+  const a=points[i-1]??start,b=points[i]
+  const hit=p=>expanded.some(o=>intersects(a,p,o))
+  if(!hit(b))continue
+  let lo=0,hi=1
+  for(let j=0;j<20;j++){
+   const u=(lo+hi)/2
+   if(hit(mix(a,b,u)))hi=u
+   else lo=u
+  }
+  // Allow for rounding to a native board pixel.
+  const clipped=points.slice(0,i),d=length(a,b)
+  if(lo*d>.08)clipped.push(mix(a,b,lo-.04/d))
+  return clipped
+ }
+ return points
 }

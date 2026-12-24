@@ -32,3 +32,17 @@ Listen to `Hooks.on("kars3dReady", ({sceneId,revision}) => ...)` for a rebuilt b
 ## Assets
 
 Read `slots` for wood, plaster, glass, metal, fabric and light. Call `registerAssets(packId,{key:"models/prop.glb"})` with lowercase identifiers, relative packaged GLB or WebP paths and no parent traversal. `resolveAsset("pack-id:key")` returns the module path or null. Registration is a lookup contract. The private preview uses built-in placeholders and does not load external art.
+
+## Private M2 extension · Support 0.2.2
+
+Version 1 remains in place. Check capabilities after ready. The active GM can call await authoring.open(viewedScene,detachedRecipe), authoring.preview(next), authoring.level(base,showRoof), authoring.focus(xyz), and await authoring.close(). Open and close switch input ownership. A scene teardown also closes the preview. These calls keep the shared renderer, controls and scene. Use kars3dInput for board pointer events during Build. authoring.overlay(fn) subscribes to redraw and returns an unsubscribe callback. authoring.project(xyz) returns [screenX,screenY]. authoring.plane(event,y) and authoring.pick(event) return an XYZ point or null. await authoring.roofFaces(object) yields editable planes. diagnostics() exposes renderer counts, floor, roof and camera state.
+
+geometry(recipe) returns surface, walk, plan, clear, landings and edges from the same navigation builder as Play. terrainHeight(terrain,point) samples the rendered triangle grid. roomAt(recipe,point) returns a group ID or null. portalGraph(recipe) resolves overrides, endpoints, ambiguity and light transmission. zonesAt(recipe,point) returns containing volumes. None grants movement or vision by itself.
+
+Additional optional recipe data includes rooms with y/top, plan points, group and override, portals with opening and side references, zones with shape, rise and target, editable cubic knots with in/out offsets, sampled terrain and rotated treads. Grade samples run west to east by rows from south to north at 1 ft. Stair cuts may be plan rings. Stairs and closed leaves use the same XYZ positions for rendering and navigation. A secret closed leaf is withheld from player picking and concealed with wall geometry. Flag data is still accessible in a trusted world.
+
+Publishing nativeLevels on a single-Level Scene with an upper Floor above 5 ft adds one Level in the same Scene update, preserving the existing ID. Existing multi-Level scenes are untouched. Publish with an expected revision through the active GM. This is an optimistic client check, not a server transaction across competing sessions. The two-storey renderer remains the supported pilot.
+
+Support 0.2.2 adds authoring.stairRim(stair, elevation), returning the path used by the renderer for a stair opening. Public cliff and slope queries take terrain, east and north in feet. Roof.cone is represented by the cone boolean on a Gable's roof record. Furniture roll is measured in degrees, local before yaw. Secret leaf records may specify secretSide as both, from or to and revealed as an array of native User IDs. The side is evaluated from owned visible tokens at the opening elevation. GM views keep all leaves.
+
+authoring.roofClear(roof) checks the aperture width and crown at each infill strip against both faces of the sloping roof. Support emits the solid and glass sections, keeping the doorway void and both halves of an opening across the ridge. Use the same opening distances as a closed wall on a Gable or Shed. Clear apertures before replacing the roof with trimmed patches.
