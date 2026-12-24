@@ -1,3 +1,4 @@
+import {settleLanding,matchesWaypoint} from './handoff.mjs'
 import {stroke,strokeMaterial} from './stroke.mjs'
 import {scheduler} from './queries.mjs'
 import * as T from './three.module.js'
@@ -283,26 +284,38 @@ export function walking({root,v,selected,allowed,body,basis,levelAt,refresh}){
      if(stopped&&!safe.length){ui.notifications.info('Movement blocked at contact.');return false}
      const nativePath=waypoints(safe),doc=t.document
      const crosses=nativePath.some(p=>p.level!==doc._source.level)
+     const origin=canvas.level.id,target=nativePath.at(-1)
      if(crosses)transferring=doc.parent
      if(!await doc.move(nativePath,{showRuler:false,autoRotate:false,animation:{movementSpeed:1.5}}))return false
-     await t.movementAnimationPromise
      if(crosses){
-      // Foundry can rebuild its native canvas after the last owned token
-      // leaves a level. Keep the 3D route alive and rebind the placeable.
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
-      const deadline=performance.now()+15000
-      while((canvas.loading||!canvas.ready)&&performance.now()<deadline){
-       if(!game.socket.connected||root.hidden)return false
-       await new Promise(resolve=>setTimeout(resolve,30))
-      }
+      // The native move, the animation, and Foundry's auto-view change
+      // have separate lifetimes. A destroyed sprite may still report the
+      // previous waypoint. Only continue on the current, settled token.
+      const scene=doc.parent
+      const follows=origin!==target.level&&!game.user.isGM&&!scene.tokens.some(o=>
+       o!==doc&&!o.hidden&&o.isOwner&&o._source.level===origin&&(!scene.tokenVision||o.sight.enabled))
+      const result=await settleLanding(()=>{
+       if(!game.socket.connected||root.hidden||geo!==initialGeometry||!doc.isOwner||
+        scene.tokens.get(doc.id)!==doc||game.paused&&!game.user.isGM)return {abort:'scene or ownership changed'}
+       if(!matchesWaypoint(doc._source,target))return {abort:'native destination changed'}
+       if(receipt&&doc.getFlag(id,'travel')?.key!==receipt.key)return {abort:'movement receipt changed'}
+       if(canvas.loading||!canvas.ready)return {wait:'canvas not ready'}
+       if(canvas.scene!==scene)return {abort:'scene changed'}
+       if(follows&&canvas.level.id===origin)return {wait:'waiting for destination level'}
+       const token=canvas.tokens.get(doc.id)
+       if(!token||token.destroyed||token.document!==doc)return {wait:'waiting for miniature'}
+       if(!token.isOwner||receipt&&budget(token)?.turn!==receipt.turn)return {abort:'turn or ownership changed'}
+       return {token,ready:length(body(token),safe.at(-1))<.15,wait:'miniature position still updating'}
+      })
       transferring=null
-      if(!canvas.ready||canvas.scene!==doc.parent||root.hidden)return false
-      const current=canvas.tokens.get(doc.id)
-      if(!current?.isOwner)return false
-      t=actor=current
+      if(!result.token){
+       ui.notifications.warn('Movement stopped at level change ('+result.reason+'). Check the miniature before continuing.')
+       return false
+      }
+      t=actor=result.token
       if(!t.controlled)t.control({releaseOthers:true})
       refresh()
-     }
+     }else await t.movementAnimationPromise
      if(stopped){
       if(receipt)await t.document.unsetFlag(id,"travel")
       ui.notifications.info('Movement stopped at contact.')

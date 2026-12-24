@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-Preview runtime 0.4.0 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
+Preview runtime 0.4.1 for **Foundry 14.371 with Pathfinder Second Edition 8.7.2**. The adapter checks this exact pair. Install in a disposable world with trusted players. The runtime includes Three.js locally. No editor, asset pack or music module is required.
 
 Foundry manifest URL
 
@@ -79,6 +79,12 @@ For a model use a self-contained GLB 2.0 up to 32 MiB, for example assets/figure
 The ruler shows horizontal, vertical and direct distances. Range uses creature volumes. Walk cost estimates a path around terrain using the first token's dimensions or Medium for a point. It excludes other creatures. The movement planner checks actual blockers. Committed areas remain at their placed coordinates on the source token's flags. Select current occupants with Ctrl+Shift+Z. The owner or GM can remove an area there. Deleting its source removes the area.
 
 Adjust shadow, resolution, antialiasing, draw distance and frame cap in Configure Settings. Reload after changing antialiasing. Ctrl+Shift+J exports active frame intervals, render time, heap where available, geometry, asset and query counts. It excludes user, scene and token data.
+
+### Changes in 0.4.1
+
+The route planner checks the committed native waypoint and waits for the current token on the destination level before resuming a mixed route. An interrupted move is never replayed. A level handoff that cannot settle within 15 seconds stops the route. Check the token and remaining actions before continuing.
+
+Update in Foundry Setup with the world stopped. Reload all browsers. To roll back, reinstall the [0.4.0 manifest](https://github.com/AlexSerbul/Kars_3D_Support/releases/download/v0.4.0/module.json).
 
 ### Changes in 0.4.0
 

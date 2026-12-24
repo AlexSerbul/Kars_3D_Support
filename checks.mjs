@@ -242,3 +242,23 @@ assert.deepEqual(directFly,[p(),p(0,21),terrace])
 assert.deepEqual(actions([flyLeg(...directFly)],20,55).map(a=>a.cost),[52])
 assert.deepEqual(ascent.plan(terrace,p(),2.5,5,[],'fly'),directFly.slice().reverse())
 console.log('PASS single Fly over two deck edges, reverse descent and exact terrace landing')
+
+import {matchesWaypoint,settleLanding} from './handoff.mjs'
+const saved={x:1930,y:2600,elevation:11,level:'balcony'}
+assert.ok(matchesWaypoint(saved,{...saved}))
+for(const key of Object.keys(saved))assert.ok(!matchesWaypoint(saved,{...saved,[key]:0}))
+const previousToken={},replacement={}
+let ticks=0
+const clock={now:()=>ticks,sleep:async()=>{ticks++},timeout:12}
+const ready=token=>({token,ready:true})
+const bridged=await settleLanding(()=>[
+ ready(previousToken),{wait:'loading'},null,null,null,{ready:false,token:replacement},ready(replacement),ready(replacement)
+][ticks]??{wait:'drawing'},clock)
+assert.equal(ticks,7)
+assert.equal(bridged.token,replacement)
+ticks=0
+assert.equal((await settleLanding(()=>ticks?{abort:'interrupted'}:ready(previousToken),clock)).reason,'interrupted')
+ticks=0
+assert.equal((await settleLanding(()=>({wait:'no token'}),clock)).reason,'no token')
+assert.equal(ticks,12)
+console.log('PASS delayed native redraw, replaced token, saved endpoint, interrupted handoff, timeout')
