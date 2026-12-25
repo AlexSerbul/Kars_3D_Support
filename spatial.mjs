@@ -1,14 +1,19 @@
 const gap=(a,b)=>Math.max(0,Math.hypot(a.x-b.x,a.z-b.z)-a.radius-b.radius)
-export function distance(a,b){
+function rawDistance(a,b){
  const vertical=Math.max(0,a.y-b.y-b.height,b.y-a.y-a.height)
  return Math.hypot(gap(a,b),vertical)+5
 }
+// Round once, after combining horizontal and vertical body gaps.
+export function wholeFeet(ft){return Math.round(ft+1e-9)}
+export function distance(a,b){return wholeFeet(rawDistance(a,b))}
 export function pathLength(path){
  return path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p.x-path[i].x,p.y-path[i].y,p.z-path[i].z),0)
 }
 export function pointDistance(body,p){
- return distance(body,{...p,radius:0,height:0})-5
+ return rawDistance(body,{...p,radius:0,height:0})-5
 }
+// Exclusive upper boundary of rounded token range, for guides only.
+export function reachBoundary(feet){return Math.floor(feet+1e-6)+.5}
 export function reaches(a,b,reach,tolerance=0){
  return distance(a,b)<=reach+tolerance+1e-6
 }

@@ -1,10 +1,10 @@
 import * as T from './three.module.js'
-import {center,distance,flankGeometry} from './spatial.mjs'
+import {center,distance,flankGeometry,reachBoundary} from './spatial.mjs'
 
 // A sector paints the approach to a legal center, never a new collision radius.
 // Test the centers first. Extend only the innermost contact strip to the mini.
 export function sectors(foe,mover,partners,others,reach,base,geo){
- const contact=foe.radius+mover.radius,outer=contact+reach-5
+ const contact=foe.radius+mover.radius,outer=contact+reachBoundary(reach)-1e-6-5
  const paths=[]
  if(outer<contact||!Number.isFinite(outer))return paths
  const steps=Math.max(1,Math.min(96,Math.ceil((outer-contact)/.2)))

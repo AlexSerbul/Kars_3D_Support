@@ -11,6 +11,9 @@ export function strokeMaterial(width=2.6,dashed=true){
    uniform float width;
    attribute vec3 other;
    attribute vec2 corner;
+   #ifdef ROUTE_DASH
+    attribute float phase;
+   #endif
    varying vec2 strokeUV;
    void main(){
     vec4 a=projectionMatrix*modelViewMatrix*vec4(position,1.);
@@ -26,6 +29,9 @@ export function strokeMaterial(width=2.6,dashed=true){
     float side=corner.y*(width*.5+1.);
     p.xy+=2.*perp*side*p.w/viewport;
     strokeUV=vec2(corner.x*len,side)*p.w;
+    #ifdef ROUTE_DASH
+     strokeUV.x+=phase*p.w;
+    #endif
     gl_Position=p;
    }`,
   fragmentShader:`

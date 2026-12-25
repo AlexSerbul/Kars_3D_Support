@@ -96,7 +96,7 @@ export function paint(el,t,observer,body,pinned,view){
  const scale=n=>t.isOwner?n:Math.round(n/20)*20
  const pct=n=>scale(clamp(100*(n||0)/(hp?.max||1)))
  const health=pct(hp?.value)
- const range=observer&&observer!==t?distance(body(observer),body(t)).toFixed(1)+' ft':''
+ const range=observer&&observer!==t?distance(body(observer),body(t))+' ft':''
  const b=budget(t)
  const include=pinned&&canJoin(t)
  const signature=JSON.stringify([include,view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,

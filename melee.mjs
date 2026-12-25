@@ -1,6 +1,6 @@
 import {rules} from './rules.mjs'
 import {id} from './scene.mjs'
-import {center,distance,flankGeometry} from './spatial.mjs'
+import {center,distance,flankGeometry,reachBoundary} from './spatial.mjs'
 
 export const tolerance=()=>game.settings.get(id,'tolerance')
 export const reachOf=t=>rules?.reach(t)??0
@@ -36,7 +36,7 @@ export function guides({v,body,allowed}){
  }
  function mark(t,planning,selected){
   const a=body(t)
-  const r=a.radius+Math.max(0,reachOf(t)-5+tolerance())
+  const r=a.radius+Math.max(0,reachBoundary(reachOf(t)+tolerance())-5)
   const draw=(inner,mat)=>{
    const m=new T.Mesh(new T.RingGeometry(inner,r,96).rotateX(-Math.PI/2),mat)
    m.position.set(a.x,a.y+.058,-a.z);layer.add(m)

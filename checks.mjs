@@ -6,6 +6,23 @@ const cylinder=(x,y,z,size=5)=>({...p(x,y,z),radius:size/2,height:size})
 const a=cylinder(0)
 assert.equal(math.distance(a,cylinder(8,9)),10)
 assert.equal(math.distance(a,cylinder(7.5,0,0,10)),5)
+for(const [x,feet] of [[13.2,13],[13.5,14],[13.7,14],[5.499,5],[5.5,6]]){
+ assert.equal(math.distance(a,cylinder(x)),feet)
+ assert.equal(math.distance(cylinder(x),a),feet)
+ assert.equal(math.distance(a,cylinder(0,x)),feet)
+ assert.equal(math.reaches(a,cylinder(x),feet-1),false)
+ assert.equal(math.reaches(a,cylinder(x),feet),true)
+ assert.equal(math.pathLength([a,p(x)]),x)
+ assert.equal(math.pointDistance(a,p(x)),x-2.5)
+}
+assert.equal(math.distance(a,cylinder(8.4,8.4)),10)
+for(let i=0;i<360;i++){
+ const theta=i*Math.PI/180
+ for(const [d,expected] of [[13.499999,13],[13.5,14],[13.500001,14]]){
+  const q=cylinder(d*Math.cos(theta),0,d*Math.sin(theta))
+  assert.equal(math.distance(a,q),expected)
+ }
+}
 assert.equal(math.pathLength([a,p(30)]),30)
 assert.equal(math.pointDistance(a,p(14.5,10)),13)
 assert.equal(math.reaches(a,cylinder(5.25),5,.25),true)
@@ -104,8 +121,10 @@ assert.deepEqual([...knowledge(hall,[['pawn',observer]],visible,memory,{b:'hide'
 console.log('PASS sight, cover thresholds, glass, rooms, continuous portals, windows and memory')
 
 import {measure} from './tools.mjs'
-assert.deepEqual(measure(a,cylinder(8,9)),{horizontal:8,vertical:9,direct:Math.hypot(8,9),range:10})
+assert.deepEqual(measure(a,cylinder(8,9)),{horizontal:8,vertical:9,direct:12,range:10})
 assert.equal(measure(a,p(14.5,10)).range,13)
+assert.equal(measure(a,p(8,9)).direct,Math.hypot(8,9))
+assert.equal(measure(a,cylinder(13.5)).range,14)
 assert.equal(measure(p(),p(3,4)).range,5)
 console.log('PASS separate point, token and elevation range')
 

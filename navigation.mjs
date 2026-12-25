@@ -55,12 +55,10 @@ export function footprint(f){
  const [w,d,h]=sizes[f.asset]??[0,0,0],r=(f.roll??0)*Math.PI/180
  return {w,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
 }
-export function geometry(map){
- const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
- const blockedByRoof=roofBlocker(map.objects)
+export function ceilingLids(map){
  // Invisible underground lids participate in sight, never camera picking.
  // An open top, floor cut or stairwell retains the authored aperture.
- const lids=(map.rooms??[]).filter(r=>!r.orphan&&!r.openTop&&undergroundAt(map,r.y)).map(r=>{
+ return (map.rooms??[]).filter(r=>!r.orphan&&!r.openTop&&undergroundAt(map,r.y)).map(r=>{
   const slabs=map.objects.filter(o=>o.kind==='Floor'&&Math.abs(o.y-r.top)<eps)
   // A ceiling belongs only to the outer top of a group. A real floor
   // still blocks below even where two room volumes share an open span.
@@ -73,6 +71,11 @@ export function geometry(map){
   }
   return {y:r.top,poly:polygon(r),holes}
  })
+}
+export function geometry(map){
+ const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
+ const blockedByRoof=roofBlocker(map.objects)
+ const lids=ceilingLids(map)
  const edges=[],floors=[],flights=[],widths=new Map(),bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
  function edge(a,b,r,base,top,type='solid'){

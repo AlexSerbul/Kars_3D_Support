@@ -91,3 +91,11 @@ Without a provider, the module renders tokens, native sheets, movement, collisio
 A room may set openTop to true. The opening follows the interior of its points polygon at top. The default is closed. Physical floor and roof geometry still obstruct sight. Room knowledge is distinct from identifying individual occupants.
 
 For live Token placeables, api.cover(from, to) returns a frozen geometry report or null if unavailable or denied. api.sight(from, to) is GM-only and returns a cached frozen {sees} or null without initiating new queries. Treat null as unavailable. Recheck after movement and scene edits. Optional rules providers may restrict the presentation of otherwise visible tokens through identifiable and located.
+
+### Token measurements and presentation
+
+In 0.4.22, `api.spatial.distance(a, b)` returns whole feet for two token bodies. It combines the horizontal and vertical gaps before rounding to the nearest foot, with halves up. Point measurements, template inclusion, movement, contact and occlusion still use the original geometry.
+
+`api.faceTarget(fromToken, toToken)` accepts current identified Token placeables in Play. It returns false for unavailable, hidden or stale participants and during GM player preview. Call once locally for a newly witnessed public attack, never during history replay. Turning affects only the rendered miniature. It writes no document, broadcasts no message and does not affect sight.
+
+An optional rules provider may implement `dropItem(token, data, modifiers, valid)` for a native Item drag onto a visible owned miniature. The modifiers contain altKey and shiftKey. Recheck `valid()` after async resolution before delegating to the native sheet. Return true when handled. No second canvas drop is dispatched. Actor placement remains independent.

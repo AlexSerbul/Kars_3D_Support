@@ -1,11 +1,12 @@
 import {id} from './scene.mjs'
 import {lit} from './vision.mjs'
-import {pathLength,distance,pointDistance} from './spatial.mjs'
+import {pathLength,distance,pointDistance,wholeFeet} from './spatial.mjs'
 const fmt=n=>Number(n.toFixed(1))+' ft'
 export function measure(a,b){
  const horizontal=Math.hypot(a.x-b.x,a.z-b.z),vertical=Math.abs(a.y-b.y)
  const direct=Math.hypot(horizontal,vertical)
  const range=a.radius&&b.radius?distance(a,b):a.radius?pointDistance(a,b):b.radius?pointDistance(b,a):direct
+ if(a.radius&&b.radius)return {horizontal:wholeFeet(horizontal),vertical:wholeFeet(vertical),direct:wholeFeet(direct),range}
  return {horizontal,vertical,direct,range}
 }
 export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed}){

@@ -3,7 +3,7 @@ import {known} from './shroud.mjs'
 import {visionReady,exploredPair,lockedGroups,routeAllowed} from './vision.mjs'
 import {rules} from './rules.mjs'
 import {settleLanding,matchesWaypoint} from './handoff.mjs'
-import {stroke,strokeMaterial} from './stroke.mjs'
+import {routeLine,routeMaterial} from './route-ink.mjs'
 import {scheduler} from './queries.mjs'
 import * as T from './three.module.js'
 import {reserved,overlay,badge} from './ink.mjs'
@@ -19,7 +19,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  const leaders=ink.line('leader',false)
  const marks=new T.Group()
  v.space.add(marks)
- const lineMat=strokeMaterial()
+ const lineMat=routeMaterial()
  const ghost=new T.Mesh(new T.CylinderGeometry(.5,.5,1,32),new T.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.52,depthWrite:false}))
  ghost.visible=false;v.space.add(ghost)
  const invalid=new T.MeshBasicMaterial({color:0xff4444,transparent:true,depthWrite:false})
@@ -92,7 +92,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   const path=sample.path
   if(!Array.isArray(path)||path.length<2||path.length>256||path.some(p=>!Array.isArray(p)||p.length!==3||p.some(x=>!Number.isFinite(x)||Math.abs(x)>100000)))return
   const points=path.map(([x,y,z])=>new T.Vector3(x,y+.15,-z))
-  const line=stroke(points,lineMat)
+  const line=routeLine(v,points.filter((p,i)=>!i||!p.equals(points[i-1])),lineMat)
   line.userData.route=t.id
   v.space.add(line);v.invalidate()
   shared.set(userId,{line,t,timer:setTimeout(()=>forget(userId),15000)})
@@ -238,9 +238,10 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!mode)return {leg,plan,t}
   const advice=mode&&advisory(t,routeLegs,speed,flight)
   let feet=0
-  for(const move of plan){
+  const lines=plan.map(move=>move.path.map(p=>new T.Vector3(p.x,p.y+.2,-p.z)))
+  for(const [index,move] of plan.entries()){
    for(const group of reaction.events(t,move))marker(group.p,'!'+(group.reactors.length>1?' ×'+group.reactors.length:''))
-   const line=stroke(move.path.map(p=>new T.Vector3(p.x,p.y+.2,-p.z)),lineMat)
+   const line=routeLine(v,lines[index],lineMat,lines[index-1]?.at(-2),lines[index+1]?.[1])
    line.userData.segment=true
    marks.add(line)
    feet+=pathLength(move.path)
@@ -422,17 +423,32 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   labels=labels.filter(el=>el.isConnected)
   if(mode)marker(plan.at(-1).path.at(-1),'Destination',true)
   else drawStop(t,plan.at(-1).path.at(-1))
+  // Keep a completed receipt only until the next authorized action
+  // replaces it. Never clear another user's or a subsequent move's key.
+  let completed
+  async function finishReceipt(){
+   if(!completed)return
+   const {doc,key}=completed
+   completed=null
+   if(doc.parent?.tokens.get(doc.id)===doc&&doc.isOwner&&doc.getFlag(id,'travel')?.key===key)
+    await doc.unsetFlag(id,'travel')
+  }
   try{
    for(const [i,action] of plan.entries()){
-    if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM)break
+    if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM||
+       !game.socket.connected||geo!==initialGeometry||root.hidden||length(body(t),action.path[0])>.15)break
     const before=budget(t)
     const receipt=before&&{user:game.user.id,key:foundry.utils.randomID(),turn:before.turn}
-    if(receipt){
+    if(completed&&(completed.doc!==t.document||before?.turn!==completed.turn||t.document.getFlag(id,'travel')?.key!==completed.key))break
+    const interrupts=reaction.events(t,action,true)
+    const atomic=receipt&&action.mode==='stride'&&!interrupts.length&&action.path.length===2&&levelAt(action.path[1].y)===t.document._source.level
+    if(receipt&&!atomic){
      acknowledged.add(receipt.key)
      // A single native update charges this action and records its start.
      // No automatic continuation or repeat debit on load.
      await t.document.update({['flags.'+id+'.travel']:receipt,['flags.'+id+'.budget']:rules.changeBudget(before,-1,false)})
      if(t.document.getFlag(id,'travel')?.key!==receipt.key)break
+     completed=null
     }
     // All samples remain on the native path. In exploration, separate
     // server checkpoints at every tread would defer redirection until
@@ -445,7 +461,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     project()
     async function advance(points){
      if(!points.length)return true
-     if(receipt&&(t.document.getFlag(id,"travel")?.key!==receipt.key||budget(t)?.turn!==receipt.turn)||!game.socket.connected||geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
+     if(receipt&&(!atomic&&t.document.getFlag(id,"travel")?.key!==receipt.key||budget(t)?.turn!==receipt.turn)||!game.socket.connected||geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
       ui.notifications.warn('Scene changed. Replan from the current position.')
       return false
      }
@@ -460,9 +476,21 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
      const bridge=crosses&&action.mode==='fly'
      if(crosses)transferring=doc.parent
      if(bridge)v.holdFlight(doc.id,()=>doc.parent?.tokens.get(doc.id)===doc&&doc.isOwner&&!doc.hidden&&game.socket.connected,pace)
-     const save=doc.move(nativePath,{showRuler:false,autoRotate:false,karsTravel:!!job,animation:{movementSpeed:pace/canvas.grid.distance}})
+     // Foundry v14 accepts additional document data on a single destination.
+     // Start and debit this Stride together, never any later action.
+     let destination=nativePath
+     if(atomic){
+      acknowledged.add(receipt.key)
+      destination={...target,flags:{[id]:{travel:receipt,budget:rules.changeBudget(before,-1,false)}}}
+     }
+     const save=doc.move(destination,{showRuler:false,autoRotate:false,karsTravel:!!job,animation:{movementSpeed:pace/canvas.grid.distance}})
      if(job){job.saving=save;job.target=target}
-     if(!await save||job&&(journey!==job||job.next))return false
+     let saved
+     try{saved=await save}
+     finally{
+      if(atomic&&doc.getFlag(id,'travel')?.key===receipt.key)completed={doc,...receipt}
+     }
+     if(!saved||job&&(journey!==job||job.next)||atomic&&completed?.key!==receipt.key)return false
      if(job)job.saving=null
      if(crosses){
       // The native move, the animation, and Foundry's auto-view change
@@ -503,7 +531,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
      return length(body(t),points.at(-1))<.15
     }
     let cursor=0,feet=0
-    for(const group of reaction.events(t,action,true)){
+    for(const group of interrupts){
      const next=[]
      while(cursor+1<action.path.length){
       const distance=length(action.path[cursor],action.path[cursor+1])
@@ -517,7 +545,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     }
     if(!await advance(action.path.slice(cursor+1)))break
     if(length(body(t),action.path.at(-1))>.15)break
-    if(receipt&&t.document.getFlag(id,"travel")?.key===receipt.key)await t.document.unsetFlag(id,"travel")
+    if(receipt)completed={doc:t.document,...receipt}
     for(const line of [...marks.children])if(line.userData.segment){line.removeFromParent();line.geometry.dispose();break}
     v.invalidate()
    }
@@ -525,6 +553,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    return !!job&&!job.next&&journey===job&&length(body(t),job.path.at(-1))<.15
   }catch(err){console.error('Kars route',err);ui.notifications.warn('Movement stopped. Check the native token position.')}
   finally{
+   if(completed)await finishReceipt().catch(err=>console.warn('Kars movement receipt',err))
    if(job&&(job.next||journey!==job))return
    if(job)journey=null
    v.releaseFlight(t.id)

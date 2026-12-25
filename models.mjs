@@ -44,7 +44,7 @@ async function load(url,entry){
  const bounds=new T.Box3().setFromObject(scene)
  if(bounds.isEmpty()||!(bounds.max.y>bounds.min.y))throw Error('Empty model')
  entry.ready=true;entry.size=buffer.byteLength
- return {scene,bounds,clone}
+ return {scene,bounds,clone,ground:new Map()}
 }
 function get(url){
  if(!cache.has(url)){
@@ -109,8 +109,13 @@ export function dress(pawn,t,refresh){
    offset.rotation.x=Math.PI/2
    offset.position.y=0
   }else if(t.pose==='combat')offset.rotation.x=.13
-  group.rotation.y=T.MathUtils.degToRad(clamp(cfg.yaw,-360,360,0)-(t.rotation||0))
-  group.position.y=(show?t.height*.1:0)-new T.Box3().setFromObject(group).min.y
+  group.userData.offsetYaw=T.MathUtils.degToRad(clamp(cfg.yaw,-360,360,0))
+   group.rotation.y=group.userData.offsetYaw+(pawn.userData.facingYaw??-T.MathUtils.degToRad(t.rotation||0))
+  // A tilted bounding box can put empty corners below the feet. Measure
+   // actual vertices once per static asset and pose. Yaw never changes Y.
+   const tilt=offset.rotation.x
+   if(!asset.ground.has(tilt))asset.ground.set(tilt,new T.Box3().setFromObject(group,true).min.y/scale)
+   group.position.y=(show?t.height*.1:0)-asset.ground.get(tilt)*scale
   model.traverse(m=>{
    if(!m.isMesh)return
    m.castShadow=!t.ghost;m.receiveShadow=true

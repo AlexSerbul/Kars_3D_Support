@@ -350,6 +350,19 @@ async function mount(){
   e.preventDefault()
   e.stopPropagation()
   const data=foundry.applications.ux.TextEditor.implementation.getDragEventData(e)
+  if(data.type==='Item'&&rules?.dropItem){
+   // Use only the pawn under this drop. A native canvas drop would
+   // re-pick from a different projection and can target another actor.
+   const t=canvas.tokens.get(v.pick(e,true)),actor=t?.actor,scene=canvas.scene,serial=epoch,provider=rules
+   const valid=()=>!!(actor&&serial===epoch&&provider===rules&&inPlay()&&!previewing()&&
+    canvas.scene===scene&&canvas.tokens.get(t.id)===t&&t.document.parent===scene&&
+    t.actor===actor&&actor.isOwner&&t.isOwner&&playing(t)&&v.point(t.id))
+   if(!valid())return
+   try{
+    if(await provider.dropItem(t,data,{altKey:e.altKey,shiftKey:e.shiftKey},valid)===true&&valid())refresh()
+   }catch(err){console.error('Kars item drop',err);ui.notifications.error('Foundry could not apply the item.')}
+   return
+  }
   if(data.type!=='Actor')return
   const dest=v.walkPoint(e,0)
   if(!dest)return ui.notifications.warn('Drop the actor on a floor, stair or the ground.')
@@ -660,6 +673,9 @@ Hooks.once('ready',()=>{if(!supported())return
  const api=game.modules.get(recipe.id).api
  Object.defineProperty(api,'playing',{enumerable:true,get:inPlay})
  api.supportsArea=supportsArea
+ api.faceTarget=(a,b)=>!!(inPlay()&&!previewing()&&a!==b&&
+  loaded===canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision&&
+  participant(a)&&participant(b)&&!a.animationContexts?.has(a.movementAnimationName)&&v.landed(a.id)&&v.faceTarget(a.id,b.id))
  api.beginArea=(t,spec,validate)=>inPlay()&&area?.beginArea(t,spec,validate)===true
  Object.defineProperty(game.modules.get(recipe.id).api,'visible',{enumerable:true,get:()=>visible})
  if(sceneOK()&&!visible)start()
@@ -730,7 +746,7 @@ function draftBands(data){
 // keeps every untouched edge, prop, floor, light and roof in place.
 let priorDraft
 function draftKey({objects,doors,rooms,fixtures,terrain,underground,undergroundFloors,origin}){
- return JSON.stringify([objects.map(o=>o.kind==='Wall'?o.id:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
+ return JSON.stringify([objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
  wallFace:e=>editing?v.wallFace(e):null,

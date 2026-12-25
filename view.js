@@ -1,3 +1,4 @@
+import {figureEdges,clearEdges} from './figure-edge.mjs'
 import {uploadFog} from './fog-atlas.mjs'
 import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
@@ -6,7 +7,7 @@ import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,assetStats} from './models.mjs'
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
-import {footprint} from './navigation.mjs'
+import {footprint,ceilingLids} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
 import {makeRoof} from './roofs.js'
 import {railRuns} from './rails.js'
@@ -110,18 +111,71 @@ function dirtyShadows(animated=false){
  if(animated&&moving&&now-shadowStamp<100)return
  shadowStamp=now;renderer.shadowMap.needsUpdate=true
 }
-let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=true
+let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=renderer.shadowMap.enabled
 sun.shadow.mapSize.set(2048,2048)
 sun.shadow.bias=-.00018
 sun.shadow.normalBias=.055
 sun.shadow.radius=2
 scene.add(sun,sun.target)
+// Share the sight polygons, including real stair and shaft apertures.
+// One shadow caster outside the pickable level groups. It writes neither
+// depth nor colour to the camera and is reused across unrelated edits.
+let lidMesh,lidKey
+function shadowCeilings(map){
+ const lids=ceilingLids(map),key=JSON.stringify(lids)
+ if(key===lidKey)return
+ const vertices=[]
+ for(const {poly,holes,y} of lids){
+  function surface(outer,inner){
+   const triangles=T.ShapeUtils.triangulateShape(outer,inner)
+   const points=outer.concat(...inner)
+   for(const triangle of triangles)for(const index of triangle){
+    const p=points[index]
+    vertices.push(p.x,y-.015,-p.y)
+   }
+  }
+  const vectors=path=>path.map(p=>new T.Vector2(p.x,p.z))
+  const C=globalThis.ClipperLib
+  if(!holes.length||!C){surface(vectors(poly),holes.map(vectors));continue}
+  // Cuts may overlap or extend outside a room.
+  const clip=new C.Clipper(),tree=new C.PolyTree()
+  function add(path,type){
+   const p=path.map(q=>({X:Math.round(q.x*10000),Y:Math.round(q.z*10000)}))
+   if(!C.Clipper.Orientation(p))p.reverse()
+   clip.AddPath(p,type,true)
+  }
+  add(poly,C.PolyType.ptSubject)
+  for(const hole of holes)add(hole,C.PolyType.ptClip)
+  clip.Execute(C.ClipType.ctDifference,tree,C.PolyFillType.pftNonZero,C.PolyFillType.pftNonZero)
+  const contour=node=>node.Contour().map(q=>new T.Vector2(q.X/10000,q.Y/10000))
+  function collect(node){
+   surface(contour(node),node.Childs().map(contour))
+   for(const hole of node.Childs())hole.Childs().forEach(collect)
+  }
+  tree.Childs().forEach(collect)
+ }
+ if(lidMesh){
+  lidMesh.removeFromParent();lidMesh.geometry.dispose();lidMesh.material.dispose()
+  lidMesh=null
+ }
+ if(vertices.length){
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+  lidMesh=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide,colorWrite:false,depthWrite:false}))
+  lidMesh.castShadow=true
+  lidMesh.raycast=()=>{}
+  lidMesh.name='Underground ceiling shadows'
+  scene.add(lidMesh)
+ }
+ lidKey=key
+}
 function lightBounds(map){
  const bounds=new T.Box3()
  for(const o of map.objects)for(const p of o.points){
    bounds.expandByPoint(new V(p.x,o.y,-p.y))
    bounds.expandByPoint(new V(p.x,o.y+(o.rise||0),-p.y))
  }
+ if(lidMesh)bounds.expandByObject(lidMesh)
  const t=map.terrain
  if(t){
    bounds.expandByPoint(new V(t.west,0,-t.south))
@@ -409,6 +463,7 @@ function finishShader(shader){
  attribute vec4 karsFinish;
  varying vec2 wallUV;
  flat varying vec2 faceStyle;
+ varying float capSide;
  `+shader.vertexShader.replace('#include <begin_vertex>',`
  #include <begin_vertex>
  float u=position.x;
@@ -420,18 +475,22 @@ function finishShader(shader){
  #endif
  wallUV=vec2(karsFinish.z+u,y);
  bool stone=karsFinish.x==1.||karsFinish.y==1.||max(karsFinish.x,karsFinish.y)>2.;
- faceStyle=abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
+ capSide=position.z;
+ bool splitCap=stone&&normal.y>.99&&(karsFinish.x==2.||karsFinish.y==2.||min(karsFinish.x,karsFinish.y)==0.);
+ faceStyle=splitCap?vec2(-1.,karsFinish.x==1.||karsFinish.x>2.?1.:-1.):abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
  `)
  shader.fragmentShader=`
  varying vec2 wallUV;
  flat varying vec2 faceStyle;
+ varying float capSide;
  uniform float karsHover;
  float wallNoise(vec2 cell){return fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);}
  `+shader.fragmentShader.replace('#include <color_fragment>',`
  #include <color_fragment>
  vec2 uvWall=wallUV;
  vec2 fw=max(fwidth(uvWall),vec2(.001));
- if(faceStyle.x>.5){
+ if(faceStyle.x<0.)diffuseColor.rgb=capSide*faceStyle.y>0.?vec3(.305,.237,.154):vec3(.061,.024,.018);
+ else if(faceStyle.x>.5){
   if(faceStyle.x>2.5){
    float course=faceStyle.x>3.5?2.58:1.72;
    float mortar=smoothstep(.036-fw.y*.5,.036+fw.y*.5,(.5-abs(fract(uvWall.y/course)-.5))*course);
@@ -456,7 +515,7 @@ function finishShader(shader){
   }
   diffuseColor.rgb=mix(diffuseColor.rgb,faceStyle.x==2.?vec3(.26,.105,.04):vec3(.305,.237,.154),smoothstep(.16,.54,max(fw.x,fw.y)));
  }
- if(karsHover!=0.&&karsHover==faceStyle.y)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,1.,.71),.35);
+ if(faceStyle.x>=0.&&karsHover!=0.&&karsHover==faceStyle.y)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,1.,.71),.35);
  `)
 }
 export function wallFace(e){
@@ -572,7 +631,53 @@ export function patchWalls(data,changed){
  dirtyShadows();invalidate()
  return true
 }
-function wall(o,qa,map,plan,dirty){
+// The compiler splits contacts at common vertices. Work in the local
+// outgoing direction of each arm, independent of path winding and finish.
+function wallContacts(objects){
+ const nodes=new Map(),ends=new Map()
+ for(const o of objects)if(o.kind==='Wall'){
+  const arms=[];ends.set(o.id,arms)
+  for(const [i,p] of o.points.entries()){
+   const q=o.points[i+1]??(o.closed?o.points[0]:null)
+   if(!q)continue
+   const len=Math.hypot(q.x-p.x,q.y-p.y)
+   if(!len)continue
+   for(const [a,b] of [[p,q],[q,p]]){
+    const k=[o.y,o.rise??10,a.x,a.y].map(n=>Math.round(n*1e7)).join(':')
+    if(!nodes.has(k))nodes.set(k,[])
+    const arm={x:(b.x-a.x)/len,z:(b.y-a.y)/len,len}
+    nodes.get(k).push(arm);arms[i*2+Number(a===q)]=arm
+   }
+  }
+ }
+ const dot=(a,b)=>a.x*b.x+a.z*b.z
+ for(const arms of nodes.values()){
+  if(arms.length===2){
+   const [a,b]=arms,d=dot(a,b)
+   if(d<-.999999){a.inline=b.inline=true;continue}
+   const m=(a.z*b.x-a.x*b.z)/(1-d)
+   if(Number.isFinite(m)&&Math.abs(m)*.54<Math.min(a.len,b.len)*.48){
+    a.mitre=m;b.mitre=-m
+   }
+  }else if(arms.length>=3){
+   // A junction is a fan of half-width mitres meeting at the node.
+   // Each half ends at the bisector of its own adjacent pair, including
+   // the two slightly different tangents of a sampled curved host.
+   arms.sort((a,b)=>Math.atan2(a.z,a.x)-Math.atan2(b.z,b.x))
+   for(const [i,a] of arms.entries()){
+    const b=arms[(i+1)%arms.length],m=(a.z*b.x-a.x*b.z)/(1-dot(a,b))
+    if(!Number.isFinite(m)||Math.abs(m)*.54>Math.min(a.len,b.len)*.48)continue
+    a.split??=[0,0];b.split??=[0,0]
+    a.split[0]=m;b.split[1]=-m
+   }
+  }
+ }
+ return ends
+}
+let wallEnds=new Map()
+
+function wall(o,qa,map,plan,dirty,contacts=wallEnds){
+ const arms=contacts.get(o.id)??[]
  const spansByEdge=(plan??(o.knots||Array.isArray(o.sections)?spansFor(o):null))?.bySample
  const runs=dirty?wallRuns.get(o.id):[]
  wallRuns.set(o.id,runs)
@@ -588,8 +693,10 @@ function wall(o,qa,map,plan,dirty){
  const style=(name,both=false)=>({front:front?name:both?section?.front:null,back:back?name:both?section?.back:null})
  const joinedLeft=!!owner&&spansByEdge[i-1]===owner,joinedRight=!!owner&&spansByEdge[i+1]===owner
  const prevPoint=o.points[i-1],nextPoint=o.points[i+2]??o.points[0]
- const left=joinedLeft?-Math.tan((r-Math.atan2(p.y-prevPoint.y,p.x-prevPoint.x))/2):0
- const right=joinedRight?Math.tan((Math.atan2(nextPoint.y-q.y,nextPoint.x-q.x)-r)/2):0
+ const start=arms[2*i],endArm=arms[2*i+1]
+ const left=start?.split??start?.mitre??(joinedLeft?-Math.tan((r-Math.atan2(p.y-prevPoint.y,p.x-prevPoint.x))/2):0)
+ const right=endArm?.split??endArm?.mitre??(joinedRight?Math.tan((Math.atan2(nextPoint.y-q.y,nextPoint.x-q.x)-r)/2):0)
+ const postWidth=m=>Math.max(.55,.01+.54*(Array.isArray(m)?Math.max(...m.map(Math.abs)):Math.abs(m)))
  const lastRun=runs[i-1]
  // Coplanar continuations share trim. Never follow the wall around a turn.
  zone=lastRun&&Math.abs(lastRun.r-r)<1e-6?lastRun.zone:newZone()
@@ -605,16 +712,18 @@ function wall(o,qa,map,plan,dirty){
    if(hi<=lo)continue
    sides=s.sides
    const mid=(lo+hi)/2
-   const mitreA=joinedLeft&&Math.abs(lo)<1e-5?left:0
-   const mitreB=joinedRight&&Math.abs(hi-L)<1e-5?right:0
+   const mitreA=left&&Math.abs(lo)<1e-5?left:0
+   const mitreB=right&&Math.abs(hi-L)<1e-5?right:0
    if((mitreA||mitreB)&&rest[3]!=='glass'){
     // A sampled bend is one panel. End planes bisect the turn so the
     // adjoining samples share the same front and back contact edges.
     const [depth,up=0,side=0]=rest
-    const g=new T.BoxGeometry(hi-lo,h,depth),pos=g.attributes.position
+    const split=!side&&(Array.isArray(mitreA)||Array.isArray(mitreB))
+    const g=new T.BoxGeometry(hi-lo,h,depth,1,1,split?2:1),pos=g.attributes.position
     for(let k=0;k<pos.count;k++){
-     const x=pos.getX(k),shift=(x<0?mitreA:mitreB)*(pos.getZ(k)+side)
-     pos.setX(k,x+Math.max(-L*.43,Math.min(L*.43,shift)))
+     const x=pos.getX(k),z=pos.getZ(k)+side,end=x<0?mitreA:mitreB
+     const shift=z*(Array.isArray(end)?end[x*z<0?1:0]:end)
+     pos.setX(k,x+Math.max(-L*.48,Math.min(L*.48,shift)))
     }
     g.computeVertexNormals()
     const style=rest[3]==='finish'&&paintInfo(section,edge,at+mid)
@@ -638,12 +747,12 @@ function wall(o,qa,map,plan,dirty){
  const prev=o.points[i-1]??(o.closed?o.points.at(-1):null)
  const next=o.points[i+2]??(o.closed?o.points[(i+2)%o.points.length]:null)
  let butt=false
- if(a===0&&!joinedLeft&&joins(prev,p)){
+ if(a===0&&!left&&!joinedLeft&&joins(prev,p)){
   const square=Math.abs((q.x-p.x)*(p.x-prev.x)+(q.y-p.y)*(p.y-prev.y))<.00001
   butt=square&&b>.55
   a+=butt?.5:-.5
  }
- if(b===L&&!joinedRight&&joins(q,next))b+=.5
+ if(b===L&&!right&&!joinedRight&&joins(q,next))b+=.5
  if(masonry){
   // One structural core and applied timber on the reverse only. Split
   // masonry at real corners, never at a collinear control point.
@@ -654,12 +763,12 @@ function wall(o,qa,map,plan,dirty){
    line(o.tint??(qa?0x897e70:0xd6bb90),(lo+hi)/2,H,hi-lo,1,0,0,'finish')
    section=old
   }
-  const u=!joinedLeft&&a<=.5&&joins(prev,p)?Math.min(a+1.18,b):a
-  const end=!joinedRight&&b>L&&joins(q,next)?Math.max(u,b-1.68):b
+  const u=!joinedLeft&&a<=.5&&(joins(prev,p)||left||butt)?Math.min(a+1.18,b):a
+  const end=!joinedRight&&b>=L&&(right||b>L&&joins(q,next))?Math.max(u,b-(right?1.18:1.68)):b
   stone(a,u,true);stone(u,end,false);stone(end,b,true)
   if(front&&back)return
   // Stop reverse-side trim at the inner plane of a returning wall.
-  if(end<b&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
+  if(!right&&end<b&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
   if(b<=a)return
  }
  let mid=(a+b)/2,w=b-a
@@ -678,20 +787,20 @@ function wall(o,qa,map,plan,dirty){
  if(w>footStart+footEnd)timber(0x65402c,mid+(footStart-footEnd)/2,base,w-footStart-footEnd,1.04)
  let cursor
  if(joinedLeft||joinedRight){
-  const head=joinedLeft&&a===0?0:Math.min(.55,w*.4)
-  const tail=joinedRight&&b===L?0:Math.min(.55,w*.4)
+  const head=joinedLeft&&a===0?0:Math.min(a===0?postWidth(left):.55,w*.49)
+  const tail=joinedRight&&b===L?0:Math.min(b===L?postWidth(right):.55,w*.49)
   if(head>cheekWidth())timber(0x563427,a+(head+cheekWidth())/2,panel,head-cheekWidth(),1.08,base)
   if(tail)timber(0x563427,b-tail/2,panel,tail,1.08,base)
   function cheekWidth(){return butt?.04:0}
   cursor=a+head;fill(b-tail)
   return
  }
- const post=Math.min(.55,w),first=a+post/2
+ const post=Math.min(.55,w),headWidth=start?.inline&&a===0?post/2:a===0?Math.min(w,postWidth(left)):post,first=a+headWidth/2
  const cheek=butt?Math.min(.04,post/2):0
- timber(0x563427,first+cheek/2,panel,post-cheek,1.08,base)
- if(w<=post)return
- const lastStart=Math.max(a+post,b-post)
- cursor=a+post
+ timber(0x563427,first+cheek/2,panel,headWidth-cheek,1.08,base)
+ if(w<=headWidth)return
+ const lastStart=Math.max(a+headWidth,b-(endArm?.inline&&b===L?post/2:b===L?postWidth(right):post))
+ cursor=a+headWidth
  function fill(to){
   if(to<=cursor)return
   const width=to-cursor,t=(to+cursor)/2
@@ -705,7 +814,7 @@ function wall(o,qa,map,plan,dirty){
   cursor=j+post/2
  }
  fill(lastStart)
- timber(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
+ if(b>lastStart)timber(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
  }
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
  const t=op.distance-at;run(last,t-op.width/2);last=t+op.width/2
@@ -929,6 +1038,8 @@ export function refreshDraft(map,retain=true,editing=false){
   if(hasRoof)roof(!retain||showRoof)
 }
 function assemble(a,qa){
+ const contacts=wallContacts(a.objects)
+ if(!previewGroup)wallEnds=contacts
  for(let o of a.objects){level=storeyGroup(o.y)
  if(['Floor','Foundation'].includes(o.kind)){
   groundBatch=true
@@ -938,7 +1049,7 @@ function assemble(a,qa){
  if(o.kind==='Wall'){
   const plan=draftWalls&&!previewGroup?spansFor(o):null
   if(plan)draftWalls.set(o.id,plan)
-  wall(o,qa||a.native,a,plan)
+  wall(o,qa||a.native,a,plan,null,contacts)
  }
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
    sides=inside(a,t.x,t.y-.05,t.z)
@@ -987,6 +1098,7 @@ export function build(a,qa,retainCamera=false){
  upperY=bands[0]
  while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
  lamps.clear();emitters.length=0
+ shadowCeilings(a)
  lightBounds(a)
  ground=a.terrain
  home=!ground?[3,1,0]:a.native?[ground.west+ground.w/2,0,-ground.south-ground.h/2]:qa?[50,0,-50]:[73,1,-60];focus=qa?[26,66,77]:[8,23,34]
@@ -1086,12 +1198,59 @@ function pilot(id){
  flights.delete(id)
  return null
 }
+// Presentation only. A travelled displacement overrides any stationary
+// turn before the new position is drawn. Never use planned endpoints.
+const rotating=new Map()
+function applyYaw(p,yaw){
+ p.userData.facingYaw=yaw
+ const figure=p.children.find(o=>o.userData.figure)
+ if(figure)figure.rotation.y=yaw+figure.userData.offsetYaw
+}
+function faceMotion(p,dx,dz){
+ if(!p.visible||p.userData.team===3||Math.abs(dx)+Math.abs(dz)<1e-6)return
+ steer(p,Math.atan2(dx,dz),true)
+}
+export function faceTarget(a,b){
+ const p=pawns.get(a),q=pawns.get(b)
+ if(!p||!q||!p.visible||!q.visible||p.userData.team===3||q.userData.team===3||!point(a)||!point(b))return false
+ const dx=q.position.x-p.position.x,dz=q.position.z-p.position.z
+ if(Math.hypot(dx,dz)<.0001)return false
+ steer(p,Math.atan2(dx,dz),false)
+ return true
+}
+function steer(p,goal,travel){
+ const prior=rotating.get(p)
+ if(prior?.travel===travel&&Math.cos(goal-prior.goal)>1-1e-8)return
+ const from=p.userData.facingYaw??p.userData.nativeYaw??0
+ const delta=goal-from,angle=Math.atan2(Math.sin(delta),Math.cos(delta))
+ if(Math.abs(angle)<1e-6){rotating.delete(p);return}
+ const duration=travel?100+80*Math.abs(angle)/Math.PI:Math.max(100,Math.abs(angle)*1000/Math.PI)
+ // A curved path supplies a new tangent before every draw. Advance from
+ // the previous rendered sample even if several updates shared a frame.
+ const now=performance.now()
+ const start=travel&&prior?.travel?Math.max(prior.last,now-50):now
+ rotating.set(p,{from,angle,goal,travel,start,last:start,duration})
+ invalidate()
+}
+function rotateFigures(now){
+ for(const [p,t] of rotating){
+  if(!p.visible||pawns.get(p.userData.id)!==p||p.userData.team===3){rotating.delete(p);continue}
+  const u=Math.max(0,Math.min(1,(now-t.start)/t.duration))
+  t.last=now
+  const progress=t.travel?u*(2-u):u*u*(3-2*u)
+  applyYaw(p,t.from+t.angle*progress)
+  dirtyShadows(u<1)
+  if(u>=1)rotating.delete(p)
+  else again=true
+ }
+}
 function animateFlights(now){
  for(const [id,f] of flights){
   const p=pawns.get(id)
   if(!p)continue
   if(!pilot(id)){p.visible=false;continue}
   const q=f.track.sample(now)
+  faceMotion(p,q.x-p.position.x,-q.z-p.position.z)
   p.position.set(q.x,q.y,-q.z);p.visible=true
   p.children[3].visible=f.selected
   if(turnId===id){turnMarker.position.copy(p.position);turnMarker.position.y+=.14}
@@ -1146,7 +1305,10 @@ function settleTurns(now){
   if(pawns.get(id)!==t.pawn||pilot(id)){turning.delete(id);continue}
   const fraction=Math.min(1,(now-t.time)/140)
   if(fraction<.5)t.pawn.position.lerpVectors(t.start,t.pivot,fraction*2)
-  else t.pawn.position.lerpVectors(t.pivot,t.goal,fraction*2-1)
+  else{
+   faceMotion(t.pawn,t.goal.x-t.pivot.x,t.goal.z-t.pivot.z)
+   t.pawn.position.lerpVectors(t.pivot,t.goal,fraction*2-1)
+  }
   updateLevel(t.pawn);dirtyShadows(true)
   if(fraction>=1)turning.delete(id)
   else again=true
@@ -1181,6 +1343,11 @@ export function sync(list,selected){
    if(p.userData.ready)motion()
    dirtyShadows(p.userData.ready)
  }
+ const nativeYaw=-T.MathUtils.degToRad(t.rotation||0)
+ if(p.userData.nativeYaw!==nativeYaw||t.team===3){
+  rotating.delete(p);p.userData.facingYaw=undefined;p.userData.nativeYaw=nativeYaw
+ }
+ if(p.userData.ready&&!pilot(id)&&!turning.has(id))faceMotion(p,t.point.x-p.position.x,-t.point.z-p.position.z)
  dress(p,t,()=>{dirtyShadows();invalidate()})
  p.userData.ready=true
  if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
@@ -1208,7 +1375,21 @@ export function project(x,y,z){
   const q=new V(x,y,-z).project(cam)
   return [(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]
 }
-export function pick(e){let ray=new T.Raycaster();ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam);return ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>h.object.userData.id)?.object.userData.id}
+export function pick(e,drop=false){
+ const ray=new T.Raycaster()
+ ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+ const first=ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>
+  h.object.userData.id&&(!drop||h.object.visible&&h.object.material.visible!==false&&h.object.material.opacity>0))
+ if(!first)return
+ if(drop){
+  // Never drop onto the hidden fallback cylinder, through fog, or on
+  // another pawn behind a solid wall. The focused body cuts its own hole.
+  ray.far=first.distance-.001
+  if(opaqueFog(ray))return
+  if(first.object.userData.id!==observed&&(!clearClick(ray,first)||ray.intersectObjects([...leaves.values()].filter(m=>m.visible&&m.parent.visible&&!m.parent.userData.cutaway),false).length))return
+ }
+ return first.object.userData.id
+}
 export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).position.clone().sub(controls.target);cam.position.add(delta);controls.target.add(delta);controls.update();invalidate()}
 const overlays=new Set(),preDraw=new Set()
 export function beforeDraw(handler){preDraw.add(handler);return ()=>preDraw.delete(handler)}
@@ -1216,14 +1397,23 @@ export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(dr
 export function render(){
  const before=performance.now()
  if(tickRooms(before))again=true
- animateFlights(before);settleTurns(before);revealPawns(before);stepCamera();controls.update();ceiling();reprojectDoor()
+ animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();ceiling();reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  uploadFog(renderer)
  projectAreas(renderer,scene)
  const restore=prepareBuffer()
  updateReveal()
- renderer.render(scene,cam);displayFrames++
+ let targeted=false
+ for(const pawn of pawns.values()){
+  if(pawn.userData.edge!=null&&!pawn.children[2].visible)targeted=true
+  if(pawn.children[2].visible&&pawn.userData.edge!=null)fallbackEdge(pawn,pawn.userData.edge)
+  else if(pawn.userData.outline)pawn.userData.outline.visible=false
+ }
+ renderer.render(scene,cam)
+ if(targeted)figureEdges(renderer,cam,pawns)
+ else clearEdges()
+ displayFrames++
  const done=painted;painted=null;done?.()
  // Animate only the newly rendered live canvas. No saved scene pixels,
  // intermediate WebGL sizes or additional draws for the transition.
@@ -1495,8 +1685,12 @@ for(const s of [-.51,.51])shell.push(new V(s,-.5,0),new V(s,.5,0))
 const cage=strokeGeometry(shell,true)
 export function outline(id,color){
  const p=pawns.get(id)
+ if(!p||p.userData.edge===color)return
+ p.userData.edge=color
+ invalidate()
+}
+function fallbackEdge(p,color){
  let lines=p.userData.outline
- if(color===null){if(lines)lines.visible=false;return}
  if(!lines){
   lines=stroke(cage,strokeMaterial(2.6,false))
   lines.scale.set(miniDiameter(p.userData),p.userData.height,miniDiameter(p.userData))
@@ -1518,7 +1712,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
@@ -1776,7 +1970,13 @@ export function focusAt(p){
  const d=new V(p.x,p.y,-p.z).sub(controls.target)
  controls.target.add(d);cam.position.add(d);controls.update();invalidate()
 }
-export function quality(){resize();renderer.shadowMap.enabled=setting('shadows',true);dirtyShadows();invalidate()}
+export function quality(){
+ resize()
+ // The light's caster count selects the receiver shader variant. Changing
+ // only shadowMap.enabled leaves the old shadow texture visible until reload.
+ sun.castShadow=renderer.shadowMap.enabled=setting('shadows',true)
+ dirtyShadows();invalidate()
+}
 export function report(){
  const avg=xs=>xs.reduce((a,b)=>a+b,0)/Math.max(1,xs.length)
  return {samples:intervals.length,fps:intervals.length?1000/avg(intervals):null,frameMs:avg(intervals),
