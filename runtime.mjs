@@ -417,7 +417,10 @@ function restoreStage(){
 }
 function coverStage(){
  const stage=canvas.stage
- const skip=game.settings.get(recipe.id,'skipBoard')&&(!canvas.scene.tokenVision||editing&&game.user.isGM)
+ // Only extend Play to individual exploration. Shared or unknown modes keep native drawing.
+ const individual=canvas.scene.fog?.mode===CONST.FOG_EXPLORATION_MODES.INDIVIDUAL
+ const visionSkip=!editing&&individual&&game.settings.get(recipe.id,'skipVisionBoard')
+ const skip=game.settings.get(recipe.id,'skipBoard')&&(!canvas.scene.tokenVision||editing&&game.user.isGM||visionSkip)
  if(coveredStage!==stage||!skip)restoreStage()
  if(!coveredStage&&stage?.renderable&&skip){
   coveredStage=stage
@@ -585,6 +588,11 @@ Hooks.once('init',()=>{
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
  game.settings.register(id,'tolerance',{name:'3D melee tolerance (ft)',type:Number,default:.25,range:{min:0,max:2,step:.05},scope:'world',config:true,onChange:refresh})
  game.settings.register(id,'skipBoard',{name:'Skip covered 2D drawing in 3D',scope:'client',type:Boolean,default:true,config:true,onChange:()=>{if(visible)coverStage()}})
+ game.settings.register(id,'skipVisionBoard',{
+  name:'Also skip 2D drawing with token vision',scope:'client',type:Boolean,default:false,config:true,
+  hint:'Requires “Skip covered 2D drawing in 3D”. Applies to individual fog in 3D Play. Leave off if another module needs the live 2D image.',
+  onChange:()=>{if(visible)coverStage()}
+ })
  game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>{if(on)start();else stop()}})
  game.keybindings.register(id,'cancel',{
   name:'Cancel active 3D interaction',editable:[{key:'Escape'}],
@@ -703,7 +711,7 @@ for(const name of ['createWall','updateWall','deleteWall'])Hooks.on(name,wall=>{
  start()
 })
 Hooks.on('updateScene',(scene,changes)=>{
- if(visible&&!editing&&scene.id===canvas.scene?.id&&'tokenVision' in changes)coverStage()
+ if(visible&&!editing&&scene.id===canvas.scene?.id&&('tokenVision' in changes||'fog' in changes||'fog.mode' in changes))coverStage()
  if(scene.id!==canvas.scene?.id)return
  if(visible&&!editing&&('grid' in changes||'levels' in changes||'walls' in changes))observations.clear()
  if(!changes.flags?.[recipe.id])return

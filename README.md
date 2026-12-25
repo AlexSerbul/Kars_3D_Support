@@ -1,4 +1,10 @@
-# Kars 3D Support 0.4.19
+# Kars 3D Support 0.4.20
+
+## Optional performance setting
+
+In Game Settings → Configure Settings → Kars 3D Support, leave **Skip covered 2D drawing in 3D** enabled and turn on **Also skip 2D drawing with token vision**. Save changes on each client. This new option defaults to off. Switching either setting off restores native drawing in vision-enabled Play.
+
+This applies only while a Kars 3D scene covers the board in Play with individual fog exploration. Foundry continues computing sight and saving exploration. Shared fog and disabled exploration keep their previous behavior. Return to 2D to draw the native board normally. Leave the option off for modules that sample the live native board image. Existing choices for Build and scenes without token vision are unchanged.
 
 For Foundry VTT generation 14. Tested core version 14.371. The module bundles Three.js and requires no particular game system, editor, asset pack or rules provider. Use a disposable world with trusted players.
 
