@@ -2,7 +2,25 @@ import * as T from './three.module.js'
 import {resolveAsset,id} from './scene.mjs'
 const cache=new Map(),active=new WeakMap()
 const clamp=(x,lo,hi,def)=>Number.isFinite(x)?Math.min(hi,Math.max(lo,x)):def
-const file=key=>resolveAsset(key)??(/^(?:modules|worlds|assets)\/(?:[\w-]+\/)*[\w-]+\.glb$/i.test(key)?key:null)
+const local=key=>typeof key==='string'&&/^(?:modules|worlds|assets)\/(?:[\p{L}\p{N} _().-]|%20)+(?:\/(?:[\p{L}\p{N} _().-]|%20)+)*$/u.test(key)&&!key.split('/').some(p=>p==='.'||p==='..')
+const file=key=>resolveAsset(key)??(local(key)&&/\.glb$/i.test(key)?key:null)
+const maps=new Map()
+function override(path){
+ if(!local(path)||!/[.](png|jpe?g|webp)$/i.test(path))return null
+ if(!maps.has(path))maps.set(path,(async()=>{
+  const url=globalThis.foundry?.utils?.getRoute?.(path)??path
+  const r=await fetch(url,{mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(15000)})
+  if(!r.ok||Number(r.headers.get('Content-Length'))>16777216)throw Error('Texture unavailable')
+  const image=await r.blob()
+  if(image.size>16777216||!/^image\/(png|jpeg|webp)$/i.test(image.type))throw Error('Unsupported texture')
+  const data=await createImageBitmap(image,{colorSpaceConversion:'none',premultiplyAlpha:'none'})
+  if(Math.max(data.width,data.height)>4096){data.close();throw Error('Oversize texture')}
+  const tex=new T.Texture(data)
+  tex.flipY=false;tex.colorSpace=T.SRGBColorSpace;tex.needsUpdate=true
+  return tex
+ })().catch(()=>{maps.delete(path);return null}))
+ return maps.get(path)
+}
 export function assetStats(){
  const list=Array.from(cache.values())
  return {requested:list.length,failed:list.filter(e=>e.failed).length,loaded:list.filter(e=>e.ready).length,bytes:list.reduce((n,x)=>n+x.size,0)}
@@ -22,11 +40,11 @@ async function load(url,entry){
  inspectGLB(buffer)
  const manager=new T.LoadingManager()
  manager.setURLModifier(uri=>{if(!uri.startsWith('blob:'))throw Error('Embedded resources only');return uri})
- const {scene,animations}=await new GLTFLoader(manager).parseAsync(buffer,'')
+ const {scene}=await new GLTFLoader(manager).parseAsync(buffer,'')
  const bounds=new T.Box3().setFromObject(scene)
  if(bounds.isEmpty()||!(bounds.max.y>bounds.min.y))throw Error('Empty model')
  entry.ready=true;entry.size=buffer.byteLength
- return {scene,animations,bounds,clone}
+ return {scene,bounds,clone}
 }
 function get(url){
  if(!cache.has(url)){
@@ -36,56 +54,76 @@ function get(url){
  }
  return cache.get(url).promise
 }
+// A decoded image can be shared, but UVs and sampler state come from the original material.
+const variants=new WeakMap()
+function materialTexture(texture,source,entry){
+ if(!source)return texture
+ if(!variants.has(texture))variants.set(texture,new WeakMap())
+ const bySource=variants.get(texture)
+ if(!bySource.has(source)){
+  const map=texture.clone()
+  for(const key of ['mapping','channel','wrapS','wrapT','magFilter','minFilter','anisotropy','rotation','matrixAutoUpdate'])map[key]=source[key]
+  for(const key of ['offset','repeat','center','matrix'])map[key].copy(source[key])
+  map.needsUpdate=true
+  bySource.set(source,{map,uses:0})
+ }
+ const variant=bySource.get(source)
+ variant.uses++
+ entry.cleanup.push(()=>{if(!--variant.uses){variant.map.dispose();bySource.delete(source)}})
+ return variant.map
+}
 export function release(pawn){
  const old=active.get(pawn)
  old?.group?.removeFromParent()
- old?.group?.traverse(o=>{o.skeleton?.dispose();if(o.userData.ghostMaterial||o.userData.normal)o.material.dispose()})
+ old?.cleanup.forEach(fn=>fn())
+ old?.group?.traverse(o=>{o.skeleton?.dispose();if(o.userData.normal)o.material.dispose();if(o.userData.ownedMaterial)(o.userData.normal??o.material).dispose()})
  active.delete(pawn)
  pawn.children[2].visible=true
 }
 const bases={round:new T.CylinderGeometry(.5,.5,1,40),square:new T.BoxGeometry(1,1,1),hex:new T.CylinderGeometry(.5,.5,1,6)}
 export function dress(pawn,t,refresh){
- const cfg=t.model??{},url=file(cfg.asset),base=Object.hasOwn(bases,cfg.base)?cfg.base:'round'
- for(const m of pawn.children.slice(0,2))m.geometry=bases[base]
- const signature=JSON.stringify([url,cfg.scale,cfg.yaw,t.rotation,t.pose,t.ghost])
+ const cfg=t.model??{},url=t.team===3?null:file(cfg.asset||'modules/kars-3d-support/minis/Knight.glb'),base=Object.hasOwn(bases,cfg.base)?cfg.base:'round'
+ const show=cfg.showBase!==false
+ for(const m of pawn.children.slice(0,2)){m.geometry=bases[base];m.visible=show}
+ pawn.children[2].position.y=t.height*(show?.55:.45)
+ const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.yaw,t.rotation,t.pose,t.ghost])
  if(active.get(pawn)?.signature===signature)return
  release(pawn)
- const entry={signature}
+ const entry={signature,cleanup:[]}
  active.set(pawn,entry)
  for(const m of pawn.children.slice(0,3)){
   m.material.transparent=!!t.ghost;m.material.opacity=t.ghost ? .36 : 1;m.castShadow=!t.ghost
  }
- if(!url?.endsWith('.glb'))return
- get(url).then(asset=>{
-  if(!asset||active.get(pawn)!==entry)return
-  const {scene,bounds,animations,clone}=asset
+ if(!url||!/[.]glb$/i.test(url))return
+ pawn.children[2].visible=false
+ Promise.all([get(url),override(cfg.texture)]).then(([asset,texture])=>{
+  if(active.get(pawn)!==entry)return
+  if(!asset){pawn.children[2].visible=true;refresh();return}
+  const {scene,bounds,clone}=asset
   const group=new T.Group(),model=clone(scene),offset=new T.Group()
   const scale=t.height*.9*clamp(cfg.scale,.1,4,1)/(bounds.max.y-bounds.min.y)
   offset.scale.setScalar(scale)
   offset.position.set(-(bounds.min.x+bounds.max.x)*scale/2,-bounds.min.y*scale,-(bounds.min.z+bounds.max.z)*scale/2)
   offset.add(model);group.add(offset)
-  const clip=animations.find(c=>c.name.toLowerCase().includes(t.pose))
-  if(clip){
-   const mixer=new T.AnimationMixer(model)
-   mixer.clipAction(clip).play()
-   mixer.setTime(clip.duration*.5)
-  }else if(t.pose==='prone'){
+  if(t.pose==='prone'){
    offset.rotation.x=Math.PI/2
    offset.position.y=0
   }else if(t.pose==='combat')offset.rotation.x=.13
   group.rotation.y=T.MathUtils.degToRad(clamp(cfg.yaw,-360,360,0)-(t.rotation||0))
-  group.position.y=t.height*.1-new T.Box3().setFromObject(group).min.y
+  group.position.y=(show?t.height*.1:0)-new T.Box3().setFromObject(group).min.y
   model.traverse(m=>{
    if(!m.isMesh)return
    m.castShadow=!t.ghost;m.receiveShadow=true
-   if(t.ghost){
-    m.material=m.material.clone();m.material.transparent=true;m.material.opacity=.36
-    m.userData.ghostMaterial=true
+   m.userData.id=pawn.userData.id
+   if(texture||t.ghost){
+    m.material=m.material.clone();m.userData.ownedMaterial=true
+    if(texture)m.material.map=materialTexture(texture,m.material.map,entry)
+    if(t.ghost){m.material.transparent=true;m.material.opacity=.36}
    }
   })
   pawn.children[2].visible=false
   group.userData.figure=true;entry.group=group;pawn.add(group);refresh()
- }).catch(()=>{if(active.get(pawn)===entry)release(pawn)})
+ }).catch(()=>{if(active.get(pawn)===entry){pawn.children[2].visible=true;refresh()}})
 }
 export async function configure(t){
  if(!t||!game.user.isGM)return ui.notifications.warn('Select one miniature as GM.')
@@ -98,6 +136,6 @@ export async function configure(t){
  }},
  ok:{label:'Save',callback:(e,b)=>Object.fromEntries(new FormData(b.form))},rejectClose:false})
  if(!result)return
- if(result.asset&&!file(result.asset)?.endsWith('.glb'))return ui.notifications.warn('Use a registered model or a local GLB under modules, worlds or assets.')
+ if(result.asset&&!file(result.asset))return ui.notifications.warn('Use a registered model or a local GLB under modules, worlds or assets.')
  await t.document.setFlag(id,'miniature',{...result,scale:Number(result.scale),yaw:Number(result.yaw)})
 }

@@ -1,4 +1,14 @@
-# Kars 3D Support 0.4.20
+# Kars 3D Support 0.4.21
+
+## Static miniatures
+
+In a Kars 3D scene open Token Configuration → Appearance, or edit an actor’s prototype token. Normal Foundry token configuration and file browsing permissions apply. Saving a prototype changes future placements. Edit a placed token to change that instance.
+
+- **Select Model** opens the GLB picker. The four included models are Knight, Mage, Rogue and Barbarian in modules/kars-3d-support/minis. An empty field uses Knight. A model that fails to load falls back to a neutral cylinder. Existing explicit models are retained.
+- **Select Texture** overrides the base color map for that token. Use a local PNG, JPEG or WebP matching the model’s UV layout, up to 4096 pixels per side and 16 MiB. Clearing restores the embedded appearance. Invalid overrides fall back to the embedded map. Paths must be in modules, worlds or assets.
+- **Show token base** defaults to on. The miniature rests on the ground when off. Team colors are disabled. Selection and targeting remain available. Appearance does not change collision, vision or movement size.
+
+Native 2D appearance is retained. Imported models are static and must be self-contained GLB files up to 32 MiB. The included static adaptations are from Kay Lousberg’s KayKit Adventurers under CC0. See [credits](minis/ATTRIBUTION.txt) and [license](minis/LICENSE.txt).
 
 ## Optional performance setting
 

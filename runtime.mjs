@@ -1,3 +1,4 @@
+import {installAppearance} from './appearance.mjs'
 import {supportsArea} from './area-spec.mjs'
 import {prepare,tagged} from './door-state.mjs'
 import {eligibility,activeObservers,readSight} from './eligibility.mjs'
@@ -201,7 +202,7 @@ function paintScene(){
    continue
   }
   const model=t.document.flags?.[recipe.id]?.miniature
-  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model,pose:model&&rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
+  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model,pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
    const el=document.createElement('div')
    el.className='pawn-label';root.append(el);labels.set(id,el)
@@ -221,7 +222,7 @@ function paintScene(){
  for(const [id,pawn] of v.pawns){
   const targeted=game.user.targets.has(canvas.tokens.get(id)),ring=pawn.children[3]
   ring.visible=sel.has(id)
-  v.outline(id,area.hits.has(id)?0xffffff:targeted?[0x34dff5,0xbb9bff,0xff604b,0xffffff][pawn.userData.team]:null)
+  v.outline(id,area.hits.has(id)?0xffffff:targeted?0xffbd45:null)
  }
  walk?.update()
  hints.update(a,hover,walk.active(),walk.geometry())
@@ -804,3 +805,5 @@ Hooks.on('updateToken',(doc,changes)=>{
 for(const action of ['create','update','delete'])Hooks.on(action+'Combat',combat=>{
  if(combat.scene?.id===canvas.scene?.id)signal('Combat',{action,combatId:combat.id,round:combat.round,turn:combat.turn})
 })
+
+installAppearance(inPlay)

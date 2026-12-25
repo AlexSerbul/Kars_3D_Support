@@ -1098,20 +1098,10 @@ function animateFlights(now){
   if(!f.track.done(now)){motion();dirtyShadows(true);again=true}
  }
 }
-const teamColors=['#22d5f4','#f3cf69','#ff594b']
-export function teamColor(team){return teamColors[team]??'#ffffff'}
-let showTeams=false,teamHover
-function colorBase(pawn){
- const {id,team}=pawn.userData
- const tint=showTeams||teamHover===id?teamColor(team):'#8d7756'
- pawn.children[1].material.color.set(tint)
-}
-export function teamBases(all,id){
- if(showTeams===all&&teamHover===id)return
- showTeams=all;teamHover=id
- for(const p of pawns.values())colorBase(p)
- invalidate()
- }
+// Retain the public helpers for integrations. Selection and targeting use their own cues.
+export function teamColor(){return '#e6dfc8'}
+export function teamBases(){}
+function colorBase(pawn){pawn.children[1].material.color.set('#8d7756')}
 const reveals=new Map()
 function revealPawns(now){
  for(const [pawn,start] of reveals){
