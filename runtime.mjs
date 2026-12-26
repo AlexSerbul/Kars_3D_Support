@@ -801,20 +801,25 @@ const authoring={
   const key=draftKey(data)
   const walls=data.objects.filter(o=>o.kind==='Wall')
   const signatures=walls.map(o=>JSON.stringify(o))
-  const fixtures=data.fixtures.map(f=>JSON.stringify(f))
+  const fixtures=new Map(data.fixtures.map(f=>[f.id,JSON.stringify(f)]))
   const pins=data.buildHierarchy?.pins??[],doors=JSON.stringify(data.doors)
   const pinKey=JSON.stringify(pins)
   let fast=false
-  if(retain&&key===priorDraft?.key&&priorDraft.fixtures.every((f,i)=>fixtures[i]===f)){
+  if(retain&&key===priorDraft?.key&&priorDraft.unique&&fixtures.size===data.fixtures.length){
    const changed=walls.filter((o,i)=>signatures[i]!==priorDraft.signatures[i])
-   const added=data.fixtures.slice(priorDraft.fixtures.length)
-   if(!added.length&&pinKey===priorDraft.pinKey)fast=v.patchWalls(data,changed)
-   else if(added.length&&!changed.length&&doors===priorDraft.doors&&!added.some(f=>fixtureLights(f).length)){
-    const ids=new Set(added.map(f=>f.id))
-    if(JSON.stringify(pins.filter(([id])=>!ids.has(id)))===priorDraft.pinKey)fast=v.appendProps(data,added)
+   const added=data.fixtures.filter(f=>priorDraft.fixtures.get(f.id)!==fixtures.get(f.id))
+   const removed=[]
+   for(const [id,record] of priorDraft.fixtures)if(fixtures.get(id)!==record)removed.push(JSON.parse(record))
+   if(!added.length&&!removed.length&&pinKey===priorDraft.pinKey)fast=v.patchWalls(data,changed)
+   else if(!changed.length&&doors===priorDraft.doors){
+    const touched=[...removed,...added],ids=new Set(touched.map(f=>f.id))
+    const unchanged=key=>JSON.stringify(JSON.parse(key).filter(([id])=>!ids.has(id)))
+    if(touched.length&&touched.every(f=>f.id&&f.mount&&!f.rail&&!fixtureLights(f).length)&&
+       (pinKey===priorDraft.pinKey||unchanged(pinKey)===unchanged(priorDraft.pinKey)))
+     fast=v.patchProps(data,removed,added)
    }
   }
-  priorDraft={key,signatures,fixtures,pinKey,doors}
+  priorDraft={key,signatures,fixtures,unique:fixtures.size===data.fixtures.length,pinKey,doors}
   map=data
   if(fast)return
   v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)

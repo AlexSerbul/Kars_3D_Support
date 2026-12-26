@@ -40,16 +40,27 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   for(const a of moving)pose(a,a.fixture.mount)
   moving.clear();dirty();invalidate()
  }
+ function discard(a){
+  a.stack?.dispose()
+  a.root.removeFromParent()
+  for(const geometry of a.zones??[])geometry.dispose()
+  if(a.inst){if(a.inst.fallback)a.fx?.dispose();a.inst.dispose()}
+  else a.fx?.dispose()
+  entries.delete(a)
+ }
+ function remove(ids){
+  // Remove pick and occlusion references before releasing instance resources.
+  for(const list of [targets,solids]){
+   let keep=0
+   for(const item of list)if(!ids.has(item.a.fixture.id))list[keep++]=item
+   list.length=keep
+  }
+  for(const a of entries)if(!a.ghost&&ids.has(a.fixture.id))discard(a)
+  dirty()
+ }
  function clear(ghost){
   if(!ghost)moving.clear()
-  for(const a of entries)if(a.ghost===ghost){
-   a.stack?.dispose()
-   a.root.removeFromParent()
-   for(const geometry of a.zones??[])geometry.dispose()
-   if(a.inst){if(a.inst.fallback)a.fx?.dispose();a.inst.dispose()}
-   else a.fx?.dispose()
-   entries.delete(a)
-  }
+  for(const a of entries)if(a.ghost===ghost)discard(a)
   if(!ghost){targets.length=solids.length=0;docs=null;grove.clear()}
  }
  // Floor decoration is a decal. Keep upward faces, UVs and color channels.
@@ -189,5 +200,5 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   for(const a of entries)if(!a.ghost&&a.pending)return false
   return grove.ready()
  }
- return {sync,clear,add,move,resetMoves,frame,ready,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
+ return {sync,clear,remove,add,move,resetMoves,frame,ready,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
 }

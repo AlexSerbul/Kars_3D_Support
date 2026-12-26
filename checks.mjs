@@ -1000,3 +1000,32 @@ import {playElevations} from './rooms.mjs'
  }finally{if(old===undefined)delete globalThis.game;else globalThis.game=old}
  console.log('PASS stale draft cannot generate Foundry levels or rewrite an existing level list')
 }
+
+{
+ const {meadowMesh}=await import('./meadow.mjs')
+ const map={terrain:{w:36,h:36,west:-18,south:-18,surface:'grass',meadowSeed:15,samples:Array(37*37).fill(0)},fixtures:[],objects:[]}
+ const seat=(id,x)=>({id,asset:'Spindle chair',mount:{scale:1,center:{x,y:0,z:0}}})
+ const a=seat('a',0),b=seat('b',.5),c=seat('a',10)
+ map.fixtures=[a,b]
+ const mesh=meadowMesh(map,true)
+ function visible(m){
+  const data=m.geometry.attributes.position.array,xyz=[]
+  for(let i=0;i<data.length;i+=9){
+   const tri=data.subarray(i,i+9)
+   if(tri.some(v=>v!==0))xyz.push(...tri)
+  }
+  return xyz
+ }
+ function check(fixtures){
+  const rebuilt=meadowMesh({...map,fixtures})
+  assert.deepEqual(visible(mesh),visible(rebuilt))
+  rebuilt.geometry.dispose();rebuilt.material.dispose()
+ }
+ check([a,b])
+ mesh.patchProps([a],[c]);check([b,c])
+ mesh.patchProps([b],[]);check([c])
+ mesh.patchProps([c],[]);check([])
+ mesh.patchProps([],[a,b]);check([a,b])
+ mesh.geometry.dispose();mesh.material.dispose()
+ console.log('PASS incremental overlapping grass exclusions match Play after move, remove and restore')
+}

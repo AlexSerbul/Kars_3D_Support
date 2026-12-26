@@ -83,7 +83,7 @@ function patch(x,z,seed){
 export function meadowMesh(m,editing=false){
  const t=m.terrain
  if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(t.surface??'grass')!=='grass')return null
- const seed=t.meadowSeed,base=plantingArea(m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
  const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)
  const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
@@ -151,17 +151,40 @@ export function meadowMesh(m,editing=false){
  const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:1})
  const mesh=new T.Mesh(g,mat)
  mesh.userData.meadow=mesh.userData.ground=true
- // Placement only removes blades. Keep untouched clumps and update
- // just the affected ranges. Rebuild on deletion, terrain edits and Play.
- if(patches)mesh.trim=fixtures=>{
-  const pos=g.attributes.position
-  for(const f of fixtures){
-   if(f.asset==='Light')continue
-   const {x,z}=f.mount.center,r2=clearance(f)**2
-   for(const p of patches)if(!p.removed&&(p.x-x)**2+(p.z-z)**2<r2){
-    pos.array.fill(0,p.start,p.end);p.removed=true
-    pos.addUpdateRange(p.start,p.end-p.start);pos.needsUpdate=true
-   }
+ // Build retains the seed-derived vertices under furniture. Count overlapping
+ // footprints so moving one chair never grows grass through its neighbor.
+ if(patches){
+  const bins=new Map(),key=(x,z)=>x+','+z,cell=x=>Math.floor(x/6)
+  for(const p of patches){
+   const k=key(cell(p.x),cell(p.z))
+   if(!bins.has(k))bins.set(k,[])
+   bins.get(k).push(p);p.count=0
+  }
+  const attr=g.attributes.position
+  function cover(f,delta,initial){
+   if(!f.mount||f.asset==='Light')return
+   const {x,z}=f.mount.center,r=clearance(f)
+   for(let i=cell(x-r);i<=cell(x+r);i++)for(let j=cell(z-r);j<=cell(z+r);j++)
+    for(const p of bins.get(key(i,j))??[]){
+     if((p.x-x)**2+(p.z-z)**2>=r*r)continue
+     const before=p.count
+     p.count+=delta
+     if(!!before===!!p.count)continue
+     if(p.count){
+      p.saved=attr.array.slice(p.start,p.end)
+      attr.array.fill(0,p.start,p.end)
+     }else{
+      attr.array.set(p.saved,p.start)
+      p.saved=null
+     }
+     if(!initial){attr.addUpdateRange(p.start,p.end-p.start);attr.needsUpdate=true}
+    }
+  }
+  g.computeBoundingSphere()
+  for(const f of m.fixtures)cover(f,1,true)
+  mesh.patchProps=(removed,added)=>{
+   for(const f of removed)cover(f,-1,false)
+   for(const f of added)cover(f,1,false)
   }
  }
  mesh.name='Meadow grass';mesh.receiveShadow=true

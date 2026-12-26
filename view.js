@@ -1281,16 +1281,21 @@ function assemble(a,qa){
  }
  assembleFixtures(a,a.fixtures)
 }
-export function appendProps(a,added){
- if(!draftWalls||!added.length||added.some(f=>!f.mount||f.rail))return false
+export function patchProps(a,removed,added){
+ if(!draftWalls)return false
  ghost(null)
+ if(removed.length){
+  const ids=new Set(removed.map(f=>f.id))
+  props.remove(ids)
+  for(const id of ids)pinned.delete(id)
+ }
  if(a.buildHierarchy?.pins?.length){
   const floors=new Map(a.buildHierarchy.floors.map(f=>[f.id,f.y]))
   const ids=new Set(added.map(f=>f.id))
   for(const [id,key] of a.buildHierarchy.pins)if(ids.has(id)&&Number.isFinite(floors.get(key)))pinned.set(id,floors.get(key))
  }
  assembleFixtures(a,added)
- for(const g of levels)for(const child of g.children)if(child.userData.meadow)child.trim?.(added)
+ for(const g of levels)for(const child of g.children)if(child.userData.meadow)child.patchProps?.(removed,added)
  populationVersion++;selection.changed();invalidate()
  return true
 }
