@@ -30,7 +30,45 @@ controls.screenSpacePanning=false
 let priorFrame=-Infinity
 let pending=false,last=-Infinity,moving=false,continuous=false,settle,again=false
 let displayFrames=0,restoreTimer,soften,restoreDetail=false
-const quietMs=1000
+// A tap should not make two buffer changes. For sustained movement, soften
+// the live 3D surface to the spatial detail of the smaller buffer first.
+// No previous image, UI filter or intermediate render target is involved.
+const quietMs=480
+let initialFocus=true,reduced=false,firstMotion=-Infinity,lastMotion=-Infinity,entering=false
+function transitionRadius(){
+ const area=innerWidth*innerHeight
+ if(!setting('adaptive',true)||area<=640000||matchMedia('(prefers-reduced-motion: reduce)').matches)return 0
+ const ratio=Math.sqrt(Math.min(area,2073600)/640000)
+ return .725*Math.sqrt((ratio-1)/.8)
+}
+function clearTransition(){
+ if(soften){soften.onfinish=null;soften.cancel();soften=null}
+ entering=false
+}
+function lowerDetail(){
+ reduced=true;bufferDirty=true;invalidate()
+}
+function easeDetail(down){
+ const radius=transitionRadius()
+ // Resume an interrupted return from its current blur, once per transition.
+ const from=soften&&soften.playState!=='finished'?getComputedStyle(canvas).filter:'none'
+ clearTransition()
+ if(!radius){if(down)lowerDetail();return}
+ // Small radii have little effect on perceived sharpness. Space the
+ // intermediate samples by measured edge detail rather than CSS radius.
+ entering=down
+ const weights=[0,.55,.66,.79,1]
+ const initial=down&&from!=='none'?parseFloat(from.slice(5))||0:0
+ const keys=weights.map(w=>({filter:'blur('+(initial+(radius-initial)*w)+'px)'}))
+ const effect=soften=canvas.animate(down?keys:keys.reverse(),{
+  duration:down?100:230,easing:'linear',fill:'forwards'
+ })
+ effect.onfinish=()=>{
+  if(soften!==effect)return
+  if(down&&moving)lowerDetail()
+  else clearTransition()
+ }
+}
 // Only the loading curtain pays for readiness checks. Normal animation,
 // pointer previews and cached assets of detached objects are not barriers.
 let painted,completion,populationVersion=0
@@ -66,6 +104,12 @@ function completedFrame(){
   completion=null
   if(check.version!==populationVersion||!populated()||reveals.size){invalidate();return}
   const done=painted;painted=null;done?.()
+  // First use can compile a browser compositor filter. Let the populated
+  // canvas come into focus once during the dark start of the loading fade.
+  if(initialFocus&&document.getElementById('kars-loading')?.getAnimations().length){
+   initialFocus=false
+   if(!reduced&&!entering)easeDetail(false)
+  }
  }
  check.frame=requestAnimationFrame(poll)
 }
@@ -118,10 +162,11 @@ controls.addEventListener('change',motion)
 export function motion(animate=true){
  invalidate()
  if(animate)continuous=true
- if(!moving){
-  moving=true;bufferDirty=true
-  soften?.cancel()
- }
+ const now=performance.now()
+ if(!moving||now-lastMotion>180)firstMotion=now
+ lastMotion=now
+ moving=true
+ if(!reduced&&!entering&&now-firstMotion>=50&&innerWidth*innerHeight>640000&&setting('adaptive',true))easeDetail(true)
  restoreDetail=false
  clearTimeout(settle)
  clearTimeout(restoreTimer)
@@ -129,8 +174,8 @@ export function motion(animate=true){
  settle=setTimeout(()=>{continuous=false;dirtyShadows(false,true);invalidate()},220)
  restoreTimer=setTimeout(()=>{
   moving=false
-  if(!setting('adaptive',true)||innerWidth*innerHeight<=640000)return
-  bufferDirty=true;restoreDetail=true;invalidate()
+  if(!reduced){if(entering)clearTransition();return}
+  reduced=false;bufferDirty=true;restoreDetail=true;invalidate()
  },quietMs)
 }
 document.addEventListener('visibilitychange',invalidate)
@@ -141,7 +186,8 @@ export function toggleScale(){return game.settings.set('kars-3d-support','adapti
 // Collapse quality and viewport changes into the next real draw.
 let bufferDirty=true
 function resize(){
- restoreDetail=false;soften?.cancel()
+ restoreDetail=false;clearTransition()
+ reduced=moving&&setting('adaptive',true)&&innerWidth*innerHeight>640000
  controls.rotateSpeed=innerHeight*.23/360
  cam.far=setting('distance',900);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()
  canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'
@@ -150,7 +196,7 @@ function resize(){
 }
 function prepareBuffer(){
  if(!bufferDirty)return
- const budget=setting('adaptive',true)?Math.min(1,Math.sqrt((moving?640000:2073600)/(innerWidth*innerHeight))):1
+ const budget=setting('adaptive',true)?Math.min(1,Math.sqrt((reduced?640000:2073600)/(innerWidth*innerHeight))):1
  const ratio=setting('resolution',100)/100*budget
  const prior=canvas.width
  const changed=renderer.getPixelRatio()!==ratio||canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio)
@@ -1533,11 +1579,9 @@ export function render(){
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
  displayFrames++
- // Animate only the newly rendered live canvas. No saved scene pixels,
- // intermediate WebGL sizes or additional draws for the transition.
- if(restore&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
-  soften=canvas.animate([{filter:'blur(0.8px)'},{filter:'blur(0px)'}],{duration:200,easing:'ease-out'})
- }
+ // Retain the matching blur until the first reduced frame has been drawn.
+ if(reduced&&entering)clearTransition()
+ if(restore)easeDetail(false)
  const drawn=performance.now()
  roomFrameDrawn(before,drawn)
  for(const [pawn,start] of reveals)if(start==null)reveals.set(pawn,drawn)

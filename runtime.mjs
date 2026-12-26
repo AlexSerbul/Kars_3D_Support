@@ -20,7 +20,7 @@ let editing=false
 import * as recipe from './scene.mjs'
 import * as spatial from './spatial.mjs'
 import {paint} from './ring.mjs'
-import {melee,guides} from './melee.mjs'
+import {activeEncounter,melee,guides} from './melee.mjs'
 import {templates} from './area.mjs'
 let kit,area,map,loaded,walk,combatSpace,hints
 function basis(){return recipe.coordinates(canvas.dimensions.sceneRect,canvas.grid,map.origin)}
@@ -40,6 +40,7 @@ function readBody(t){
 }
 const supported=()=>game.release?.generation===14
 const sceneOK=()=>supported()&&canvas.ready&&canvas.scene.getFlag('kars-3d-support','scene')?.version===1&&canvas.grid.isGridless
+let placementGhost
 let root,v,down,hover,queued=false,visible=false,loading,pinned,alt=false
 const labels=new Map()
 const restrictedView=()=>!!rules?.identifiable&&(!game.user.isGM||previewing())
@@ -238,9 +239,9 @@ function paintScene(){
  walk?.update()
  hints.update(a,hover,walk.active(),walk.geometry())
  v.observe(a?.id)
- const turn=game.combat?.started?game.combat.combatant?.token?.id:null
+ const turn=activeEncounter()?.combatant?.token?.id
  v.turn(turn&&restrictedView()&&!identified(canvas.tokens.get(turn))?null:turn)
- v.teamBases(alt||!!game.combat?.started,hover?.id)
+ v.teamBases(alt||!!activeEncounter(),hover?.id)
  redraw()
  releaseAfterPaint()
 }
@@ -347,7 +348,7 @@ async function mount(){
  combatSpace=melee({body,allowed:playing,clear:(a,b)=>walk.clear(a,b)})
  walk=(await import('./walk.mjs')).walking({root,v,doorPlay:()=>visible&&!editing&&!area?.active&&!previewing(),selected,allowed:playing,body,basis,levelAt,refresh})
  area=templates({unrestricted:()=>game.user.isGM&&!previewing(),root,v,basis,play:inPlay,body,allowed:playing,targetable:t=>allowed(t)&&!t.document.hidden,selected,walk,refresh})
- kit=tools({v,root,body,pick,basis,levelAt,getMap:()=>map,walk,area,allowed})
+ kit=tools({v,root,body,pick,basis,levelAt,getMap:()=>map,walk,area,allowed,canDrag:t=>inPlay()&&!previewing()&&identified(t)})
  for(const event of ['drop','pointermove','pointerdown','pointerup','dblclick']){
   root.addEventListener(event,e=>{
    if(!editing||e.button===1||e.buttons===4)return
@@ -355,12 +356,17 @@ async function mount(){
    e.stopPropagation()
   },true)
  }
+ if(game.user.isGM){
+  const {placement}=await import('./placement.mjs')
+  placementGhost=placement(v,()=>inPlay()&&!previewing(),basis,levelAt)
+ }
  v.surface.addEventListener('dragover',e=>{if(visible)e.preventDefault()})
  v.surface.addEventListener('drop',async e=>{
   if(!visible||!sceneOK())return
   e.preventDefault()
   e.stopPropagation()
   const data=foundry.applications.ux.TextEditor.implementation.getDragEventData(e)
+  const choice=placementGhost?.take(data)
   if(data.type==='Item'&&rules?.dropItem){
    // Use only the pawn under this drop. A native canvas drop would
    // re-pick from a different projection and can target another actor.
@@ -382,7 +388,7 @@ async function mount(){
   try{
    if(Hooks.call('dropCanvasData',canvas,data,e)===false)return
    const scene=canvas.scene,serial=epoch
-   if(await placeFolder(e,data,()=>epoch===serial&&inPlay()&&canvas.scene===scene))return
+   if(await placeFolder(e,data,()=>epoch===serial&&inPlay()&&canvas.scene===scene,choice))return
    if(epoch!==serial||canvas.scene!==scene)return
    // Delegate creation, ownership, compendium import, token dimensions,
    // synthetic actors, hidden state and centering to Foundry 14.
@@ -577,6 +583,7 @@ async function start(){if(editing)return
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
 }
 function stop(keepShield=false){
+ placementGhost?.clear()
  lightButtons?.clear()
  if(v?.diagnostics().propLighting.props){
   v.releaseProps()
@@ -736,7 +743,7 @@ Hooks.on('canvasTearDown',board=>{
  }
  if(!walk?.transfer()||walk.transfer()!==board.scene)stop(true)
 })
-for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
+for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','renderCombatTracker','updateCombatant','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
 function prepareDoors(){
  const scene=canvas.scene

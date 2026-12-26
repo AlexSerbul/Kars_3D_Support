@@ -39,7 +39,8 @@ export function installFacing(playing){
   const move=moves.get(options)?.get(doc)
   const {x,y,rotation}=doc._source
   const end={x:change.x??x,y:change.y??y}
-  const yaw=move?lastLeg(move.origin,[...move.passed.waypoints,end]):null
+  const yaw=game.user.isGM&&Number.isFinite(options.karsPlacementYaw)?options.karsPlacementYaw:
+   move?lastLeg(move.origin,[...move.passed.waypoints,end]):null
   if(yaw!==null)set({...end,rotation,yaw,attack:false})
   else if(old&&(x!==end.x||y!==end.y))set(null)
  })

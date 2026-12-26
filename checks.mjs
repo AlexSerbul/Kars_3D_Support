@@ -467,6 +467,14 @@ import {playElevations} from './rooms.mjs'
  assert.equal(calls,1)
  assert.equal(await chooseModel(folder,user,{browse:async()=>({files:[]})}),defaultMini)
  assert.equal(await chooseModel(folder,user,{browse:async()=>{throw Error('missing')}}),defaultMini)
+ const only=folder+'model.GLB'
+ assert.equal(await chooseModel(folder,user,picker,only),only)
+ const pair={browse:async()=>({files:[only,folder+'other.glb',only]})}
+ for(let i=0;i<12;i++){
+  const first=i%2?only:folder+'other.glb'
+  assert.notEqual(await chooseModel(folder,user,pair,first),first)
+ }
+ assert.equal(await chooseModel(folder,user,pair,folder+'other.glb'),only)
  console.log('PASS wildcard miniature folder, direct GLB children, permissions and fallback')
 }
 

@@ -1,3 +1,4 @@
+import {activeEncounter} from './melee.mjs'
 import {rules} from './rules.mjs'
 import {id} from './scene.mjs'
 import {distance} from './spatial.mjs'
@@ -27,7 +28,7 @@ async function join(t,button){
 }
 
 function turn(t){
- const c=game.combat
+ const c=activeEncounter()
  if(!c?.started||!c.turns.length)return
  const index=c.turns.findIndex(x=>x.token===t.document)
  if(index<0)return

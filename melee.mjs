@@ -4,6 +4,14 @@ import {center,distance,flankGeometry,reachBoundary} from './spatial.mjs'
 
 export const tolerance=()=>game.settings.get(id,'tolerance')
 export const reachOf=t=>rules?.reach(t)??0
+// Foundry may return an inactive encounter merely viewed in the sidebar.
+export function activeEncounter(){
+ const c=game.combat,s=canvas.scene
+ if(!canvas.ready||!s||!c?.started||!c.active||c.isActive===false)return null
+ const sceneId=c.scene?.id??c._source?.scene
+ if(sceneId)return sceneId===s.id?c:null
+ return c.turns?.some(t=>(t.sceneId??t.token?.parent?.id)===s.id)?c:null
+}
 export function melee({body,allowed,clear}){
  const originals=new Map()
  function attach(t){
@@ -61,16 +69,20 @@ export function guides({v,body,allowed}){
   surfaceZones(parts,layer)
  }
  return {clear,update(selected,hover,planning,geo){
-  if(!rules)return
+  const combat=activeEncounter()
+  if(!rules||!combat){
+   if(key){clear();v.invalidate()}
+   return
+  }
   // Outside planning only the selected, hovered and targeted rings exist.
   const source=planning?canvas.tokens.placeables:[...new Set([selected,hover,...game.user.targets])].filter(t=>t&&canvas.tokens.get(t.id)===t)
   const tokens=source.filter(t=>allowed(t)&&v.pawns.get(t.id)?.visible&&rules.creature(t))
-  const shown=tokens
-  const next=JSON.stringify([planning,selected?.id,planning?null:shown.map(t=>t.id),tolerance(),tokens.map(t=>[t.id,body(t),reachOf(t),rules.canAttack(t),rules.alliance(t)])])
+  const shown=tokens.filter(t=>reachOf(t)>0)
+  const next=JSON.stringify([combat.id,planning,selected?.id,planning?null:shown.map(t=>t.id),tolerance(),tokens.map(t=>[t.id,body(t),reachOf(t),rules.canAttack(t),rules.alliance(t)])])
   if(key===next)return
   clear();key=next
-  for(const t of (planning?tokens:shown))mark(t,planning,selected)
-  if(planning&&selected)zones(selected,tokens,geo)
+  for(const t of shown)mark(t,planning,selected)
+  if(planning&&shown.includes(selected))zones(selected,tokens,geo)
   v.invalidate()
  }}
 }

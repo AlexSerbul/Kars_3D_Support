@@ -1,4 +1,6 @@
-import {id} from './scene.mjs'
+import {miniaturePreview} from './preview.mjs'
+import {rules} from './rules.mjs'
+import {id,smallFigure} from './scene.mjs'
 import {lit} from './vision.mjs'
 import {pathLength,distance,pointDistance,wholeFeet} from './spatial.mjs'
 const fmt=n=>Number(n.toFixed(1))+' ft'
@@ -9,15 +11,31 @@ export function measure(a,b){
  if(a.radius&&b.radius)return {horizontal:wholeFeet(horizontal),vertical:wholeFeet(vertical),direct:wholeFeet(direct),range}
  return {horizontal,vertical,direct,range}
 }
-export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed}){
+export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed,canDrag}){
  const label=document.createElement('div'),line=document.createElement('div')
  label.className='kars-measure';line.className='kars-cord'
  root.append(label,line)
- const pings=new Map()
+ const pings=new Map(),ghost=miniaturePreview(v)
+ let placement
+ const valid=t=>usable()&&game.user.isGM&&t?.document.parent===canvas.scene&&canvas.tokens.get(t.id)===t&&
+  !canvas.regions?._placementContext&&!canvas.tokens?._placementContext&&canDrag(t)&&v.point(t.id)&&t.document.canUserModify(game.user,'update')
+ function position(t,p){
+  const doc=t.document,b=basis(),q=b.toBoard(p)
+  const c=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
+  const x=Math.round(q.x-c.x),y=Math.round(q.y-c.y)
+  const dest=b.fromBoard(x+c.x,y+c.y,p.y),origin=body(t)
+  const dx=dest.x-origin.x,dz=origin.z-dest.z
+  const yaw=Math.abs(dx)+Math.abs(dz)>1e-6?Math.atan2(dx,dz):v.pawns.get(t.id)?.userData.facingYaw??-doc.rotation*Math.PI/180
+  ghost.show({id:t.id,height:origin.height,diameter:2*origin.radius,small:smallFigure(t,game.system.id),
+   model:doc.flags?.[id]?.miniature,rotation:doc.rotation,pose:rules?.condition(t,'prone')?'prone':'idle'},dest,yaw)
+  placement={x,y,elevation:p.y,level:levelAt(p.y),yaw}
+  return dest
+ }
  let mode=false,from,to,drag,last,lift=0,timer,start,held=false
  const channel=id+'-ping'
  const usable=()=>!root.hidden&&!root.dataset.editing&&canvas.ready
  function cancel(){
+  ghost.clear();placement=null
   clearTimeout(timer);mode=held=false;from=to=start=drag=null;lift=0
   label.hidden=line.hidden=true
  }
@@ -39,9 +57,10 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed})
  function preview(e,finish=false){
   last=e
   if(!mode&&!drag)return
+  if(drag&&!valid(drag))return cancel()
   to=drag?v.walkPoint(e,0)??v.plane(e,body(drag).y):point(e)
-  if(!to){line.hidden=true;return}
-  if(drag)to={...to,y:to.y+lift}
+  if(!to){placement=null;ghost.clear();label.hidden=line.hidden=true;return}
+  if(drag)to=position(drag,{...to,y:to.y+lift})
   label.hidden=false
   if(drag||!from)label.textContent=(drag?'GM placement':'Choose start')+' · elevation '+fmt(to.y)+' · Ctrl-wheel'
   else{
@@ -89,7 +108,7 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed})
   game.user.broadcastActivity({[channel]:data});receive(game.user.id,data)
  }
  game.socket.on('userActivity',(uid,data)=>{if(data?.[channel])receive(uid,data[channel])})
- v.onOverlay(()=>{show();for(const obj of pings.values())drawPing(obj)})
+ v.onOverlay(()=>{if(drag&&!valid(drag))cancel();show();for(const obj of pings.values())drawPing(obj)})
  v.surface.addEventListener('pointerdown',e=>{
   if(!mode&&from)cancel()
   if(!usable()||mode||area.active||walk.active()||e.button!==0)return
@@ -99,9 +118,13 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed})
  v.surface.addEventListener('pointermove',e=>{
   if(start&&Math.hypot(start.clientX-e.clientX,start.clientY-e.clientY)>5){
    clearTimeout(timer)
-   if(game.user.isGM&&!held&&e.buttons===1)drag=pick(start)
+   if(game.user.isGM&&!held&&e.buttons===1){
+    const t=pick(start)
+    if(t&&valid(t))drag=t
+   }
    start=null
   }
+  if(drag&&!(e.buttons&1))return cancel()
   if(mode||drag){preview(e);e.stopImmediatePropagation()}
  },true)
  v.surface.addEventListener('pointerup',async e=>{
@@ -112,11 +135,11 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed})
   if(drag){
    const t=drag
    preview(e)
-   const p=to
+   const target=placement
    cancel()
-   if(!p||!game.user.isGM||t.document.parent!==canvas.scene)return
-   const q=basis().toBoard(p),c=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
-   await t.document.update({x:Math.round(q.x-c.x),y:Math.round(q.y-c.y),elevation:p.y,level:levelAt(p.y)},{animate:false})
+   if(!target||e.button!==0||!valid(t))return
+   const {yaw,...change}=target
+   await t.document.update(change,{animate:false,karsPlacementYaw:yaw})
   }else if(e.button===0){
    preview(e,true)
    if(!to)return
@@ -135,6 +158,7 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed})
   e.preventDefault();e.stopImmediatePropagation()
  },{capture:true,passive:false})
  v.surface.addEventListener('pointercancel',cancel)
+ v.surface.addEventListener('pointerleave',()=>{if(drag||start)cancel()})
  window.addEventListener('blur',cancel)
  return {toggle(){const on=!mode;cancel();if(on){area.cancel();walk.cancel();mode=true;label.hidden=false;label.textContent='Click start and end · Ctrl-wheel elevation · Esc to clear'}},
  cancel,reset(){cancel();for(const obj of pings.values())obj.el.remove();pings.clear()},get active(){return mode||!!from||!!drag}}

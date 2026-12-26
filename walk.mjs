@@ -1,3 +1,4 @@
+import {activeEncounter} from './melee.mjs'
 import {backing,sides} from './door-state.mjs'
 import {known} from './shroud.mjs'
 import {visionReady,exploredPair,lockedGroups,routeAllowed} from './vision.mjs'
@@ -56,7 +57,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  const note=pad.querySelector('output')
  let transferring=null,altitude=null,previewCache,previousLimit
  const flySpeed=t=>rules?.speed(t,'fly')??0
- let map,geo,mode,actor,busy=false,legs=[],labels=[],frame,event
+ let map,geo,mode,encounter,actor,busy=false,legs=[],labels=[],frame,event
  const reaction=reactions({root,body,allowed,clear:(a,b)=>geo.clear(a,b)})
  const active=()=>busy||!!mode
  const shared=new Map()
@@ -70,7 +71,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   const path=plan?.flatMap(action=>action.path.map(({x,y,z})=>[x,y,z])).slice(0,256)
   lastSent=performance.now();announced=!!path
   if(path)sendTimer=setTimeout(()=>{
-   if(!root.hidden&&mode&&!busy&&game.combat?.started&&allowed(t)&&t.isOwner&&t.document.parent===canvas.scene)share(t,plan)
+   if(!root.hidden&&mode&&!busy&&activeEncounter()&&allowed(t)&&t.isOwner&&t.document.parent===canvas.scene)share(t,plan)
    else share(null,null)
   },6000)
   game.user.broadcastActivity({[id]:path?{scene:canvas.scene.id,token:t.id,path}:null},{volatile:!!path})
@@ -86,7 +87,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!data||!(id in data))return
   forget(userId)
   const sample=data[id]
-  if(root.hidden||!game.combat?.started||!sample||sample.scene!==canvas.scene.id)return
+  if(root.hidden||!activeEncounter()||!sample||sample.scene!==canvas.scene.id)return
   const user=game.users.get(userId),t=canvas.tokens.get(sample.token)
   if(!user||user.isGM||!allowed(t)||!t.actor.testUserPermission(user,'OWNER'))return
   const path=sample.path
@@ -111,7 +112,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(keepDoor!==true)dismiss()
   if(previousLimit!=null)v.setLimit(previousLimit)
   previousLimit=null
-  share(null,null);altitude=mode=actor=event=null;legs=[]
+  share(null,null);encounter=altitude=mode=actor=event=null;legs=[]
   if(!busy)clear()
   refresh()
   note.textContent=''
@@ -126,13 +127,17 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  }
  function update(){
   reaction.sync()
+  if(mode&&activeEncounter()!==encounter){
+   if(busy)clear()
+   cancel();return
+  }
   for(const [key,{t,p}] of remoteStops)if(!remoteAllowed(t,p))removeRemote(key)
-  if(journey&&game.combat?.started&&!journey.next)interrupt()
-  for(const [id,plan] of shared)if(!allowed(plan.t)||!game.combat?.started)forget(id)
+  if(journey&&activeEncounter()&&!journey.next)interrupt()
+  for(const [id,plan] of shared)if(!allowed(plan.t)||!activeEncounter())forget(id)
   const t=selected()
   if(actor&&actor!==t&&!busy){cancel();return}
-  pad.hidden=!game.combat?.started||!t?.isOwner||rules&&!rules.mobile(t)||!v.point(t.id)&&!mode
-  if(t?.isOwner)recover(t)
+  pad.hidden=!activeEncounter()||!t?.isOwner||rules&&!rules.mobile(t)||!v.point(t.id)&&!mode
+  if(t?.isOwner&&activeEncounter())recover(t)
   const budgetNow=t&&budget(t)
   if(rules&&!pad.hidden)pad.querySelector('strong').textContent=(mode==='fly'?flySpeed(t):rules?.speed(t,'land')??0)+' ft  '+(budgetNow?'◆'.repeat(budgetNow.actions)+'◇'.repeat(rules.maxActions-budgetNow.actions):'')
   for(const b of pad.querySelectorAll('button')){
@@ -151,6 +156,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   altitude=choice==='fly'?(legs.at(-1)?.path.at(-1).y??body(t).y):null
   if(altitude!=null)v.floorAt(altitude)
   dismiss()
+  encounter=activeEncounter();if(!encounter)return
   mode=choice;actor=t;event=null;refresh()
   note.textContent=choice==='fly'?'Ctrl + wheel · 1 ft altitude · Ctrl-click to pin':'Left-click to move · Ctrl-click for waypoint · Right-click to undo'
   update()
@@ -193,7 +199,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  function preview(e,kind,hover=false){
   const t=selected()
   if(!t?.isOwner||busy)return
-  if(!game.combat?.started&&mode){cancel();return}
+  if(mode&&activeEncounter()!==encounter){cancel();return}
   const unit=body(t)
   const from=legs.at(-1)?.path.at(-1)??unit
   let dest=kind==='fly'?v.plane(e,altitude??from.y):v.walkPoint(e,0)
@@ -329,7 +335,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     await d.update(snap,{animate:false,karsRedirect:job.next?.end?'turn':true})
    }
    if(job.next?.arrive&&!job.next.end)await settleSight(job)
-   if(!runnable(job)||game.combat?.started||!job.next||game.paused&&!game.user.isGM)return
+   if(!runnable(job)||activeEncounter()||!job.next||game.paused&&!game.user.isGM)return
    // Read the latest intent only after the animated stop is committed.
    // A ground redirect or Escape replaces the entire pending interaction.
    const {end,arrive}=job.next
@@ -367,7 +373,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(prior){clearTimeout(prior.handoff);prior.mesh.removeFromParent();remoteStops.delete(key);v.invalidate()}
  }
  function remoteAllowed(t,p){
-  return !root.hidden&&!root.dataset.editing&&!game.combat?.started&&t?.document?.parent===canvas.scene&&
+  return !root.hidden&&!root.dataset.editing&&!activeEncounter()&&t?.document?.parent===canvas.scene&&
    canvas.tokens.get(t.id)===t&&allowed(t)&&!!v.point(t.id)&&p.y<v.floorLimit()&&(game.user.isGM||known(p))
  }
  Hooks.on('updateToken',(doc,changes,options,userId)=>{
@@ -407,8 +413,10 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  async function travel({plan,t,approach=false}){
   if(game.paused&&!game.user.isGM)return ui.notifications.warn('Game paused')
   if(mode&&legs.length&&length(body(t),legs[0].path[0])>.08){cancel();return ui.notifications.warn('The miniature moved. Replan the route.')}
+  const combat=activeEncounter()
+  if(mode&&(!combat||combat!==encounter))return
   const pending=t.document.getFlag(id,'interrupt')
-  if(pending?.combat&&pending.combat===game.combat?.id&&pending.expires>Date.now()&&pending.reactors.some(r=>{
+  if(pending?.combat&&pending.combat===combat?.id&&pending.expires>Date.now()&&pending.reactors.some(r=>{
    const reactor=canvas.tokens.get(r)
    return reactor&&budget(reactor)?.reaction&&reactor.document.getFlag(id,'answer')!==pending.key
   }))return ui.notifications.warn('Resolve the pending reaction before moving.')
@@ -435,6 +443,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   }
   try{
    for(const [i,action] of plan.entries()){
+    if(activeEncounter()!==combat)break
     if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM||
        !game.socket.connected||geo!==initialGeometry||root.hidden||length(body(t),action.path[0])>.15)break
     const before=budget(t)
@@ -460,6 +469,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()
     async function advance(points){
+     if(activeEncounter()!==combat)return false
      if(!points.length)return true
      if(receipt&&(!atomic&&t.document.getFlag(id,"travel")?.key!==receipt.key||budget(t)?.turn!==receipt.turn)||!game.socket.connected||geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
       ui.notifications.warn('Scene changed. Replan from the current position.')
@@ -627,7 +637,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  }
  function leave(){clearTimeout(leaveTimer);leaveTimer=setTimeout(dismiss,220)}
  function canApproach(t){
-  return !!journey&&journey.token===t&&!transferring&&!mode&&!game.combat?.started&&runnable(journey)
+  return !!journey&&journey.token===t&&!transferring&&!mode&&!activeEncounter()&&runnable(journey)
  }
  function eligible(d,t){
   if(!d||mode||busy&&!canApproach(t)||!doorPlay()||root.hidden||root.dataset.editing||!canvas.ready||!game.socket.connected)return false
@@ -745,7 +755,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    ui.notifications.info('Step clear of the doorway before closing it.');return false
   }
   async function arrive(){
-   if(game.combat?.started||!permitted()||!adjacent(t,d)||!adjacent(t,d,committed(t)))return false
+   if(activeEncounter()||!permitted()||!adjacent(t,d)||!adjacent(t,d,committed(t)))return false
    const current=snapshot(scene)
    const live=current?.doors.find(x=>x.id===d.id)
    if(current?.revision!==rev||!live||live.open!==d.open||live.locked)return false
@@ -757,7 +767,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(!job)return door(d)
    return redirect(job,null,false,arrive)&&job.fixing
   }
-  if(game.combat?.started||mode){
+  if(activeEncounter()||mode){
    ui.notifications.info('Move within reach of the door first.');return false
   }
   const stops=approachPoints(unit,d)
@@ -802,7 +812,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  function click(e,t){
   if(busy){
    if(journey&&!t&&(e.button===0||e.button===2)&&(v.pickDoor(e)??v.pickFrame?.(e)))return true
-   if(journey&&e.button===2&&!t&&!game.combat?.started&&!transferring){
+   if(journey&&e.button===2&&!t&&!activeEncounter()&&!transferring){
     const end=v.walkPoint(e,0)
     if(end)redirect(journey,end)
     else ui.notifications.info('No reachable destination.')
@@ -817,7 +827,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    const hit=v.pickDoor(e)??v.pickFrame?.(e)
    if(hit)return true
   }
-  const explore=!mode&&e.button===2&&!t&&!game.combat?.started&&selected()?.isOwner
+  const explore=!mode&&e.button===2&&!t&&!activeEncounter()&&selected()?.isOwner
   if(!explore&&!(mode&&e.button===0))return false
   const result=preview(e,mode??'walk')
   if(result){
@@ -826,7 +836,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   }
   return true
  }
- return {transfer:()=>transferring,dispose:()=>{for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
+ return {transfer:()=>transferring,dispose:()=>{reaction.reset();for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
    // Retain the presentation, never a press from a prior scene revision.
    if(ticket){
     const d=map.doors.find(x=>x.id===ticket.d.id)

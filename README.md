@@ -152,3 +152,5 @@ Each client draws the scene. Large maps and full pixel resolution can reduce fra
 ### Invidiak
 
 Select the Invidiak GLB in Kars Asset Pack 0.1.4 or later. The embedded emissive texture lights the eyes and spectral markings. An optional local particle layer follows the figure's facing, scale and offsets. It casts no shadows, adds no scene light and has no hit target. Other miniatures retain their existing appearance.
+
+GM placement in 3D shows the miniature and its facing before the drop. A model folder skips the last choice in that scene if at least two distinct GLB paths are available. Reach and reaction guides are limited to a started encounter on the viewed scene. Adaptive resolution eases during sustained camera movement.
