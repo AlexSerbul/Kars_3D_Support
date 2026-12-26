@@ -891,11 +891,19 @@ import {playElevations} from './rooms.mjs'
  const f=roadField(t)
  const pixel=(x,y,c)=>f.data[4*((y-t.south)*5*f.width+(x-t.west)*5)+c]
  assert.deepEqual([f.width,f.height],[200,100])
- for(let x=-12;x<27;x++)assert.equal(pixel(x,23,0),255)
+ for(let x=-9;x<24;x++)assert.equal(pixel(x,23,0),255)
+ assert.ok(pixel(-12,23,0)>0&&pixel(-12,23,0)<pixel(-11,23,0))
+ assert.ok(pixel(26,23,0)<pixel(25,23,0))
+ assert.ok(pixel(12,25,0)>150) // extra wear cuts the inside corner
+ const same=roadField({...t,layers:t.layers.map(l=>({...l,surface:'dirt'}))})
+ assert.ok(same.data[4*(55*f.width+120)]>150)
+ const apart=roadField({...t,layers:[line('dirt',-12,21,27,21),line('gravel',-12,26,27,26)]})
+ assert.equal(apart.data[4*(47*f.width+100)],0) // no bridge along parallel paths
  assert.equal(pixel(-3,23,1),255)
  assert.equal(pixel(10,23,2),255)
  assert.equal(pixel(-3,20,1),0)
- assert.equal(pixel(6,26,0),0)
+ assert.ok(pixel(6,26,0)<pixel(6,25,0))
+ assert.equal(pixel(6,27,0),0)
  assert.ok(pixel(6,25,0)>0&&pixel(6,25,0)<255)
  assert.deepEqual(roadField({...t,layers:t.layers.slice().reverse()}),f)
  assert.equal(roadField({...t,layers:[line(undefined,0,14,0,25),null]}),null)
