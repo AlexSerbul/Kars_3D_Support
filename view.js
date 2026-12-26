@@ -7,7 +7,7 @@ import {transit} from './transit.mjs'
 import {roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
-import {dress,release,dressing,assetStats} from './models.mjs'
+import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {footprint,ceilingLids} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
@@ -70,6 +70,7 @@ function completedFrame(){
  check.frame=requestAnimationFrame(poll)
 }
 export function frames(){return displayFrames}
+let wraithsActive=false
 let fireFrame=false,onlyFire=false,fence=null
 const gpu=renderer.getContext()
 function dropFence(){
@@ -107,7 +108,7 @@ function draw(time){
   priorFrame=time
   pending=false
   if(turnMarker.visible||again||continuous)invalidate()
-  else if(fireFrame&&visibleFlames()){
+  else if(fireFrame&&(wraithsActive||visibleFlames())){
    onlyFire=true
    if(!moving)fence=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
    requestFrame()
@@ -994,7 +995,10 @@ function visibleFlames(){
 }
 
 function lightFrame(now){
- fireFrame=props.frame(now)&&!document.querySelector('#kars3d')?.hidden
+ cam.updateMatrixWorld()
+ flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
+ wraithsActive=animateWraiths(pawns,flameFrustum,now)
+ fireFrame=(props.frame(now)||wraithsActive)&&!document.querySelector('#kars3d')?.hidden
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
  for(const [i,slot] of lighting.slots.entries()){
   const lamp=lamps.children[i],source=slot.source
@@ -1369,6 +1373,7 @@ function revealPawns(now){
   const model=pawn.children.find(m=>m.userData.figure)
   model?.traverse(m=>{
    if(!m.isMesh)return
+   if(m.userData.wraith){m.material.uniforms.fade.value=alpha;return}
    if(progress<1){
     if(!m.userData.normal){
      m.userData.normal=m.material;m.material=m.material.clone();m.material.transparent=true

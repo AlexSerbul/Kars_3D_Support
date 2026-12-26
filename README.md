@@ -148,3 +148,7 @@ Under Configure Settings, adjust **3D fog softness (ft)** for this browser. The 
 ## Limitations and rollback
 
 Each client draws the scene. Large maps and full pixel resolution can reduce frame rate. Keep adaptive resolution enabled if movement stalls. Wait for native floating text to finish before rapidly switching scenes. Use Ctrl+Shift+3 for native 2D. To roll back, stop the world and restore the previous compatible module and world backup.
+
+### Invidiak
+
+Select the Invidiak GLB in Kars Asset Pack 0.1.4 or later. The embedded emissive texture lights the eyes and spectral markings. An optional local particle layer follows the figure's facing, scale and offsets. It casts no shadows, adds no scene light and has no hit target. Other miniatures retain their existing appearance.

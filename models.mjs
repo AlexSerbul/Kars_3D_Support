@@ -1,5 +1,6 @@
 import * as T from './three.module.js'
 import {resolveAsset,id,defaultMini,miniaturePath} from './scene.mjs'
+import {attachWraith} from './wraith.mjs'
 const cache=new Map(),active=new WeakMap()
 const clamp=(x,lo,hi,def)=>Number.isFinite(x)?Math.min(hi,Math.max(lo,x)):def
 const local=key=>typeof key==='string'&&/^(?:modules|worlds|assets)\/(?:[\p{L}\p{N} _().-]|%20)+(?:\/(?:[\p{L}\p{N} _().-]|%20)+)*$/u.test(key)&&!key.split('/').some(p=>p==='.'||p==='..')
@@ -70,7 +71,7 @@ async function load(url,entry,signal){
  const bounds=new T.Box3().setFromObject(scene)
  if(bounds.isEmpty()||!(bounds.max.y>bounds.min.y))throw Error('Empty model')
  entry.ready=true;entry.size=buffer.byteLength
- return {scene,bounds,fit:miniatureFit(meta,bounds),clone,ground:new Map()}
+ return {scene,bounds,wraith:json.scenes?.[json.scene??0]?.extras?.karsEffect==='invidiak-v1',fit:miniatureFit(meta,bounds),clone,ground:new Map()}
 }
 function get(url){
  if(!cache.has(url)){
@@ -100,6 +101,18 @@ function materialTexture(texture,source,entry){
 }
 // Requests belong to the instance currently attached to the pawn. An old
 // appearance, hidden token or previous scene cannot hold the curtain.
+export function animateWraiths(pawns,frustum,now){
+ let live=false
+ for(const pawn of pawns.values()){
+  const wake=active.get(pawn)?.wake
+  if(!wake||!pawn.visible||!pawn.parent?.visible||!wake.fx.visible)continue
+  wake.fx.updateWorldMatrix(true,false)
+  if(!frustum.intersectsObject(wake.fx))continue
+  wake.uniforms.time.value=now*.001
+  live=true
+ }
+ return live
+}
 export function dressing(pawn){return active.get(pawn)?.pending===true}
 export function release(pawn){
  const old=active.get(pawn)
@@ -162,6 +175,11 @@ export function dress(pawn,t,refresh){
    }
   })
   pawn.children[2].visible=false
+  if(asset.wraith&&!t.ghost){
+   const wake=attachWraith(offset,pawn.userData.id)
+   entry.cleanup.push(wake.dispose)
+   entry.wake=wake
+  }
   group.userData.figure=true;entry.group=group;pawn.add(group)
  }).catch(()=>{if(active.get(pawn)===entry)pawn.children[2].visible=true}).finally(()=>{
   entry.pending=false

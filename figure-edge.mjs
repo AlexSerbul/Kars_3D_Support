@@ -57,7 +57,7 @@ export function figureEdges(renderer,cam,pawns){
    const figure=pawn.children.find(c=>c.userData.figure)
    if(!figure)continue
    figure.traverseVisible(m=>{
-    if(!m.isMesh||!m.material.visible||!m.material.colorWrite||m.material.opacity<=0)return
+    if(m.userData.wraith||!m.isMesh||!m.material.visible||!m.material.colorWrite||m.material.opacity<=0)return
     let entry=materials.get(m)
     if(entry?.source!==m.material){
      entry?.mat.dispose()

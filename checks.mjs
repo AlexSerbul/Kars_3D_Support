@@ -491,3 +491,23 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS actor size isolation and optional GLB nominal height and foot center')
 }
+
+{
+ const T=await import('./three.module.js')
+ const {attachWraith}=await import('./wraith.mjs')
+ const root=new T.Group()
+ const a=attachWraith(root,'first'),b=attachWraith(root,'second')
+ assert.equal(a.fx.geometry.instanceCount*2,264)
+ assert.notDeepEqual(a.fx.geometry.attributes.seed.array,b.fx.geometry.attributes.seed.array)
+ assert.equal(a.fx.material.depthWrite,false)
+ assert.equal(a.fx.castShadow,false)
+ assert.equal(new T.Box3().setFromObject(root,true).min.y,0)
+ let freed=0
+ for(const item of [a.fx.geometry,a.fx.material])item.addEventListener('dispose',()=>freed++)
+ a.dispose()
+ assert.equal(freed,2)
+ assert.deepEqual(root.children,[b.fx])
+ b.dispose()
+ assert.equal(root.children.length,0)
+ console.log('PASS shadow wake budget, independent phases, grounding and cleanup')
+}
