@@ -1,6 +1,6 @@
 import * as T from './three.module.js'
 
-// One field on the actual terrain. Max coverage per material makes crossings
+// One field on the actual terrain. Max dirt coverage makes crossings
 // independent of stroke order. An edge near .5 leaves room for soft shoulders.
 const types=['dirt','gravel','stone']
 // Locate actual centerline contacts. Mere proximity, even on parallel paths,
@@ -59,17 +59,15 @@ function soften(data,width,height,sx,sy,t,roads){
     const u=b.x-a.x,v=b.y-a.y,len=u*u+v*v
     if(len>1e-10)parts.push({a,u,v,len})
    }
-   arms.push({parts,r:l.radius,c:types.indexOf(l.surface)})
+   arms.push({parts,r:l.radius})
   }
   const cx=node.x-t.west,cy=node.y-t.south
   const left=Math.max(0,Math.floor((cx-reach)*sx)),right=Math.min(width,Math.ceil((cx+reach)*sx))
   const top=Math.max(0,Math.floor((cy-reach)*sy)),end=Math.min(height,Math.ceil((cy+reach)*sy))
-  const weights=[0,0,0]
   for(let row=top;row<end;row++)for(let col=left;col<right;col++){
    const x=(col+.5)/sx+t.west,y=(row+.5)/sy+t.south
    const blend=smooth((reach-Math.hypot(x-node.x,y-node.y))/(reach*.48))
    if(!blend)continue
-   weights.fill(0)
    let coverage=0
    for(const arm of arms){
     let best=Infinity
@@ -82,7 +80,6 @@ function soften(data,width,height,sx,sy,t,roads){
     arm.gap=gap;arm.inset=r-gap
     const fade=Math.max(.38,Math.min(1.25,.24*r))
     coverage=Math.max(coverage,clamp(.5+.5*arm.inset/fade))
-    weights[arm.c]=Math.max(weights[arm.c],smooth((arm.inset+1.15*r)/(1.95*r)))
    }
    // Smooth union only where the nearest points pull in different directions.
    // This rounds the two inside corners of a T without bulging its far side.
@@ -96,13 +93,10 @@ function soften(data,width,height,sx,sy,t,roads){
     const inset=Math.max(a.inset,b.inset)+.25*h*h/k
     coverage=Math.max(coverage,clamp(.5+.5*inset/Math.max(.55,Math.min(1.5,.34*r))))
    }
-   const offset=4*(row*width+col),peak=Math.max(...weights)
-   if(!peak||!coverage)continue
-   for(let c=0;c<3;c++){
-    const f=data[offset+c]
-    data[offset+c]=Math.round(Math.max(f,255*coverage*weights[c]/peak*blend))
-   }
-   data[offset+3]=Math.round(data[offset+3]*(1-blend)+blend*coverage*245)
+   const offset=2*(row*width+col)
+   if(!coverage)continue
+   data[offset]=Math.round(Math.max(data[offset],255*coverage*blend))
+   data[offset+1]=Math.round(data[offset+1]*(1-blend)+blend*coverage*245)
   }
  }
 }
@@ -114,9 +108,9 @@ export function roadField(t){
  if(!roads?.length)return null
  const density=Math.min(5,1536/Math.max(t.w,t.h))
  const width=Math.ceil(t.w*density),height=Math.ceil(t.h*density)
- const sx=width/t.w,sy=height/t.h,data=new Uint8Array(width*height*4)
+ const sx=width/t.w,sy=height/t.h,data=new Uint8Array(width*height*2)
  for(const l of roads){
-  const channel=types.indexOf(l.surface),r=l.radius,fade=Math.max(.38,Math.min(1.25,.24*r)),extent=r+fade
+  const r=l.radius,fade=Math.max(.38,Math.min(1.25,.24*r)),extent=r+fade
   const total=l.points.reduce((n,p,i)=>i?n+(Math.hypot(p?.x-l.points[i-1]?.x,p?.y-l.points[i-1]?.y)||0):0,0)
   const taper=Math.min(total*.48,Math.max(1.5,1.25*r))
   let along=0
@@ -145,12 +139,12 @@ export function roadField(t){
      const s=Math.max(0,Math.min(1,(px*dx+py*dy)/len))
      const ex=px-dx*s,ey=py-dy*s,d2=ex*ex+ey*ey
      if(d2>=extent*extent)continue
-     const offset=4*(row*width+col),gap=Math.sqrt(d2)
+     const offset=2*(row*width+col),gap=Math.sqrt(d2)
      // Fade along the track as well as across it, even on densely sampled curves.
      const m=start+s*length
      const endWear=l.closed?1:smooth((Math.min(m,total-m)+r-.78*gap)/(taper+r))
-     data[offset+channel]=Math.max(data[offset+channel],Math.round(255*endWear*clamp(.5+.5*(r-gap)/fade)))
-     data[offset+3]=Math.max(data[offset+3],Math.round(255*(1-gap/extent)))
+     data[offset]=Math.max(data[offset],Math.round(255*endWear*clamp(.5+.5*(r-gap)/fade)))
+     data[offset+1]=Math.max(data[offset+1],Math.round(255*(1-gap/extent)))
     }
    }
   }
@@ -161,7 +155,7 @@ export function roadField(t){
 export function roadMap(t,mat){
  const f=roadField(t)
  if(!f)return null
- const map=new T.DataTexture(f.data,f.width,f.height)
+ const map=new T.DataTexture(f.data,f.width,f.height,T.RGFormat)
  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
  map.generateMipmaps=true;map.needsUpdate=true
  mat.addEventListener('dispose',()=>map.dispose())
@@ -171,39 +165,18 @@ export const roadShader=`
  if(reliefSurface>.5){
   vec2 roadP=vec2(loc.x,-loc.z);
   vec4 field=texture(roadMask,(roadP-roadBounds.xy)*roadBounds.zw);
-  float reach=max(field.r,max(field.g,field.b));
+  float reach=field.r;
   vec2 dxRoad=dFdx(roadP),dyRoad=dFdy(roadP);
   if(reach>.002){
    vec2 roadUV=roadP*.105+.046*sin(roadP.yx*.71);
    vec3 soil=reliefReady[1]>.5?textureGrad(reliefBase,vec3(roadUV,1.),dxRoad*.105,dyRoad*.105).rgb:vec3(.24,.145,.074);
    vec3 chip=reliefReady[2]>.5?textureGrad(reliefBase,vec3(roadP*.135,2.),dxRoad*.135,dyRoad*.135).rgb:vec3(.33,.30,.26);
    float grit=clamp((chip.g-.21)*2.6+(soil.g-.14)*1.4,-.42,.42);
-   // Premix the three finishes independently of total track coverage.
-   vec3 ratio=field.rgb/max(.001,reach);
-   vec3 pigment=ratio*ratio*(vec3(1.)+grit*vec3(-.65,.18,.65));
-   vec3 edge=vec3(0.,pigment.g/max(.0001,pigment.r+pigment.g),pigment.b/max(.0001,dot(pigment,vec3(1.))));
    float weight=smoothstep(.035,.95,reach+grit*.6*smoothstep(.0,.24,reach));
-   float rut=1.-smoothstep(.03,.145,abs(field.a-.56+grit*.08));
+   float rut=1.-smoothstep(.03,.145,abs(field.g-.56+grit*.08));
    vec3 roadDirt=mix(soil*vec3(1.32,1.05,.85),vec3(.36,.21,.104),.28)*(.98-.23*rut+.14*grit);
-   vec3 roadGravel=mix(mix(chip,vec3(dot(chip,vec3(.28,.62,.1))),.7)*vec3(1.19,1.2,1.18),roadDirt,.09)*(1.-.08*rut);
-   vec3 roadColor=mix(roadDirt,roadGravel,edge.g);
    vec3 roadGrain=reliefReady[1]>.5?textureGrad(reliefData,vec3(roadUV,1.),dxRoad*.105,dyRoad*.105).rgb:vec3(.5,.5,.94);
-   if(edge.g>0.&&reliefReady[2]>.5)roadGrain=mix(roadGrain,textureGrad(reliefData,vec3(roadP*.135,2.),dxRoad*.135,dyRoad*.135).rgb,edge.g);
-   if(edge.b>0.){
-    vec2 paver=roadP*vec2(.72,1.16)+.042*sin(roadP.yx*2.3)+.044*grit;
-    paver.x+=.5*mod(floor(paver.y),2.);
-    float fleck=fract(sin(dot(floor(paver),vec2(37.37,81.79)))*4293.3);
-    vec2 local=fract(paver)-.5;
-    vec2 box=abs(local)-vec2(.35,.32);
-    float joint=.144-length(max(box,0.))-min(max(box.x,box.y),0.);
-    float aa=min(.23,max(length(dxRoad),length(dyRoad))*.55);
-    float block=smoothstep(.008-aa,.065+aa,joint);
-    vec3 stone=mix(vec3(.087,.066,.052),mix(chip,vec3(.255,.235,.208),.67)*(.76+.49*fleck+grit*.28),block);
-    vec2 lip=normalize(local*max(box,0.)+vec2(.0001))*(1.-smoothstep(.03,.115,joint))*block;
-    roadGrain=mix(roadGrain,vec3(.5+.19*lip,.85),edge.b);
-    roadColor=mix(roadColor,stone,edge.b);
-   }
-   diffuseColor.rgb=mix(diffuseColor.rgb,roadColor,weight);
+   diffuseColor.rgb=mix(diffuseColor.rgb,roadDirt,weight);
    grainData=mix(grainData,roadGrain,weight);
    coat=true;
   }

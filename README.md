@@ -2,7 +2,7 @@
 
 ## Roads and Workshop selection
 
-Use Scene Editor 0.1.18 with this version. In Workshop, choose Roads and click the centerline on existing terrain. Choose dirt, gravel or stone, set width in feet and adjust flattening. Zero follows the original relief. Higher values level the cross slope while preserving the climbing path. Place an endpoint near another road to snap to it. Hold Alt to bypass snapping. Preview and confirm, then use Reshape to edit the road. Connections are geometric. Check adjoining endpoints after rerouting a branch. Painted roads share the terrain draw and leave cliff faces untreated.
+Use Scene Editor 0.1.18 with this version. In Workshop, choose Roads and click the centerline on existing terrain. Set the dirt path width in feet and adjust flattening. Zero follows the original relief. Higher values level the cross slope while preserving the climbing path. Place an endpoint near another road to snap to it. Hold Alt to bypass snapping. Preview and confirm, then use Reshape to edit the road. Connections are geometric. Check adjoining endpoints after rerouting a branch. Painted roads share the terrain draw and leave cliff faces untreated.
 
 In Build, select an elevation to work under its roof and upper stories. Use Show all floors to restore the building. Shift-click or Ctrl-click to toggle additional objects. Each visible selected mesh gets a highlight independent of its shared material.
 
