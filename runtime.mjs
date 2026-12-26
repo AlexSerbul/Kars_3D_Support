@@ -908,6 +908,7 @@ Hooks.once('setup',()=>installGhost(doc=>{
   if(hover?.id===doc.id){hover=null;v.highlight(null)}
   if(pinned===doc.id)pinned=null
   down=null
+  v?.releaseFlight(doc.id)
   walk?.dropToken(doc.id)
  }
  observations.clear();refresh()

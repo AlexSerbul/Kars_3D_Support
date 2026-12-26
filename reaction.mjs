@@ -13,7 +13,7 @@ export function reactions({root,body,allowed,clear}){
  const prompts=new Map()
  function events(t,action,execute=false){
   const combat=activeEncounter()
-  if(!combat||!rules?.provokes(action.mode))return []
+  if(!combat||!allowed(t)||!rules?.provokes(action.mode))return []
   const list=[]
   for(const other of canvas.tokens.placeables){
    if(other===t||!allowed(other)||!rules.creature(other)||!rules.enemy(t,other))continue
@@ -86,7 +86,7 @@ export function reactions({root,body,allowed,clear}){
   for(const el of prompts.values())el.style.bottom=(182+i++*54)+'px'
  }
  async function wait(t,group){
-  const current=()=>activeEncounter()===group.combat&&!root.hidden&&canvas.tokens.get(t.id)===t&&game.socket.connected
+  const current=()=>allowed(t)&&activeEncounter()===group.combat&&!root.hidden&&canvas.tokens.get(t.id)===t&&game.socket.connected
   if(!group.combat||!current())return false
   if(unknown(t))return true
   const reactors=group.reactors.filter(r=>allowed(r)&&ready(r))

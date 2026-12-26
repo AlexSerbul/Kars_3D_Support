@@ -740,3 +740,73 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS eight legacy aliases, per-prop tints, rolls, scale, collision footprints and torch anchors')
 }
+
+{
+ const {setGhost,isGhost,installGhost}=await import('./ghost.mjs')
+ const id='kars-3d-support',hooks={},scene={tokens:new Map()},actor={}
+ class Token{
+  get hasSight(){return true}
+  get isVisible(){return true}
+  _isVisionSource(){return true}
+  _isLightSource(){return true}
+  _canControl(){return true}
+  _canDrag(){return true}
+  setTarget(on){if(!on)game.user.targets.delete(this);return true}
+  release(){this.controlled=false}
+  stopAnimation(){}
+  initializeSources(){this.vision=this._isVisionSource()}
+ }
+ class Combatant{get visible(){return true}}
+ globalThis.CONFIG={Token:{objectClass:Token},Combatant:{documentClass:Combatant}}
+ globalThis.Hooks={on:(key,fn)=>hooks[key]=fn}
+ globalThis.canvas={scene,ready:true}
+ globalThis.game={user:{isGM:true,targets:new Set()}}
+ globalThis.foundry={utils:{flattenObject:o=>o}}
+ installGhost(()=>{})
+ for(const hidden of [false,true]){
+  const t=new Token(),other=new Token(),row=new Combatant()
+  const doc=row.token=t.document={parent:scene,id:'A',object:t,hidden,actor,canUserModify:()=>true,
+   flags:{[id]:{interrupt:{key:'pending'},miniature:{scale:2}}},light:{bright:35},sight:{enabled:true}}
+  scene.tokens.set(doc.id,doc)
+  other.document={actor,id:'B'}
+  t.controlled=true;game.user.targets.add(t)
+  let writes=0
+  doc.update=async data=>{
+   writes++
+   const flags={}
+   for(const [key,value] of Object.entries(data)){
+    if(key==='hidden')continue
+    const name=key.split('.').pop()
+    flags[name]=value
+    if(name.startsWith('-='))delete doc.flags[id][name.slice(2)]
+    else doc.flags[id][name]=value
+   }
+   doc.hidden=data.hidden
+   hooks.updateToken(doc,{flags:{[id]:flags}})
+   return doc
+  }
+  game.user.isGM=false
+  assert.equal(await setGhost(t,true),false)
+  assert.equal(hooks.preUpdateToken(doc,{['flags.'+id+'.ghost']:true}),false)
+  game.user.isGM=true
+  assert.deepEqual(await Promise.all([setGhost(t,true),setGhost(t,true)]),[true,false])
+  assert.ok(doc.hidden&&isGhost(t)&&isGhost(doc)&&row.visible&&!t.controlled&&!game.user.targets.has(t))
+  assert.equal(doc.flags[id].interrupt,undefined)
+  assert.equal(hooks.preMoveToken(doc),false)
+  assert.equal(hooks.preUpdateToken(doc,{hidden:false}),false)
+  game.user.isGM=false
+  assert.ok(!row.visible&&!t.isVisible&&!t.vision&&!t.hasSight&&!t._isLightSource()&&!t._canControl()&&!t._canDrag()&&!t.setTarget(true))
+  assert.ok(other.hasSight&&other.isVisible&&other._canControl()&&!isGhost(other))
+  assert.equal(await setGhost(t,false),false)
+  game.user.isGM=true
+  assert.ok(await setGhost(doc,false))
+  assert.equal(doc.hidden,hidden)
+  assert.equal(writes,2)
+  assert.ok(!isGhost(doc)&&t.vision&&t.hasSight&&t._canControl()&&row.visible)
+  assert.deepEqual(doc.flags[id],{miniature:{scale:2}})
+  assert.ok(doc.sight.enabled&&doc.light.bright===35)
+  scene.tokens.clear()
+  assert.equal(await setGhost(t,true),false)
+ }
+ console.log('PASS GM ghost and restore, sight, targeting, prior hidden, linked sibling and stale writes')
+}

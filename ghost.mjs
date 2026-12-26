@@ -64,6 +64,7 @@ export function installGhost(changed){
  }
  Hooks.on('preMoveToken',doc=>{if(isGhost(doc))return false})
  Hooks.on('preUpdateToken',(doc,data)=>{
+  if(!isGhost(doc)&&(game.user.isGM||!Object.hasOwn(data,'flags')&&!Object.keys(data).some(k=>k.startsWith('flags.'))))return
   const keys=Object.keys(foundry.utils.flattenObject(data))
   const protectedFlag=keys.some(k=>/^flags\.kars-3d-support\.(?:-=)?ghost(?:WasHidden)?$/.test(k))
   if(!game.user.isGM&&protectedFlag)return false
@@ -78,7 +79,7 @@ export function installGhost(changed){
  Hooks.on('updateToken',(doc,data)=>{
   if(doc.parent!==canvas.scene)return
   const f=data.flags?.[id]
-  if(!isGhost(doc)&&!(f&&('ghost' in f||'-=ghost' in f)))return
+  if(!isGhost(doc)&&!(f&&typeof f==='object'&&('ghost' in f||'-=ghost' in f)))return
   const t=doc.object
   if(t&&isGhost(doc)){
    if(t.controlled)t.release()

@@ -43,9 +43,10 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed,c
  function point(e){
   const t=pick(e)
   const p=t&&allowed(t)?body(t):v.walkPoint(e,0)
-  return p&&{...p,y:p.y+lift}
+  return p&&{...p,y:p.y+lift,subject:t?.id}
  }
  function show(){
+  if(from?.subject&&!allowed(canvas.tokens.get(from.subject))||to?.subject&&!allowed(canvas.tokens.get(to.subject)))return cancel()
   if(!to)return
   const [x,y]=v.project(to.x,to.y,to.z)
   label.style.left=Math.max(12,Math.min(x+15,innerWidth-label.offsetWidth-12))+'px'

@@ -116,6 +116,7 @@ export function templates({unrestricted,root,v,basis,play,body,allowed,targetabl
  }
  const manager=basis&&areaTools({unrestricted,root,v,basis,play,records,choose,groups:saved,cancel:()=>{walk.cancel();cancel()}})
  function prune(){
+  if(caster&&!allowed(caster))cancel()
   manager?.changed()
   for(const tokenId of hits)if(!targetable(canvas.tokens.get(tokenId)))hits.delete(tokenId)
   const current=new Set()
