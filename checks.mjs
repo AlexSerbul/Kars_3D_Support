@@ -53,6 +53,21 @@ console.log('PASS coordinate round trip, schema, 3D gaps, 120 degrees, vertical 
 import {actions,geometry} from './navigation.mjs'
 const route=[{mode:'walk',path:[p(),p(55)]}]
 assert.deepEqual(actions(route,1),route)
+{
+ const mount={center:p(),heading:0,scale:1}
+ for(const asset of ['Chair','Spindle chair','Long bench','High throne','Bar stool','Log seat','Table']){
+  const f={asset,mount}
+  if(asset==='Spindle chair')f.legacyAsset='Chair'
+  const g=geometry({...landing(),fixtures:[f]})
+  assert.equal(g.walk(p(-6),p(6),2.5,5),asset!=='Table',asset)
+  if(asset==='Chair'){
+   assert.ok(g.plan(p(-6),p(),2.5,5))
+   assert.equal(g.clear(p(-6,1),p(6,1),true),false)
+   assert.equal(g.walk(p(-6),p(),2.5,5,[{...p(),height:5,radius:2.5}]),false)
+  }
+ }
+ console.log('PASS passable seats, solid tables, occupied spaces and sight')
+}
 const floor=geometry(landing())
 assert.ok(floor.plan(p(),p(10)))
 assert.equal(floor.plan(p(),p(50)),null)

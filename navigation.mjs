@@ -148,11 +148,13 @@ export function geometry(map){
   if(f.rail)for(const {p,q,post} of railRuns(map.objects,f,map.fixtures)){
    if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,'rail')
   }
-  if(!f.mount||!Object.hasOwn(sizes,legacyName(f)??f.asset))continue
+  // Seats retain their mounting footprint but do not obstruct movement.
+  const asset=legacyName(f)??f.asset
+  if(!f.mount||!Object.hasOwn(sizes,asset))continue
   const {w,d,h}=footprint(f),{center:p,heading:r,scale:s}=f.mount
   const points=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>({
    x:p.x+s*(a*w*Math.cos(r)-b*d*Math.sin(r))/2,y:p.y,z:p.z+s*(a*w*Math.sin(r)+b*d*Math.cos(r))/2}))
-  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),'prop'))
+  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),asset==='Chair'?'seat':'prop'))
  }
  function surface(p){
   let y=null
@@ -243,6 +245,7 @@ export function geometry(map){
    }
   }
   for(const e of nearby){
+   if(e.type==='seat')continue
    if(e.base>=Math.max(a.y,b.y)+h||e.top<=Math.min(a.y,b.y))continue
    // Furniture transforms from Unity can drift by fractions of a board pixel.
    if(segmentGap(a,b,e.a,e.b)<r+e.r-(e.type==='prop'?.01:eps))return false
@@ -269,7 +272,7 @@ export function geometry(map){
   if(widths.get(stops)<2*r-eps)return false
   const top=stops.at(-1),low=Math.min(a.y,b.y),high=Math.max(a.y,b.y)+h
   for(const e of edges){
-   if(e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
+   if(e.type==='seat'||e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
    if(e.type==='foundation'&&entries.get(stops)?.stairs.slab===e.foundation)continue
    const gap=segmentGap(a,b,e.a,e.b)
    if(gap>=r+e.r-eps)continue

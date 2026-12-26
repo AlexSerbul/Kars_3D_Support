@@ -12,6 +12,10 @@ function contains(poly,p){
  return inside
 }
 // Spatial bins restrict each candidate to nearby road spans and footprints.
+function clearance(f){
+ const [w,,d]=catalog.get(f.asset)?.physicalSizeFeetXYZ??[3,2,3]
+ return Math.min(4,Math.hypot(w,d)*f.mount.scale/2)+.45
+}
 function plantingArea(m){
  const t=m.terrain,faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const bins=new Map(),key=(x,z)=>x+','+z,cell=x=>Math.floor(x/10)
@@ -44,9 +48,8 @@ function plantingArea(m){
  for(const r of m.rooms??[])if(!r.orphan&&!r.openTop)path({...r,closed:true},1)
  for(const f of m.fixtures){
   if(!f.mount||f.asset==='Light')continue
-  const {center:p,scale}=f.mount
-  const [w,,d]=catalog.get(f.asset)?.physicalSizeFeetXYZ??[3,2,3]
-  const radius=Math.min(4,Math.hypot(w,d)*scale/2)+.45
+  const {center:p}=f.mount
+  const radius=clearance(f)
   insert(p.x-radius,p.z-radius,p.x+radius,p.z+radius,(x,z)=>(x-p.x)**2+(z-p.z)**2<radius**2)
  }
  return (x,z)=>{
@@ -77,7 +80,7 @@ function patch(x,z,seed){
  return (1-v)*((1-u)*noise(i,j)+u*noise(i+1,j))+v*((1-u)*noise(i,j+1)+u*noise(i+1,j+1))
 }
 
-export function meadowMesh(m){
+export function meadowMesh(m,editing=false){
  const t=m.terrain
  if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(t.surface??'grass')!=='grass')return null
  const seed=t.meadowSeed,base=plantingArea(m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
@@ -86,6 +89,7 @@ export function meadowMesh(m){
  const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
  const colors=[0x929337,0x799741,0x698338,0xa19841,0x60823a].map(c=>new T.Color(c))
  const fresh=new T.Color(0xa9bf59),tip=new T.Color(0xc8bf63),bud=new T.Color(0xf5da91),mint=new T.Color(0x92af52)
+ const patches=editing?[]:null
  let n=0
  function vertex(x,y,z,c,k){
   pos[n]=x;rgb[n++]=Math.min(255,c.r*k)
@@ -105,6 +109,7 @@ export function meadowMesh(m){
   if(random()>.33+.65*lush)continue
   const y=base(x,z)
   if(y==null)continue
+  const start=n
   const tone=colors[Math.floor(random()*colors.length)]
   const h=(.23+.75*lush*lush)*(.75+.52*random())
   const angle=random()*6.283
@@ -134,6 +139,7 @@ export function meadowMesh(m){
    vertex(x-.025,y-.01,z,tone,130);vertex(x+.025,y-.01,z,tone,130);vertex(x+.08,Y,z,tone,320)
    vertex(x-.01,Y,z,bud,265);vertex(x+.12,Y+.08,z-.06,bud,360);vertex(x+.14,Y,z+.11,bud,300)
   }
+  if(patches)patches.push({x,z,start,end:n})
  }
  if(!n)return null
  const g=new T.BufferGeometry()
@@ -145,6 +151,19 @@ export function meadowMesh(m){
  const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:1})
  const mesh=new T.Mesh(g,mat)
  mesh.userData.meadow=mesh.userData.ground=true
+ // Placement only removes blades. Keep untouched clumps and update
+ // just the affected ranges. Rebuild on deletion, terrain edits and Play.
+ if(patches)mesh.trim=fixtures=>{
+  const pos=g.attributes.position
+  for(const f of fixtures){
+   if(f.asset==='Light')continue
+   const {x,z}=f.mount.center,r2=clearance(f)**2
+   for(const p of patches)if(!p.removed&&(p.x-x)**2+(p.z-z)**2<r2){
+    pos.array.fill(0,p.start,p.end);p.removed=true
+    pos.addUpdateRange(p.start,p.end-p.start);pos.needsUpdate=true
+   }
+  }
+ }
  mesh.name='Meadow grass';mesh.receiveShadow=true
  mesh.raycast=()=>{}
  return mesh

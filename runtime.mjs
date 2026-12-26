@@ -1,6 +1,6 @@
 import {installBaseShape} from './base-choice.mjs'
 import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
-import {lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
+import {sources as fixtureLights,lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
 import {installFacing,savedHeading,saveAttack} from './facing.mjs'
 let lightButtons
 import {placeFolder,modelFolder} from './wildcard.mjs'
@@ -811,8 +811,8 @@ Hooks.on('updateScene',(scene,changes)=>{
 // Compare Build geometry independently of draft history. A wall-only edit
 // keeps every untouched edge, prop, floor, light and roof in place.
 let priorDraft
-function draftKey({buildHierarchy,objects,doors,rooms,fixtures,terrain,underground,undergroundFloors,origin}){
- return JSON.stringify([buildHierarchy?.pins,buildHierarchy?.floors?.map(f=>[f.id,f.y]),objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
+function draftKey({buildHierarchy,objects,rooms,terrain,underground,undergroundFloors,origin}){
+ return JSON.stringify([buildHierarchy?.floors?.map(f=>[f.id,f.y]),objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
  meadow:1,surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
@@ -843,12 +843,24 @@ const authoring={
   if(!editing)throw Error('No active Build session')
   const issues=recipe.validate(data)
   if(issues.length)throw Error(issues.join(', '))
+  v.resetDraftProps()
   const key=draftKey(data)
   const walls=data.objects.filter(o=>o.kind==='Wall')
   const signatures=walls.map(o=>JSON.stringify(o))
-  const changed=retain&&key===priorDraft?.key?walls.filter((o,i)=>signatures[i]!==priorDraft.signatures[i]):null
-  const fast=changed&&v.patchWalls(data,changed)
-  priorDraft={key,signatures}
+  const fixtures=data.fixtures.map(f=>JSON.stringify(f))
+  const pins=data.buildHierarchy?.pins??[],doors=JSON.stringify(data.doors)
+  const pinKey=JSON.stringify(pins)
+  let fast=false
+  if(retain&&key===priorDraft?.key&&priorDraft.fixtures.every((f,i)=>fixtures[i]===f)){
+   const changed=walls.filter((o,i)=>signatures[i]!==priorDraft.signatures[i])
+   const added=data.fixtures.slice(priorDraft.fixtures.length)
+   if(!added.length&&pinKey===priorDraft.pinKey)fast=v.patchWalls(data,changed)
+   else if(added.length&&!changed.length&&doors===priorDraft.doors&&!added.some(f=>fixtureLights(f).length)){
+    const ids=new Set(added.map(f=>f.id))
+    if(JSON.stringify(pins.filter(([id])=>!ids.has(id)))===priorDraft.pinKey)fast=v.appendProps(data,added)
+   }
+  }
+  priorDraft={key,signatures,fixtures,pinKey,doors}
   map=data
   if(fast)return
   v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
@@ -867,6 +879,7 @@ const authoring={
   v.roof(roof,true)
  },
  ghost:data=>{if(editing)v.ghost(data,map)},
+ moveDraftProps:items=>editing&&v.moveDraftProps(items),
  pickObject:e=>editing?v.pickObject(e):null,
  highlightSelection:ids=>{if(editing)v.highlightSelection(ids)},
  surface:e=>editing?v.authorSurface(e):null,

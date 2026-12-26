@@ -1125,6 +1125,8 @@ const props=propLayer({scene,invalidate,tagZone,editing:()=>!!draftWalls,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
 const selection=selectionLayer(scene,cam,()=>levels.flatMap(g=>g.children.filter(m=>m.isMesh&&
  (m.userData.editorId||m.userData.editorIds||m.userData.hosts))).concat(props.targets()),invalidate)
+export const moveDraftProps=items=>!!draftWalls&&props.move(items,false)
+export const resetDraftProps=()=>props.resetMoves()
 export const pickObject=e=>draftWalls?selection.pick(e):null
 export const highlightSelection=ids=>selection.select(draftWalls?ids:[])
 export function releaseProps(){
@@ -1277,8 +1279,24 @@ function assemble(a,qa){
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
  buildHost=null
  }
+ assembleFixtures(a,a.fixtures)
+}
+export function appendProps(a,added){
+ if(!draftWalls||!added.length||added.some(f=>!f.mount||f.rail))return false
+ ghost(null)
+ if(a.buildHierarchy?.pins?.length){
+  const floors=new Map(a.buildHierarchy.floors.map(f=>[f.id,f.y]))
+  const ids=new Set(added.map(f=>f.id))
+  for(const [id,key] of a.buildHierarchy.pins)if(ids.has(id)&&Number.isFinite(floors.get(key)))pinned.set(id,floors.get(key))
+ }
+ assembleFixtures(a,added)
+ for(const g of levels)for(const child of g.children)if(child.userData.meadow)child.trim?.(added)
+ populationVersion++;selection.changed();invalidate()
+ return true
+}
+function assembleFixtures(a,fixtures){
  const supports=new Map(a.objects.map(o=>[o.id,o]))
- for(let f of a.fixtures){
+ for(let f of fixtures){
    if(f.rail){
      if(draftWalls)buildHost=f.id
      for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
@@ -1308,6 +1326,31 @@ function assemble(a,qa){
      if(!wallRuns.has(f.host)){const {x,y,z}=f.mount.center;sides=inside(a,x,y+.05,z)}
      partHost=f.id;zone=newZone();prop(f,a);partHost=null;zone=0;sides=null
    }
+ }
+}
+// Build-only broad phase. Bounds include the actual profiled cliff vertices.
+// Keep the original mesh, draw count, triangle order and exact Three hits.
+export function indexTerrain(mesh){
+ const g=mesh.geometry,pos=g.attributes.position
+ if(pos.count<3072)return
+ const blocks=[],step=192,point=new V()
+ for(let start=0;start<pos.count;start+=step){
+  const end=Math.min(start+step,pos.count),box=new T.Box3()
+  for(let i=start;i<end;i++)box.expandByPoint(point.fromBufferAttribute(pos,i))
+  blocks.push({box,start,count:end-start})
+ }
+ const local=new T.Ray(),inverse=new T.Matrix4(),cast=mesh.raycast
+ mesh.raycast=function(ray,hits){
+  local.copy(ray.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert())
+  const {start,count}=g.drawRange
+  try{
+   for(const b of blocks)if(local.intersectsBox(b.box)){
+    const first=Math.max(start,b.start),end=Math.min(start+count,b.start+b.count)
+    if(first>=end)continue
+    g.setDrawRange(first,end-first)
+    cast.call(this,ray,hits)
+   }
+  }finally{g.setDrawRange(start,count)}
  }
 }
 export function build(a,qa,retainCamera=false){
@@ -1375,9 +1418,10 @@ export function build(a,qa,retainCamera=false){
   mesh.material.roadMap=roadMap(t,mesh.material)
  }
  mesh.userData.terrain=true
+ if(draftWalls)indexTerrain(mesh)
  levels[level].add(mesh);surfaces.push(mesh)
  }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'box',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
- const grass=meadowMesh(a)
+ const grass=meadowMesh(a,!!draftWalls)
  if(grass)levels[level].add(grass)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
@@ -2333,6 +2377,7 @@ function previewMaterial(mat,next,finish=false){
  return retained??mat
 }
 export function ghost(data,map){
+ if(data?.fixtures?.length&&!data.objects?.length&&!data.doors?.length&&previewGroup&&!previewGroup.children.length&&props.move(data.fixtures,true))return
  props.clear(true)
  const previous=new Set(previewMaterials.values()),next=new Map()
  if(previewGroup){
