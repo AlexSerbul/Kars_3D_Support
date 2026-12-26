@@ -1,4 +1,8 @@
-# Kars 3D Support 0.4.41
+# Kars 3D Support 0.4.42
+
+Install Support first, then Scene Editor 0.1.23. Exploration allies can pass each other but must end on free ground. This update improves terrain and stair routes, restores furniture collisions, corrects roof color and camera cutaways, follows elevation changes, reveals the next floor at eye level, softens fire shadows and reuses scene resources during GM mode changes.
+
+## 0.4.41
 
 Model and surface downloads now track progress and retry transient network errors.
 
