@@ -1,3 +1,5 @@
+import {shadowCache} from './shadow-cache.mjs'
+import {propLayer} from './props.mjs'
 import {figureEdges,clearEdges} from './figure-edge.mjs'
 import {uploadFog} from './fog-atlas.mjs'
 import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
@@ -32,14 +34,31 @@ const quietMs=1000
 let painted
 export function afterPaint(fn){painted=fn;invalidate()}
 export function frames(){return displayFrames}
+let fireFrame=false,onlyFire=false,fence=null
+const gpu=renderer.getContext()
+function dropFence(){
+ if(fence)gpu.deleteSync(fence)
+ fence=null
+}
+function requestFrame(){
+ if(pending||document.hidden)return
+ pending=true
+ requestAnimationFrame(draw)
+}
 export function invalidate(){
-  if(pending||document.hidden)return
-  pending=true
-  requestAnimationFrame(draw)
+ onlyFire=false
+ requestFrame()
 }
 function draw(time){
   if(document.hidden){pending=false;return}
   const interval=1000/setting('fps',30); if(time-last<interval-1){requestAnimationFrame(draw);return}
+  // Never queue full-detail idle flame frames behind unfinished GPU work.
+  // Interaction, scene changes and every non-fire invalidation bypass this gate.
+  if(fence&&onlyFire&&gpu.clientWaitSync(fence,0,0)===gpu.TIMEOUT_EXPIRED){
+   requestAnimationFrame(draw);return
+  }
+  dropFence()
+  onlyFire=false
   last=Math.max(time-interval*.48,last+interval)
   again=false
   if(turnMarker.visible)turnMarker.rotation.y=time*.0014
@@ -52,6 +71,11 @@ function draw(time){
   priorFrame=time
   pending=false
   if(turnMarker.visible||again||continuous)invalidate()
+  else if(fireFrame&&visibleFlames()){
+   onlyFire=true
+   if(!moving)fence=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
+   requestFrame()
+  }
 }
 controls.addEventListener('change',motion)
 export function motion(animate=true){
@@ -65,7 +89,7 @@ export function motion(animate=true){
  clearTimeout(settle)
  clearTimeout(restoreTimer)
  // Stop requesting animation frames independently of the resolution hold.
- settle=setTimeout(()=>{continuous=false;dirtyShadows();invalidate()},220)
+ settle=setTimeout(()=>{continuous=false;dirtyShadows(false,true);invalidate()},220)
  restoreTimer=setTimeout(()=>{
   moving=false
   if(!setting('adaptive',true)||innerWidth*innerHeight<=640000)return
@@ -106,10 +130,10 @@ renderer.shadowMap.enabled=setting("shadows",true)
 renderer.shadowMap.type=T.PCFShadowMap
 renderer.shadowMap.autoUpdate=false
 let shadowStamp=-Infinity
-function dirtyShadows(animated=false){
+function dirtyShadows(animated=false,pawn=animated){
  const now=performance.now()
  if(animated&&moving&&now-shadowStamp<100)return
- shadowStamp=now;renderer.shadowMap.needsUpdate=true
+ cachedSun.mark(pawn);shadowStamp=now;renderer.shadowMap.needsUpdate=true
 }
 let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=renderer.shadowMap.enabled
 sun.shadow.mapSize.set(2048,2048)
@@ -117,6 +141,7 @@ sun.shadow.bias=-.00018
 sun.shadow.normalBias=.055
 sun.shadow.radius=2
 scene.add(sun,sun.target)
+const cachedSun=shadowCache(renderer,sun)
 // Share the sight polygons, including real stair and shaft apertures.
 // One shadow caster outside the pickable level groups. It writes neither
 // depth nor colour to the camera and is reused across unrelated edits.
@@ -295,6 +320,7 @@ function updatePartitions(status){
  wallStatus=status
  const key=JSON.stringify([...status??[]].filter(([,state])=>state===0).map(([id])=>id))
  if(key===wallKey)return
+ dirtyShadows()
  wallKey=key
  // Repack only on discovery changes. Omitted pieces participate in
  // neither the color pass nor the shadow pass. Keep shared draw batches.
@@ -316,7 +342,7 @@ function updatePartitions(status){
    mesh.visible=!hide
   }
  }
- if(partitions.length){dirtyShadows();geometryChanged()}
+ if(partitions.length)geometryChanged()
 }
 function inside(map,x,y,z){
  const group=roomAt(map,{x,y,z})
@@ -899,12 +925,43 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
 // retain its illumination in the same manner as architectural shadows.
 import {pool} from './light-pool.mjs'
 const lamps=new T.Group(),emitters=[]
-let lighting=pool(emitters)
-function emitter(position,color,intensity,distance){
- emitters.push({position,color,intensity,distance,level,sides})
+const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)
+let ghostBuilding=false
+const props=propLayer({scene,invalidate,editing:()=>!!draftWalls,
+ eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
+ dirty:dirtyShadows,apply:applyReveal,visible:visibleProp,
+ visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
+export function releaseProps(){
+ props.clear(false);props.clear(true)
 }
+export const lightPoints=()=>emitters.filter(s=>s.key)
+export function nativeLights(docs){props.sync(docs)}
+let lighting=pool(emitters)
+// A flame outside the frustum cannot affect color or cast shadows. The
+// point lights still participate, and re-entry uses absolute shader time.
+const flameBall=new T.Sphere(),flameFrustum=new T.Frustum(),flameVP=new T.Matrix4()
+function visibleFlames(){
+ cam.updateMatrixWorld()
+ flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
+ for(const fx of props.flames()){
+  const mesh=fx.mesh
+  if(!mesh.visible)continue
+  mesh.updateWorldMatrix(true,false)
+  const g=mesh.geometry
+  if(!g.boundingSphere)g.computeBoundingSphere()
+  flameBall.copy(g.boundingSphere)
+  // The billboard expands from its origin in the vertex shader.
+  const style=g.getAttribute('style')
+  for(let i=0;i<style.count;i+=4)flameBall.radius=Math.max(flameBall.radius,g.boundingSphere.radius+2*style.getX(i))
+  flameBall.applyMatrix4(mesh.matrixWorld)
+  if(flameFrustum.intersectsSphere(flameBall))return true
+ }
+ return false
+}
+
 function lightFrame(now){
- if(lighting.tick(now,controls.target,s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)))again=true
+ fireFrame=props.frame(now)&&!document.querySelector('#kars3d')?.hidden
+ if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
  for(const [i,slot] of lighting.slots.entries()){
   const lamp=lamps.children[i],source=slot.source
   if(!source){lamp.intensity=0;continue}
@@ -934,7 +991,7 @@ function prop(f,map){
  }
  if(f.asset==='Light'){
    sides=inside(map,x,y,-z)??sides
-   emitter(new V(x,y,z),new T.Color(f.color??0xffbb77),f.power??50,f.range??30);return
+   props.add(f,level,sides,ghostBuilding,emitters);return
  }
  if(f.asset==='Torch'){
    const p=new V(x-.58*s*Math.sin(r),y+1.37*s,z-.58*s*Math.cos(r))
@@ -944,10 +1001,10 @@ function prop(f,map){
    part(dark,0,0,.35,.18,.19,.55)
    part(dark,0,.3,.58,.18,1.55,.18)
    part(gold,0,1.1,.58,.42,.5,.42)
-   emitter(p,new T.Color(1,.48,.14),42,40)
-   emit('ember',0xffc75c,p.x,p.y+.16*s,p.z,.24*s,.36*s,.24*s,r)
+   props.add(f,level,sides,ghostBuilding,emitters)
    return
  }
+ if(props.add(f,level,sides,ghostBuilding,emitters))return
  if(f.asset==='Railing')return
  disc(x,y,z,8*s,7*s)
  if(f.asset==='Table'||f.asset==='Chair'){
@@ -988,6 +1045,7 @@ export function floorAt(y){
  if(limit!==storeyLimit)setLimit(limit)
 }
 export function setLimit(limit){
+ if(storeyLimit!==limit)dirtyShadows()
  storeyLimit=limit
  maskFloor(false,storeyLimit)
  for(let i=0;i<bands.length;i++){
@@ -1097,7 +1155,7 @@ export function build(a,qa,retainCamera=false){
  bands=a.storeys?.length?a.storeys:[upperY]
  upperY=bands[0]
  while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
- lamps.clear();emitters.length=0
+ props.clear(false);lamps.clear();emitters.length=0
  shadowCeilings(a)
  lightBounds(a)
  ground=a.terrain
@@ -1239,7 +1297,7 @@ function rotateFigures(now){
   t.last=now
   const progress=t.travel?u*(2-u):u*u*(3-2*u)
   applyYaw(p,t.from+t.angle*progress)
-  dirtyShadows(u<1)
+  dirtyShadows(u<1,true)
   if(u>=1)rotating.delete(p)
   else again=true
  }
@@ -1317,7 +1375,7 @@ function settleTurns(now){
 export function sync(list,selected){
  invalidate()
  for(let [id,p] of pawns)if(!list.has(id)&&!pilot(id)){
-  dirtyShadows();scene.remove(p)
+  dirtyShadows(false,true);scene.remove(p)
   release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
   pawns.delete(id)
  }
@@ -1341,14 +1399,26 @@ export function sync(list,selected){
  }
  if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready){
    if(p.userData.ready)motion()
-   dirtyShadows(p.userData.ready)
+   dirtyShadows(p.userData.ready,true)
  }
  const nativeYaw=-T.MathUtils.degToRad(t.rotation||0)
  if(p.userData.nativeYaw!==nativeYaw||t.team===3){
   rotating.delete(p);p.userData.facingYaw=undefined;p.userData.nativeYaw=nativeYaw
  }
- if(p.userData.ready&&!pilot(id)&&!turning.has(id))faceMotion(p,t.point.x-p.position.x,-t.point.z-p.position.z)
- dress(p,t,()=>{dirtyShadows();invalidate()})
+ if(t.team!==3&&t.heading){
+  if(!p.userData.ready||p.userData.teamWasUnknown)applyYaw(p,t.heading.yaw)
+  else if(t.heading.attack&&p.userData.savedYaw!==t.heading.yaw&&!pilot(id))steer(p,t.heading.yaw,false)
+ }
+ p.userData.teamWasUnknown=t.team===3
+ if(p.userData.ready&&!pilot(id)&&!turning.has(id)){
+  const dx=t.point.x-p.position.x,dz=-t.point.z-p.position.z
+  // The last displayed delta may span several bends on a slow receiver.
+  // Use the committed tangent only once the actual endpoint is displayed.
+  if(t.reached&&t.heading&&t.team!==3&&(Math.abs(dx)+Math.abs(dz)>1e-6||p.userData.savedYaw!==t.heading.yaw))steer(p,t.heading.yaw,true)
+  else faceMotion(p,dx,dz)
+ }
+ p.userData.savedYaw=t.heading?.yaw
+ dress(p,t,()=>{dirtyShadows(false,true);invalidate()})
  p.userData.ready=true
  if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
  updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
@@ -1410,6 +1480,7 @@ export function render(){
   if(pawn.children[2].visible&&pawn.userData.edge!=null)fallbackEdge(pawn,pawn.userData.edge)
   else if(pawn.userData.outline)pawn.userData.outline.visible=false
  }
+ cachedSun.draw(scene,cam,pawns)
  renderer.render(scene,cam)
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
@@ -1712,7 +1783,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
@@ -1975,18 +2046,19 @@ export function quality(){
  // The light's caster count selects the receiver shader variant. Changing
  // only shadowMap.enabled leaves the old shadow texture visible until reload.
  sun.castShadow=renderer.shadowMap.enabled=setting('shadows',true)
+ if(!sun.castShadow)cachedSun.clear()
  dirtyShadows();invalidate()
 }
 export function report(){
  const avg=xs=>xs.reduce((a,b)=>a+b,0)/Math.max(1,xs.length)
- return {samples:intervals.length,fps:intervals.length?1000/avg(intervals):null,frameMs:avg(intervals),
+ return {shadowCache:cachedSun.stats,samples:intervals.length,fps:intervals.length?1000/avg(intervals):null,frameMs:avg(intervals),
   p95Ms:[...intervals].sort((a,b)=>a-b)[Math.ceil(.95*intervals.length)-1]??null,cpuMs:avg(costs),
   heapBytes:performance.memory?.usedJSHeapSize??null,geometry:renderer.info.memory.geometries,textures:renderer.info.memory.textures,
   calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,assets:assetStats(),cap:setting('fps',30),
   shadows:renderer.shadowMap.enabled,aa:renderer.getContext().getContextAttributes()?.antialias,ratio:renderer.getPixelRatio()}
 }
 export function diagnostics(){
- return {assets:assetStats(),pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,emitters:emitters.length,lit:lamps.children.filter(l=>l.intensity>0).length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
+ return {propLighting:props.diagnostics(),assets:assetStats(),pixelRatio:renderer.getPixelRatio(),moving,lamps:lamps.children.length,emitters:emitters.length,lit:lamps.children.filter(l=>l.intensity>0).length,leaves:leaves.size,treads:treads.length,surfaces:surfaces.length,
   storeyLimit,upperVisible:!levels[1].userData.cutaway,roofs:levels[2].children.length,
   hiddenRoofs:levels[2].children.filter(m=>m.userData.cutaway).length,
   camera:cam.position.toArray(),focus:controls.target.toArray()}
@@ -2014,6 +2086,7 @@ function previewMaterial(mat,next){
  return retained??mat
 }
 export function ghost(data,map){
+ props.clear(true)
  const previous=new Set(previewMaterials.values()),next=new Map()
  if(previewGroup){
   previewGroup.removeFromParent()
@@ -2033,7 +2106,8 @@ export function ghost(data,map){
  try{
   levels=levels.map(()=>new T.Group());surfaces=[];treads=[];partitions=[]
   wallRuns=new Map();openingSides=new Map();batches=new Map()
-  assemble({...map,objects,fixtures,doors:data.doors??[]},true)
+  ghostBuilding=true
+  try{assemble({...map,objects,fixtures,doors:data.doors??[]},true)}finally{ghostBuilding=false}
   flush()
   for(const o of objects)if(o.roof){
    const m=makeRoof([o]);if(m)levels[2].add(m)
@@ -2068,10 +2142,10 @@ export function authorSurface(e){
  ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
  const targets=levels.flatMap(g=>g.userData.cutaway?[]:g.children.filter(m=>m.visible&&(m.userData.hosts||surfaces.includes(m))))
  const matrix=new T.Matrix4()
- for(const hit of ray.intersectObjects(targets,false)){
-  const m=hit.object,host=m.userData.hosts?.[hit.instanceId]??null
+ for(const hit of ray.intersectObjects(targets.concat(props.targets()),false)){
+  const m=hit.object,host=m.userData.propHost??m.userData.hosts?.[hit.instanceId]??null
   if(!host&&m.isInstancedMesh)continue
-  if(host){m.getMatrixAt(hit.instanceId,matrix);matrix.premultiply(m.matrixWorld)}
+  if(host&&m.isInstancedMesh){m.getMatrixAt(hit.instanceId,matrix);matrix.premultiply(m.matrixWorld)}
   else matrix.copy(m.matrixWorld)
   const n=hit.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(matrix))
   if(n.y<.01)continue

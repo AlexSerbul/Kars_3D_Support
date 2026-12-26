@@ -41,7 +41,31 @@ export function installAppearance(playing){
   const base=document.createElement('div');base.className='form-group'
   base.innerHTML='<label>Show token base</label><div class="form-fields"><input type="checkbox" aria-label="Show token base"></div>'
   const check=base.querySelector('input');check.name=prefix+'showBase';check.checked=flags.showBase!==false
-  panel.append(base);tab.append(original,panel)
+  panel.append(base)
+  const fields=[]
+  for(const [key,label,value,min,max] of [
+   ['scale','Model scale (×)',1,.1,4],
+   ['offsetX','Local X · right (ft)',0,-20,20],
+   ['offsetY','Local Y · forward (ft)',0,-20,20],
+   ['offsetZ','Local Z · up (ft)',0,-20,20]
+  ]){
+   const row=document.createElement('div')
+   row.className='form-group'
+   row.innerHTML='<label></label><div class="form-fields"><input type="number" step="any" required data-dtype="Number"></div>'
+   const field=row.querySelector('input')
+   row.querySelector('label').textContent=label
+   field.setAttribute('aria-label',label)
+   Object.assign(field,{name:prefix+key,min,max,value:Number.isFinite(flags[key])?flags[key]:value})
+   fields.push([field,value])
+   panel.append(row)
+  }
+  const reset=document.createElement('button')
+  reset.type='button';reset.textContent='Reset model scale and position'
+  reset.onclick=()=>{
+   for(const [field,value] of fields)field.value=value
+   fields[0][0].dispatchEvent(new Event('change',{bubbles:true}))
+  }
+  panel.append(reset);tab.append(original,panel)
   mounted.set(tab,()=>{panel.remove();original.replaceWith(...original.childNodes);mounted.delete(tab)})
  }
  Hooks.on('kars3dPlay',()=>{

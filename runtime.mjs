@@ -1,3 +1,6 @@
+import {lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
+import {installFacing,savedHeading,saveAttack} from './facing.mjs'
+let lightButtons
 import {installAppearance} from './appearance.mjs'
 import {supportsArea} from './area-spec.mjs'
 import {prepare,tagged} from './door-state.mjs'
@@ -202,7 +205,14 @@ function paintScene(){
    continue
   }
   const model=t.document.flags?.[recipe.id]?.miniature
-  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,model,pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
+  const heading=savedHeading(t.document)
+  let reached=false
+  if(heading&&!heading.attack){
+   const center=t.document.getCenterPoint(t.document._source)
+   const end=(frame?.basis??basis()).fromBoard(center.x,center.y,shape.y)
+   reached=Math.abs(end.x-shape.x)+Math.abs(end.z-shape.z)<.001
+  }
+  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,heading,reached,model,pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
    const el=document.createElement('div')
    el.className='pawn-label';root.append(el);labels.set(id,el)
@@ -376,7 +386,8 @@ async function mount(){
    refresh()
   }catch(err){console.error('Kars actor drop',err);ui.notifications.error('Foundry could not place the actor. Check permissions and the compendium entry.')}
  })
- v.onOverlay(()=>{if(!editing&&visible)redraw()})
+ lightButtons=lightControls({root,v,play:()=>inPlay()&&!previewing(),scene:()=>canvas.scene,points:v.lightPoints,project:v.project})
+ v.onOverlay(()=>{if(!editing&&visible)redraw();lightButtons.draw()})
  v.surface.addEventListener('webglcontextlost',()=>{if(visible){protect(canvas.scene);stop(true);recovery()}})
  // Native placement owns the entire gesture even when core confirms it
  // on pointerdown and clears its context before pointerup.
@@ -541,6 +552,7 @@ async function start(){if(editing)return
   if(linked()&&(!map.undergroundFloors?.length||!visible))v.floorAt(canvas.level.elevation.bottom)
   else if(!wasLoaded&&map.undergroundFloors?.length)v.floorAt(0)
   visible=true;root.hidden=false;coverStage();queueMicrotask(announcePlay)
+  refreshLights()
   prepareDoors()
   const cold=!wasLoaded&&curtain&&!curtain.fade?curtain:null
   if(cold)cold.warming=true
@@ -557,6 +569,11 @@ async function start(){if(editing)return
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
 }
 function stop(keepShield=false){
+ lightButtons?.clear()
+ if(v?.diagnostics().propLighting.props){
+  v.releaseProps()
+  if(loaded)loaded=loaded.split(':')[0]+':draft'
+ }
  if(!keepShield){++epoch;uncover()}
  restoreStage();if(editing){v?.ghost(null);v?.roof(true,false)};editing=false;if(root)delete root.dataset.editing;
  v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
@@ -669,13 +686,20 @@ Hooks.once('init',()=>{
 })
 Hooks.once('ready',()=>{if(!supported())return
  nativeFog()
- Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,undergroundAt,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
+ Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,undergroundAt,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,propLights:1,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
  const api=game.modules.get(recipe.id).api
  Object.defineProperty(api,'playing',{enumerable:true,get:inPlay})
  api.supportsArea=supportsArea
- api.faceTarget=(a,b)=>!!(inPlay()&&!previewing()&&a!==b&&
+ api.faceTarget=(a,b)=>{
+  const accepted=!!(inPlay()&&!previewing()&&a!==b&&
   loaded===canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision&&
   participant(a)&&participant(b)&&!a.animationContexts?.has(a.movementAnimationName)&&v.landed(a.id)&&v.faceTarget(a.id,b.id))
+  if(accepted){
+   const p=v.pawns.get(a.id).position,q=v.pawns.get(b.id).position
+   saveAttack(a.document,Math.atan2(q.x-p.x,q.z-p.z))
+  }
+  return accepted
+ }
  api.beginArea=(t,spec,validate)=>inPlay()&&area?.beginArea(t,spec,validate)===true
  Object.defineProperty(game.modules.get(recipe.id).api,'visible',{enumerable:true,get:()=>visible})
  if(sceneOK()&&!visible)start()
@@ -708,6 +732,9 @@ for(const name of ['refreshToken','createToken','deleteToken','updateToken','con
 
 function prepareDoors(){
  const scene=canvas.scene
+ if(map?.linkedLights===true&&visible&&!editing&&sceneOK()&&game.user.isGM){
+  syncLights(scene,map,basis().toBoard)?.catch(e=>console.error('Light sync',e))
+ }
  prepare(scene,()=>visible&&!editing&&sceneOK()&&canvas.scene===scene&&game.user.isGM&&
   game.users.activeGM===game.user&&game.socket.connected,recipe.publish)
 }
@@ -780,6 +807,11 @@ const authoring={
   map=data
   if(fast)return
   v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
+  if(map.linkedLights===true){
+   const docs=propLights(canvas.scene)
+   for(const source of v.lightPoints())if(!docs.has(source.key))docs.set(source.key,{config:{dim:source.range}})
+   v.nativeLights(docs)
+  }
   v.doors(map.doors.map(d=>({...d,tip:d.open?d.swung:d.closed})))
   v.invalidate()
  },
@@ -822,4 +854,22 @@ for(const action of ['create','update','delete'])Hooks.on(action+'Combat',combat
  if(combat.scene?.id===canvas.scene?.id)signal('Combat',{action,combatId:combat.id,round:combat.round,turn:combat.turn})
 })
 
+installFacing(inPlay)
 installAppearance(inPlay)
+
+function refreshLights(){
+ if(!visible||editing||!v||!canvas.ready)return
+ v.nativeLights(map?.linkedLights===true?propLights(canvas.scene):null)
+ lightButtons?.draw()
+}
+for(const action of ['create','update','delete'])Hooks.on(action+'AmbientLight',d=>{
+ if(linkedLight(d)&&d.parent===canvas.scene)refreshLights()
+})
+for(const event of ['renderSceneControls','activateCanvasLayer','lightingRefresh','kars3dPlay'])Hooks.on(event,()=>lightButtons?.draw())
+Hooks.on('canvasTearDown',()=>{
+ lightButtons?.clear()
+ if(v?.diagnostics().propLighting.props){
+  v.releaseProps()
+  if(loaded)loaded=loaded.split(':')[0]+':draft'
+ }
+})

@@ -1,3 +1,4 @@
+import {plan,syncLights} from './prop-light.mjs'
 import {floorChanges} from './rooms.mjs'
 import {applyDoors} from './door-state.mjs'
 export const id='kars-3d-support',version=1
@@ -92,7 +93,11 @@ async function commit(scene,data,expected,size){
    {_id:foundry.utils.randomID(),name:'Upper floor',elevation:{bottom:upper,top:upper+40},visibility:{levels:[ground._id]},sort:ground.sort+100000}]
   patch.levels=levels
  }
+ if(next.linkedLights===true)plan(scene,next,coordinates(scene.getDimensions().sceneRect,scene.grid,next.origin).toBoard)
  await scene.update(patch,{autoReposition:false})
+ if(next.linkedLights===true)try{
+  await syncLights(scene,next,coordinates(scene.getDimensions().sceneRect,scene.grid,next.origin).toBoard)
+ }catch(e){console.error(e);globalThis.ui?.notifications?.warn('Map published. Linked light update failed. Reopen Play as active GM to retry.')}
  return next.revision
 }
 export function coordinates(rect,grid,origin){

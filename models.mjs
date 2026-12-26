@@ -86,7 +86,7 @@ export function dress(pawn,t,refresh){
  const show=cfg.showBase!==false
  for(const m of pawn.children.slice(0,2)){m.geometry=bases[base];m.visible=show}
  pawn.children[2].position.y=t.height*(show?.55:.45)
- const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.yaw,t.rotation,t.pose,t.ghost])
+ const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.offsetX,cfg.offsetY,cfg.offsetZ,cfg.yaw,t.rotation,t.pose==='prone',t.ghost])
  if(active.get(pawn)?.signature===signature)return
  release(pawn)
  const entry={signature,cleanup:[]}
@@ -108,7 +108,7 @@ export function dress(pawn,t,refresh){
   if(t.pose==='prone'){
    offset.rotation.x=Math.PI/2
    offset.position.y=0
-  }else if(t.pose==='combat')offset.rotation.x=.13
+  }
   group.userData.offsetYaw=T.MathUtils.degToRad(clamp(cfg.yaw,-360,360,0))
    group.rotation.y=group.userData.offsetYaw+(pawn.userData.facingYaw??-T.MathUtils.degToRad(t.rotation||0))
   // A tilted bounding box can put empty corners below the feet. Measure
@@ -116,6 +116,11 @@ export function dress(pawn,t,refresh){
    const tilt=offset.rotation.x
    if(!asset.ground.has(tilt))asset.ground.set(tilt,new T.Box3().setFromObject(group,true).min.y/scale)
    group.position.y=(show?t.height*.1:0)-asset.ground.get(tilt)*scale
+  // Apply after measuring the unshifted figure. Offsets travel with the
+  // figure's yaw and stay in feet regardless of model scale.
+  offset.position.x+=clamp(cfg.offsetX,-20,20,0)
+  offset.position.z+=clamp(cfg.offsetY,-20,20,0)
+  offset.position.y+=clamp(cfg.offsetZ,-20,20,0)
   model.traverse(m=>{
    if(!m.isMesh)return
    m.castShadow=!t.ghost;m.receiveShadow=true
@@ -142,5 +147,9 @@ export async function configure(t){
  ok:{label:'Save',callback:(e,b)=>Object.fromEntries(new FormData(b.form))},rejectClose:false})
  if(!result)return
  if(result.asset&&!file(result.asset))return ui.notifications.warn('Use a registered model or a local GLB under modules, worlds or assets.')
- await t.document.setFlag(id,'miniature',{...result,scale:Number(result.scale),yaw:Number(result.yaw)})
+ await t.document.setFlag(id,'miniature',{...cfg,...result,scale:Number(result.scale),yaw:Number(result.yaw)})
+}
+
+export function propModel(entry){
+ return get('modules/kars-scene-editor/Core/'+entry.file)
 }

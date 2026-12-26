@@ -1,4 +1,18 @@
-# Kars 3D Support 0.4.21
+# Kars 3D Support 0.4.23
+
+## Outdoor scenes and lights
+
+Install the matching Kars Scene Editor package on the server for scenes that use its Core props. It supplies the model files under modules/kars-scene-editor/Core. Keep that package installed for Play even when the editor is disabled. Support remains usable without it for scenes that do not use those assets.
+
+Outdoor props share geometry where possible. Camera culling preserves offscreen shadow casters. The sun reuses a static shadow snapshot when miniatures move. With shadows enabled this can use about 32 MiB of extra GPU memory at 2048². Full canopy views can still miss the frame cap on integrated graphics.
+
+For scenes published with linked lights, the active GM synchronizes tagged AmbientLight documents to the light fixtures. Moving or deleting a fixture updates or removes its linked lights. Use the Lighting tool in Play as GM to toggle an unlocked light. Ordinary unrelated native lights are left alone.
+
+## Miniature position and facing
+
+Token Configuration → Appearance adjusts model scale and local offsets in feet. X moves the model sideways, Y forward and Z up. Offsets turn with the miniature. Reset returns to 1× and zero offsets without changing the model or its base. Grid size, collision, sight, elevation and movement distances are unchanged.
+
+In Play the final direction of travel is saved with movement. A supported public attack can also save a visual heading when an authorized GM is in Play. Without a GM, an eligible active owner can save it. Manual rotation overrides the saved heading until the next action. Entering combat no longer adds an automatic lean.
 
 ## Static miniatures
 
