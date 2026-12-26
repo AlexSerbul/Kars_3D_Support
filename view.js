@@ -1,3 +1,6 @@
+import {legacyName} from './legacy.mjs'
+import {surround as openingTrim,fittings} from './joinery.mjs'
+import {rgb,leaded,readySurfaces,relief,deckIndex,landIndex} from './relief.mjs'
 import {preparePreviews} from './preview.mjs'
 import {shadowCache} from './shadow-cache.mjs'
 import {propLayer} from './props.mjs'
@@ -10,9 +13,9 @@ import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
-import {footprint,ceilingLids} from './navigation.mjs'
+import {ceilingLids} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
-import {makeRoof} from './roofs.js'
+import {makeRoof,roofSeams} from './roofs.js'
 import {railRuns} from './rails.js'
 import * as T from './three.module.js'
 import {OrbitControls} from './orbit.js'
@@ -20,7 +23,18 @@ const setting=(k,d)=>globalThis.game?.settings?.get('kars-3d-support',k)??d
 const intervals=[],costs=[]
 const V=T.Vector3, renderer=new T.WebGLRenderer({antialias:setting('aa',true),powerPreference:'high-performance'})
 const canvas=renderer.domElement
-document.querySelector('#kars3d').append(canvas)
+// Between the canvas and HUD. No frame copy, postprocessing pass or hit target.
+const lens=document.createElement('div')
+lens.className='kars-lens'
+lens.setAttribute('aria-hidden','true')
+lens.style.cssText='position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse farthest-corner at center,transparent 34%,rgba(0,0,0,.08) 50%,rgba(0,0,0,.34) 70%,rgba(0,0,0,.69) 87%,black 100%)'
+document.querySelector('#kars3d').append(canvas,lens)
+export function vignette(strength=setting('vignette',8)){
+ const mix=Number.isFinite(strength)?Math.max(0,Math.min(20,strength)):8
+ lens.hidden=mix===0
+ lens.style.opacity=String(mix/100)
+}
+vignette()
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(48,1,.2,900),controls=new OrbitControls(cam,canvas)
 controls.maxPolarAngle=T.MathUtils.degToRad(80);controls.minPolarAngle=.00087
 controls.minDistance=14;controls.maxDistance=145
@@ -74,7 +88,7 @@ function easeDetail(down){
 // pointer previews and cached assets of detached objects are not barriers.
 let painted,completion,populationVersion=0
 export function populated(){
- if(!props.ready())return false
+ if(!props.ready()||!readySurfaces())return false
  for(const p of pawns.values())if(dressing(p))return false
  return true
 }
@@ -209,7 +223,11 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
-scene.add(new T.HemisphereLight(0xfff4e4,0x9593ad,1.45))
+import {fireCurve,skyLight,fireLamp} from './daylight.mjs'
+fireCurve()
+const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
+let demoDarkness=null
+export function setDarkness(t){demoDarkness=t;invalidate()}
 renderer.shadowMap.enabled=setting("shadows",true)
 renderer.shadowMap.type=T.PCFShadowMap
 renderer.shadowMap.autoUpdate=false
@@ -217,6 +235,7 @@ let shadowStamp=-Infinity
 function dirtyShadows(animated=false,pawn=animated){
  const now=performance.now()
  if(animated&&moving&&now-shadowStamp<100)return
+ if(!pawn)for(const lamp of lamps.children)if(lamp.castShadow)lamp.shadow.needsUpdate=true
  cachedSun.mark(pawn);shadowStamp=now;renderer.shadowMap.needsUpdate=true
 }
 let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=renderer.shadowMap.enabled
@@ -368,9 +387,9 @@ function ceiling(){
  }
 }
 function roofParts(objects){
- const parts=[]
+ const parts=[],seams=roofSeams(objects)
  for(const o of objects.filter(o=>o.roof)){
-  const m=makeRoof([o])
+  const m=makeRoof([o],false,seams)
   if(!m)continue
   m.geometry.computeBoundingBox()
   const box=m.geometry.boundingBox.clone().expandByScalar(.05)
@@ -394,6 +413,8 @@ function tagZone(mesh,id){
  if(id)mesh.geometry.setAttribute('karsGroup',new T.BufferAttribute(new Float32Array(mesh.geometry.attributes.position.count).fill(id),1))
 }
 let partHost=null,sides=null,wallStatus,wallKey
+let openingPaint=new Map()
+const paints=a=>new Map(a.objects.flatMap(o=>(o.openings??[]).map(op=>[op.id,op.colors])))
 let partitions=[],openingSides=new Map(),wallRuns=new Map()
 function trackPartition(mesh){
  if(!sides)return
@@ -411,14 +432,18 @@ function updatePartitions(status){
  for(const mesh of partitions){
   if(mesh.isInstancedMesh){
    let n=0
-   const {karsGroup:groups,karsFinish:finishes}=mesh.geometry.attributes
+   const {karsGroup:groups,karsFinish:finishes,karsBond:bond,karsPaint:paint}=mesh.geometry.attributes
    for(const m of mesh.userData.parts)if(!covered(m.sides,status)){
     if(groups)groups.setX(n,m.zone||0)
     if(finishes)finishes.setXYZW(n,...m.finish)
+    if(bond)bond.setXYZW(n,...m.finish.bond)
+    if(paint)paint.setXYZW(n,...m.finish.paint)
     mesh.setMatrixAt(n++,m)
    }
    if(groups)groups.needsUpdate=true
    if(finishes)finishes.needsUpdate=true
+   if(bond)bond.needsUpdate=true
+   if(paint)paint.needsUpdate=true
    mesh.count=n;mesh.instanceMatrix.needsUpdate=true
    mesh.boundingSphere=null
   }else{
@@ -433,7 +458,7 @@ function inside(map,x,y,z){
  return group||undergroundAt(map,y)?[group,group]:null
 }
 function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
- if(finish)type="panel"
+ if(finish)type=finish.timber?'timber':'panel'
  const k=edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
  if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,transforms:[]})
  const m=new T.Matrix4()
@@ -450,13 +475,19 @@ function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
 function flush(){
  for(let {level,type,color,groundBatch,transforms,edge} of batches.values()){
  const mat=type==='quad'?glows[color]:edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
- if(type==='glass'){mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
+ if(type==='glass'){mat.userData.glazing=true;mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
- let b=new T.InstancedMesh(shapes[type==="panel"?"box":type],mat,transforms.length)
- if(type==='panel'||type!=='quad'&&transforms.some(m=>m.zone)){
+ const flat=type.startsWith('soil')
+ if(flat)Object.assign(mat.userData,{flat:Number(type.slice(4)),paint:ground.surfaceColor})
+ if(type==='timber')mat.userData.detail='timber'
+ if(type==='entry')Object.assign(mat.userData,{detail:'plinth',layer:1})
+ let b=new T.InstancedMesh(shapes[type==="panel"||type==='timber'||type==='entry'||flat?"box":type],mat,transforms.length)
+ if(type==='panel'||type==='timber'||type!=='quad'&&transforms.some(m=>m.zone)){
   b.geometry=b.geometry.clone()
   b.geometry.setAttribute('karsGroup',new T.InstancedBufferAttribute(Float32Array.from(transforms,m=>m.zone||0),1))
   if(type==='panel')b.geometry.setAttribute('karsFinish',new T.InstancedBufferAttribute(new Float32Array(transforms.flatMap(m=>m.finish)),4))
+  if(type==='panel')b.geometry.setAttribute('karsBond',new T.InstancedBufferAttribute(new Float32Array(transforms.flatMap(m=>m.finish.bond)),4))
+  if(type==='panel'||type==='timber')b.geometry.setAttribute('karsPaint',new T.InstancedBufferAttribute(new Float32Array(transforms.flatMap(m=>m.finish.paint)),4))
   b.addEventListener('dispose',()=>b.geometry.dispose())
  }
  if(edge){
@@ -481,7 +512,48 @@ function gradient(color,add){
 const glows={shade:gradient('#170b0bee',false)}
 function disc(x,y,z,w,d=w,type='shade'){emit('quad',type,x,y+.04,z,w,1,d)}
 let surfaces=[],treads=[]
+// Continuous dressed coping. Keep the walkable deck and stair datum unchanged.
+function coping(o){
+ const P=o.points.map(p=>new T.Vector2(p.x,p.y))
+ if(T.ShapeUtils.isClockWise(P))P.reverse()
+ const normals=P.map((p,i)=>{
+  const q=P[(i+1)%P.length]
+  return new T.Vector2(q.y-p.y,p.x-q.x).normalize()
+ })
+ const dirs=normals.map((a,i)=>{
+  const b=normals[(i+P.length-1)%P.length]
+  return a.clone().add(b).divideScalar(Math.max(.25,1+a.dot(b))).clampLength(0,2)
+ })
+ const positions=[],uv=[],colors=[],depth=Math.min(o.depth*.65,.37)
+ const profile=[[0,0],[.085,.13],[.11,.24],[.11,.7],[.068,.82],[.068,.94],[0,1]]
+ const at=(i,j)=>{
+  const [out,down]=profile[j],p=P[i].clone().addScaledVector(dirs[i],out)
+  return [p.x,o.y-depth*down,-p.y]
+ }
+ for(let i=0;i<P.length;i++){
+  const k=(i+1)%P.length,L=P[i].distanceTo(P[k])
+  if(L<.001)continue
+  for(let j=1;j<profile.length;j++){
+   for(const [u,v] of [[i,j-1],[i,j],[k,j],[k,j],[k,j-1],[i,j-1]]){
+    const shade=[0,1.1,1.02,.96,.69,.82,.6][j]
+    colors.push(shade,shade,shade)
+    positions.push(...at(u,v));uv.push((u===i?0:L)*2,2-depth*profile[v][1]*2)
+   }
+  }
+ }
+ const g=new T.BufferGeometry()
+ g.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+ g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.computeVertexNormals()
+ g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+ const m=new T.MeshStandardMaterial({color:0xb29c80,vertexColors:true,side:T.DoubleSide})
+ Object.assign(m.userData,{detail:'stack',layer:3,paint:o.surfaceColor})
+ const lip=new T.Mesh(g,m)
+ lip.castShadow=lip.receiveShadow=lip.userData.arch=lip.userData.ground=true
+ levels[level].add(lip)
+}
 function slab(o,holes,cuts=[]){
+ if(o.kind==='Foundation'&&o.depth>0&&o.overhang!=null&&!holes.length&&!cuts.length)coping(o)
+ const deck=deckIndex(o)
  function surface(points,inner=points===o.points?cuts:[]){
    const s=new T.Shape(points.map(p=>new T.Vector2(p.x,p.y)))
    for(const cut of inner)s.holes.push(new T.Path(cut.map(p=>new T.Vector2(p.x,p.y))))
@@ -491,6 +563,8 @@ function slab(o,holes,cuts=[]){
    const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({color:o.tint??0x9b6b4c}))
    mesh.castShadow=mesh.receiveShadow=true
    levels[level].add(mesh)
+   if(deck>=0)Object.assign(mesh.material.userData,{deck,deckTop:o.y,paint:o.surfaceColor})
+   if(o.kind==='Foundation'&&o.depth>0&&deck>=0)Object.assign(mesh.material.userData,{detail:'plinth',layer:deck})
    mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
@@ -512,7 +586,7 @@ function slab(o,holes,cuts=[]){
   return
  }
  if(!orthogonal||!holes.length&&!cuts.length)surface(poly)
- if(!orthogonal)return
+ if(!orthogonal||deck>=0&&!holes.length&&!cuts.length)return
  // Split at opening edges as well as board joints. Openings can reach the slab rim.
  const rows=new Set([poly,...cuts].flat().map(p=>p.y))
  const lo=Math.min(...rows),hi=Math.max(...rows)
@@ -533,6 +607,7 @@ function slab(o,holes,cuts=[]){
      spans=spans.flatMap(([l,r])=>[[l,Math.min(h.west,r)],[Math.max(l,h.east),r]]).filter(([l,r])=>r>l)
    for(const [l,r] of spans){
      if(holes.length||cuts.length)surface([{x:l,y:a},{x:r,y:a},{x:r,y:b},{x:l,y:b}])
+     if(deck>=0)continue
      for(let x=l;x<r;){
        const w=Math.min(r-x,6+Math.abs((a*4+x)%13))
        if(w>.045&&b-a>.037)box(o.tint??[0xb4835a,0xab7953,0x966848,0xa67450][Math.abs(Math.floor(x+a*4))%4],x+w/2,o.y,-z,w-.045,.035,b-a-.037)
@@ -563,9 +638,17 @@ function sectionMaterial(key,opts){
 let faceSerial=0
 const faceHover={value:0}
 const finishId=name=>name==='stone'?1:name==='log'?2:name==='quoin'?3:name==='dressed'?4:0
-function paintInfo(section,edge,station){
+function panelData(g,info){
+ for(const [name,values] of (info.timber?[]:[['karsFinish',info],['karsBond',info.bond]]).concat([['karsPaint',info.paint]])){
+  const data=new Float32Array(g.attributes.position.count*4)
+  for(let k=0;k<data.length;k+=4)data.set(values,k)
+  g.setAttribute(name,new T.BufferAttribute(data,4))
+ }
+}
+const sectionPaint=s=>[s?.frontColor,s?.backColor,s?.frontTrimColor,s?.backTrimColor].map(c=>rgb(c)??-1)
+function paintInfo(section,edge,station,bond){
  const a=finishId(section?.front),b=finishId(section?.back)
- return edge||a||b?[a,b,station,edge?.serial??0]:null
+ const info=[a,b,station,edge?.serial??0];info.bond=bond;info.paint=bond.paint;return info
 }
 function finishShader(shader){
  shader.uniforms.karsHover=faceHover
@@ -672,7 +755,7 @@ function spansFor(o){
   }
   const cuts=(o.openings??[]).filter(op=>op.distance>=from&&op.distance<offset)
   span.openings=cuts.map(op=>op.id)
-  span.signature=JSON.stringify([o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),samples,
+  span.signature=JSON.stringify([o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
    join(before,samples[0],samples[1]),!!join(samples.at(-2),samples.at(-1),after),
    cuts.map(op=>({...op,distance:op.distance-from}))])
   spans.push(span)
@@ -721,9 +804,10 @@ export function patchWalls(data,changed){
   removed.push(...old.spans[i].meshes)
   for(const id of old.spans[i].openings)openingSides.delete(id)
  }
+ openingPaint=paints(data)
  const states=new Map(data.doors.map(d=>[d.id,{...d,tip:d.open?d.swung:d.closed}]))
  for(const [id,leaf] of leaves){
-  if(JSON.stringify(leaf.userData.state)===JSON.stringify(states.get(id)))states.delete(id)
+  if(JSON.stringify(leaf.userData.paint)===JSON.stringify(openingPaint.get(leaf.userData.state.opening))&&JSON.stringify(leaf.userData.state)===JSON.stringify(states.get(id)))states.delete(id)
   else{removed.push(leaf);leaves.delete(id)}
  }
  if(!plans.length&&!removed.length&&!states.size)return true
@@ -806,6 +890,14 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const start=arms[2*i],endArm=arms[2*i+1]
  const left=start?.split??start?.mitre??(joinedLeft?-Math.tan((r-Math.atan2(p.y-prevPoint.y,p.x-prevPoint.x))/2):0)
  const right=endArm?.split??endArm?.mitre??(joinedRight?Math.tan((Math.atan2(nextPoint.y-q.y,nextPoint.x-q.x)-r)/2):0)
+ // Stations at the actual mitred front/back edge. An inline seam or
+ // intermediate sample of a curved span is never a new corner.
+ const endAt=(m,sign,start)=>at+(start?0:L)+.5*sign*(Array.isArray(m)?m[(start?sign>0:sign<0)?1:0]:m)
+ const bond=[1,-1].flatMap(sign=>[
+  left&&!joinedLeft?endAt(left,sign,true):-1e6,
+  right&&!joinedRight?endAt(right,sign,false):1e6
+ ])
+ bond.paint=sectionPaint(section)
  const postWidth=m=>Math.max(.55,.01+.54*(Array.isArray(m)?Math.max(...m.map(Math.abs)):Math.abs(m)))
  const lastRun=runs[i-1]
  // Coplanar continuations share trim. Never follow the wall around a turn.
@@ -836,14 +928,16 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
      pos.setX(k,x+Math.max(-L*.48,Math.min(L*.48,shift)))
     }
     g.computeVertexNormals()
-    const style=rest[3]==='finish'&&paintInfo(section,edge,at+mid)
-    if(style){const data=new Float32Array(pos.count*4);for(let k=0;k<data.length;k+=4)data.set(style,k);g.setAttribute('karsFinish',new T.BufferAttribute(data,4))}
+    const style=rest[3]==='finish'?paintInfo(section,edge,at+mid,bond):rest[3]==='timber'?{timber:true,paint:bond.paint}:null
+    if(style)panelData(g,style)
     const opts={color,roughness:.87}
-    const mesh=new T.Mesh(g,edge?sectionMaterial('bend-'+Number(!!style)+'-'+color,opts):new T.MeshStandardMaterial(opts))
+    const mesh=new T.Mesh(g,edge?sectionMaterial('bend-'+(style?.timber?'timber':Number(!!style))+'-'+color,opts):new T.MeshStandardMaterial(opts))
+    if(style?.timber)mesh.material.userData.detail='timber'
     mesh.position.set(p.x+mid*Math.cos(r)+side*Math.sin(r),o.y+up+h/2,-p.y-mid*Math.sin(r)+side*Math.cos(r))
     mesh.rotation.y=r;mesh.castShadow=mesh.receiveShadow=mesh.userData.arch=true
     tagZone(mesh,zone);trackEdge(mesh,edge);trackPartition(mesh);levels[level].add(mesh)
-   }else if(rest[3]==='finish')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',paintInfo(section,edge,at+mid))
+   }else if(rest[3]==='finish')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',paintInfo(section,edge,at+mid,bond))
+   else if(rest[3]==='timber')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',{timber:true,paint:bond.paint})
    else piece(color,mid,h,hi-lo,...rest)
   }
   sides=null
@@ -864,28 +958,19 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  }
  if(b===L&&!right&&!joinedRight&&joins(q,next))b+=.5
  if(masonry){
-  // One structural core and applied timber on the reverse only. Split
-  // masonry at real corners, never at a collinear control point.
-  const old=section
-  const stone=(lo,hi,corner)=>{
-   if(hi<=lo)return
-   section=corner?style('quoin',true):old
-   line(o.tint??(qa?0x897e70:0xd6bb90),(lo+hi)/2,H,hi-lo,1,0,0,'finish')
-   section=old
-  }
-  const u=!joinedLeft&&a<=.5&&(joins(prev,p)||left||butt)?Math.min(a+1.18,b):a
-  const end=!joinedRight&&b>=L&&(right||b>L&&joins(q,next))?Math.max(u,b-(right?1.18:1.68)):b
-  stone(a,u,true);stone(u,end,false);stone(end,b,true)
+  // Render the bond on the existing solid wall, without overlapping
+  // strips at joins. Only the non-masonry side needs applied timber.
+  line(o.tint??(qa?0x897e70:0xd6bb90),(a+b)/2,H,b-a,1,0,0,'finish')
   if(front&&back)return
   // Stop reverse-side trim at the inner plane of a returning wall.
-  if(!right&&end<b&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
+  if(!right&&b>L&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
   if(b<=a)return
  }
  let mid=(a+b)/2,w=b-a
  function timber(color,t,h,width,depth,up=0){
-  if(!masonry)return line(color,t,h,width,depth,up)
+  if(!masonry)return line(color,t,h,width,depth,up,0,'timber')
   const thickness=(depth-1)/2
-  line(color,t,h,width,thickness,up,(back?1:-1)*(.5+thickness/2))
+  line(color,t,h,width,thickness,up,(back?1:-1)*(.5+thickness/2),'timber')
  }
  // Build distinct vertical spans. Coplanar plaster and timber caps
  // shimmer in motion, even with identical depth and shadow settings.
@@ -969,10 +1054,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    const surround=new T.Mesh(new T.ExtrudeGeometry(frame,{depth:1.12,bevelEnabled:false}).translate(0,0,-.56),
      edge?sectionMaterial(masonry?'stone-frame':'frame',{color:trim,roughness:.87}):new T.MeshStandardMaterial({color:trim,roughness:.87}))
    if(masonry){
-    const g=surround.geometry,info=paintInfo(frameStyle,edge,at+t)
-    const data=new Float32Array(g.attributes.position.count*4)
-    for(let k=0;k<data.length;k+=4)data.set(info,k)
-    g.setAttribute('karsFinish',new T.BufferAttribute(data,4))
+    const g=surround.geometry,info=paintInfo(frameStyle,edge,at+t,bond)
+    panelData(g,info)
    }
    surround.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
    surround.rotation.y=r
@@ -987,8 +1070,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    shape.lineTo(half,H)
    const g=new T.ExtrudeGeometry(shape,{depth:1,bevelEnabled:false})
    g.translate(0,0,-.5)
-   const info=paintInfo(section,edge,at+t)
-   if(info){const values=new Float32Array(g.attributes.position.count*4);for(let k=0;k<values.length;k+=4)values.set(info,k);g.setAttribute("karsFinish",new T.BufferAttribute(values,4))}
+   const info=paintInfo(section,edge,at+t,bond)
+   panelData(g,info)
    const arch=new T.Mesh(g,edge?sectionMaterial('arch',{color:plaster}):new T.MeshStandardMaterial({color:plaster}))
    arch.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
    arch.rotation.y=r
@@ -996,9 +1079,27 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    tagZone(arch,zone);trackEdge(arch,edge);trackPartition(arch);sides=null
    levels[level].add(arch)
  }
+ // A shallow decorative surround is owned by the same section, room
+ // partition and cutaway as the opening. Keep its overrun inside the span.
+ let margin=Math.min(.85,t-half-.01,L-t-half-.01)
+ for(const neighbor of o.openings)if(neighbor!==op){
+  margin=Math.min(margin,(Math.abs(neighbor.distance-op.distance)-half-neighbor.width/2)/2-.01)
+ }
+ const trimGeometry=openingTrim(op,section,sill,head,H,margin)
+ if(trimGeometry){
+  const material=edge?sectionMaterial('joinery-'+rgb(op.colors?.frame),{vertexColors:true}):new T.MeshStandardMaterial({vertexColors:true})
+  material.userData.detail='join';material.userData.paint=rgb(op.colors?.frame)
+  const frame=new T.Mesh(trimGeometry,material)
+  frame.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
+  frame.rotation.y=r;frame.userData.arch=true;frame.userData.openingTrim=op.id
+  frame.castShadow=frame.receiveShadow=true
+  sides=pair(t)
+  tagZone(frame,zone);trackEdge(frame,edge);trackPartition(frame);levels[level].add(frame)
+  sides=null
+ }
  if(op.window){
    line(qa?0x897e70:0xd6bb90,t,sill,op.width,1,0,0,"finish")
-   if(head>sill)line(0x8cbfc1,t,head-sill,op.width,.32,sill,0,'glass')
+   if(head-sill>.04&&op.width>.04)line(rgb(op.colors?.glass)??0x8cbfc1,t,head-sill-.04,op.width-.04,.32,sill+.02,0,'glass')
 
  }
  }
@@ -1011,7 +1112,7 @@ import {pool} from './light-pool.mjs'
 const lamps=new T.Group(),emitters=[]
 const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)
 let ghostBuilding=false
-const props=propLayer({scene,invalidate,editing:()=>!!draftWalls,
+const props=propLayer({scene,invalidate,tagZone,editing:()=>!!draftWalls,
  eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
  dirty:()=>{populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
@@ -1042,79 +1143,34 @@ function visibleFlames(){
 }
 
 function lightFrame(now){
+ const night=skyLight(sky,sun,demoDarkness??globalThis.canvas?.darknessLevel??0)
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
  fireFrame=(props.frame(now)||wraithsActive)&&!document.querySelector('#kars3d')?.hidden
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
+ for(const lamp of lamps.children)lamp.intensity=0
  for(const [i,slot] of lighting.slots.entries()){
-  const lamp=lamps.children[i],source=slot.source
-  if(!source){lamp.intensity=0;continue}
+  const source=slot.source, lamp=source?.fixedLamp??lamps.children[i]
+  if(!source)continue
   lamp.position.copy(source.position);lamp.color.copy(source.color)
-  lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain
+  lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
+  if(source.blaze){
+   fireLamp(lamp,source,night,slot.gain)
+   if(lamp.castShadow&&lamp.userData.range!==lamp.distance){lamp.userData.range=lamp.distance;cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true}
+  }
  }
 }
 scene.add(lamps)
 function prop(f,map){
  const {center,scale:s,heading:r}=f.mount
  const x=center.x,z=-center.z,y=center.y
- // Workshop positive Z points toward Three negative Z, including local offsets.
- const roll=(f.roll??0)*Math.PI/180,shape=footprint(f)
- function part(c,a,b,localZ,w,h,l){
-  const d=-localZ*Math.cos(roll)+(b-shape.original/2)*Math.sin(roll)
-  const lift=shape.h/2+(b-shape.original/2)*Math.cos(roll)+localZ*Math.sin(roll)
-  const rotation=roll?new T.Quaternion().setFromEuler(new T.Euler(roll,r,0,'YXZ')):r
-  box(c,x+s*(a*Math.cos(r)+d*Math.sin(r)),y+lift*s,z+s*(d*Math.cos(r)-a*Math.sin(r)),s*w,s*h,s*l,rotation)
+ if(f.asset==='Light')sides=inside(map,x,y,-z)??sides
+ if(legacyName(f)==='Torch'){
+  // Keep the original flame side and the original light key.
+  sides=inside(map,x-.58*s*Math.sin(r),y+1.37*s,-z+.58*s*Math.cos(r))??sides
  }
- const dark=0x482920,oak=f.tint??0x875034,gold=0xe5ac52
- if(['Round pillar','Square pillar'].includes(f.asset)){
-  const column=f.asset==='Round pillar'?cyl:box,h=f.height??10*s
-  const cap=Math.min(.4*s,h*.25)
-  column(oak,x,y+h/2,z,1.55*s,h-2*cap,1.55*s,r)
-  for(const lift of [cap/2,h-cap/2])column(dark,x,y+lift,z,2*s,cap,2*s,r)
-  return
- }
- if(f.asset==='Light'){
-   sides=inside(map,x,y,-z)??sides
-   props.add(f,level,sides,ghostBuilding,emitters);return
- }
- if(f.asset==='Torch'){
-   const p=new V(x-.58*s*Math.sin(r),y+1.37*s,z-.58*s*Math.cos(r))
-   // A mount straddles a wall. Only the room on the flame side owns it.
-   sides=inside(map,p.x,p.y,-p.z)??sides
-   part(dark,0,0,.08,.46,.72,.16)
-   part(dark,0,0,.35,.18,.19,.55)
-   part(dark,0,.3,.58,.18,1.55,.18)
-   part(gold,0,1.1,.58,.42,.5,.42)
-   props.add(f,level,sides,ghostBuilding,emitters)
-   return
- }
- if(props.add(f,level,sides,ghostBuilding,emitters))return
- if(f.asset==='Railing')return
- disc(x,y,z,8*s,7*s)
- if(f.asset==='Table'||f.asset==='Chair'){
-   const table=f.asset==='Table',w=table?5:1.8,d=table?3:1.8,h=table?3:1.65
-   part(oak,0,h-.12,0,w,.24,d)
-   for(const i of [-1,1])for(const j of [-1,1])part(dark,i*(w/2-.2),(h-.24)/2,j*(d/2-.2),.24,h-.24,.24)
-   if(!table){
-     for(const side of [-1,1])part(dark,side*.7,2.45,-.7,.2,1.7,.2)
-     part(oak,0,3.16,-.7,w,.68,.22)
-   }
- }else if(f.asset==='Bed'){
-   part(dark,0,.55,.1,4,1.1,6.8)
-   part(0x35535b,0,1.38,.1,3.82,.55,6.8)
-   part(oak,0,1.25,-3.4,4,2.5,.2)
-   part(0xf5ddbb,0,1.81,-2.45,3,.32,1.25)
- }else if(f.asset==='Chest'){
-   part(oak,0,.74,0,2.9,1.48,1.7)
-   part(0xa46437,0,1.74,0,3,.52,1.8)
-   for(const i of [-1,1])part(dark,i,1,0,.18,2.04,1.84)
-   part(gold,0,1.45,.89,.38,.48,.14)
- }else if(f.asset==='Shelf'){
-   for(const i of [-1,1])part(dark,i*1.9,3,0,.2,6,1.4)
-   part(dark,0,3,-.63,3.6,6,.14)
-   for(let i=0;i<5;i++)part(oak,0,.1+i*1.45,.07,3.6,.2,1.26)
- }
+ props.add(f,level,sides,ghostBuilding,emitters,zone)
 }
 let home,focus,ground
 let upperY=Infinity,bands=[],storeyLimit=Infinity
@@ -1197,7 +1253,7 @@ function assemble(a,qa){
  }
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
    sides=inside(a,t.x,t.y-.05,t.z)
-   box(0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
+   emit(o.entry?'entry':'box',o.entry?0x998877:0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
    sides=null
    treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
@@ -1214,11 +1270,11 @@ function assemble(a,qa){
        const lateral=ref.cross(axis).normalize()
        const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(axis,lateral,axis.clone().cross(lateral)))
        sides=inside(a,mid.x,base+.05,-mid.z)
-       box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation)
+       box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation,{timber:true,paint:[-1,-1,-1,-1]})
        sides=null
      }
    }else if(f.mount){
-     const base=f.asset==='Torch'?supports.get(f.host)?.y:f.mount.center.y
+     const base=legacyName(f)==='Torch'?supports.get(f.host)?.y:f.mount.center.y
      level=storeyGroup(base)
      let best=Infinity
      for(const {p,q,L,pair} of wallRuns.get(f.host)?.filter(Boolean)??[]){
@@ -1234,6 +1290,7 @@ function assemble(a,qa){
  }
 }
 export function build(a,qa,retainCamera=false){
+ openingPaint=paints(a)
  zoneCount=zone=0
  geometryChanged()
  partitions.length=0;openingSides.clear();wallRuns.clear();sides=null;wallKey=wallStatus=undefined
@@ -1241,7 +1298,7 @@ export function build(a,qa,retainCamera=false){
  bands=a.storeys?.length?a.storeys:[upperY]
  upperY=bands[0]
  while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
- props.clear(false);lamps.clear();emitters.length=0
+ cachedSun.clear();props.clear(false);for(const l of lamps.children)l.shadow.dispose();lamps.clear();emitters.length=0
  shadowCeilings(a)
  lightBounds(a)
  ground=a.terrain
@@ -1256,6 +1313,7 @@ export function build(a,qa,retainCamera=false){
  let count=t.w*t.h
  for(const rule of faces.values())if(rule.mode==='Cliff'&&rule.profile>0)count+=63
  if(count>1250000)throw Error('Too many detailed cliff cells. Reduce the profiled area.')
+ const land=landIndex(t),soil=land>=0?new Uint8Array(count*6):null
  const positions=new Float32Array(count*18),colors=new Float32Array(count*18)
  let index=0
  for(let j=0;j<t.h;j++)for(let i=0;i<t.w;i++){
@@ -1268,6 +1326,7 @@ export function build(a,qa,retainCamera=false){
   function put(u,v){
    const y=profileHeight(t,i,j,u,v,n>1?rule.profile:0)
    const band=steep&&rule?1+.13*Math.sin(6.283185*(y+((x+u)*Math.cos(angle)+(z+v)*Math.sin(angle))*.35)/scale):1
+   if(soil)soil[index/3]=steep?0:1
    positions[index]=x+u;colors[index++]=color.r*band
    positions[index]=y;colors[index++]=color.g*band
    positions[index]=-z-v;colors[index++]=color.b*band
@@ -1283,9 +1342,13 @@ export function build(a,qa,retainCamera=false){
  tri.computeVertexNormals()
  const mesh=new T.Mesh(tri,new T.MeshStandardMaterial({vertexColors:true,flatShading:true}))
  mesh.castShadow=mesh.receiveShadow=true
+ if(soil){
+  tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
+  Object.assign(mesh.material.userData,{land,paint:t.surfaceColor})
+ }
  mesh.userData.terrain=true
  levels[level].add(mesh);surfaces.push(mesh)
- }else box(0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
+ }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'box',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
  const v=g.attributes.position;for(let i=0;i<v.count;i++)v.setY(i,t.heights[(t.h-Math.floor(i/(t.w+1)))*(t.w+1)+i%(t.w+1)])
@@ -1296,7 +1359,18 @@ export function build(a,qa,retainCamera=false){
  }
  assemble(a,qa)
  lighting=pool(emitters)
- for(const slot of lighting.slots)lamps.add(new T.PointLight(0,0,0,2))
+ let shadowsLeft=2
+ for(const slot of lighting.slots){
+  const l=new T.PointLight(0,0,0,2)
+  const fixed=emitters.length===lighting.slots.length?emitters[lamps.children.length]:null
+  if(fixed){fixed.fixedLamp=l;l.position.copy(fixed.position);l.distance=fixed.distance}
+  if(fixed?.blaze&&shadowsLeft>0){
+   shadowsLeft--
+   l.userData.flame=true;l.castShadow=sun.castShadow;l.shadow.autoUpdate=false;l.shadow.needsUpdate=true;l.shadow.mapSize.set(256,256);l.shadow.camera.near=.18
+   l.shadow.bias=-.003;l.shadow.normalBias=.12;l.shadow.radius=8;l.shadow.intensity=1
+  }
+  lamps.add(l)
+ }
  roofParts(a.objects)
  roof(true)
  flush();for(const group of levels)group.traverse(applyReveal);floor(false);if(!retainCamera)reset()
@@ -1577,7 +1651,7 @@ export function render(){
   if(pawn.children[2].visible&&pawn.userData.edge!=null)fallbackEdge(pawn,pawn.userData.edge)
   else if(pawn.userData.outline)pawn.userData.outline.visible=false
  }
- cachedSun.draw(scene,cam,pawns)
+ cachedSun.draw(scene,cam,pawns,leaves,lamps)
  renderer.render(scene,cam)
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
@@ -1704,26 +1778,29 @@ export function highlightDoor(id){
  invalidate()
 }
 
-const wood=new T.MeshStandardMaterial({color:0x783f28})
-const brass=new T.MeshStandardMaterial({color:0xe9b551})
+function doorFinish(paint){
+ const mat=new T.MeshStandardMaterial({color:0x783f28})
+ Object.assign(mat.userData,{detail:'door',paint:rgb(paint?.door)})
+ return mat
+}
+const ironwork=new T.MeshStandardMaterial({vertexColors:true,metalness:.42,roughness:.53})
 // Normalized geometry lets a moving leaf keep its hinge transform and picking mesh.
 function doorGeometry(state,width,height){
- const count=state.arch?24:1,verts=[]
- const cube=shapes.box.toNonIndexed(),attr=cube.attributes.position
- for(let i=0;i<count;i++){
-   const t=(i+.5)/count
-   const h=crown(state.double?width*2:width,height,state.arch,1-t*(state.double?1:2))-.1
-   // Share exact strip boundaries. Independently adding and subtracting
-   // half-widths leaves a subpixel crack, particularly around zero.
-   const left=count===1?-.5*(1-.09/width):i/count-.5
-   const right=count===1?-left:(i+1)/count-.5
-   for(let j=0;j<attr.count;j++)verts.push(attr.getX(j)<0?left:right,(attr.getY(j)+.5)*h/height-.5,attr.getZ(j))
+ // A single contiguous face keeps its centre pickable and follows the
+ // jamb curve without the stair-step silhouette of vertical box strips.
+ const half=state.arch?.5:Math.max(.001,.5-.045/width)
+ const profile=new T.Shape()
+ const foot=-.5+Math.min(.05,.041/height)
+ profile.moveTo(-half,foot)
+ const n=state.arch?(state.double?12:24):1
+ for(let i=0;i<=n;i++){
+  const u=Math.cos(Math.PI*i/n*(state.double?.5:1))
+  const x=state.arch?(1-u)*(state.double?1:.5)-.5:i?half:-half
+  const h=crown(state.double?width*2:width,height,state.arch,u)
+  profile.lineTo(x,(h-Math.min(.1,height*.05))/height-.5)
  }
- cube.dispose()
- const g=new T.BufferGeometry()
- g.setAttribute('position',new T.Float32BufferAttribute(verts,3))
- g.computeVertexNormals()
- return g
+ profile.lineTo(half,foot)
+ return new T.ExtrudeGeometry(profile,{depth:1,bevelEnabled:false}).translate(0,0,-.5)
 }
 export function doors(states){
   geometryChanged()
@@ -1733,17 +1810,17 @@ export function doors(states){
     const height=state.height??8,width=Math.hypot(a.x-b.x,a.z-b.z)
     let leaf=leaves.get(id)
     if(!leaf){
-      leaf=new T.Mesh(doorGeometry(state,width,height),wood)
+      const paint=openingPaint.get(state.opening)
+      leaf=new T.Mesh(doorGeometry(state,width,height),doorFinish(paint))
+      leaf.userData.paint=paint
+      const mat=leaf.material
+      leaf.geometry.addEventListener('dispose',()=>mat.dispose())
       const leafZone=newZone()
       tagZone(leaf,leafZone)
       leaf.castShadow=leaf.receiveShadow=true
-      const band=new T.Mesh(leafZone?shapes.box.clone():shapes.box,brass)
-      if(leafZone){
-       tagZone(band,leafZone)
-       leaf.geometry.addEventListener('dispose',()=>band.geometry.dispose())
-      }
-      band.scale.set(.22/width,.23/height,.48/.18)
-      band.position.set(.5-.38/width,Math.min(3,height/2)/height-.5,0)
+      const band=new T.Mesh(fittings(width,height,state.arch,state.double,rgb(paint?.hardware)),ironwork)
+      tagZone(band,leafZone)
+      leaf.geometry.addEventListener('dispose',()=>band.geometry.dispose())
       leaf.add(band)
       leaf.traverse(applyReveal)
       levels[storeyGroup(a.y)].add(leaf)
@@ -1752,12 +1829,15 @@ export function doors(states){
       leaf.visible=!covered(leaf.userData.sides,wallStatus)
       leaves.set(id,leaf)
     }
-    if(leaf.userData.state?.open!==state.open)dirtyShadows()
+    // The open flag changes before the leaf reaches its final angle.
+    const x=(a.x+b.x)/2,y=a.y+height/2,z=-(a.z+b.z)/2,yaw=Math.atan2(b.z-a.z,b.x-a.x)
+    if(!leaf.userData.state||leaf.position.x!==x||leaf.position.y!==y||leaf.position.z!==z||
+       leaf.scale.x!==width||leaf.scale.y!==height||leaf.rotation.y!==yaw)dirtyShadows(false,true)
     leaf.traverse(m=>{if(state.open)m.layers.disable(7);else blocker(m)})
     leaf.userData.state=state
-    leaf.position.set((a.x+b.x)/2,a.y+height/2,-(a.z+b.z)/2)
+    leaf.position.set(x,y,z)
     leaf.scale.set(width,height,.18)
-    leaf.rotation.y=Math.atan2(b.z-a.z,b.x-a.x)
+    leaf.rotation.y=yaw
   }
 }
 export function pickDoor(e){
@@ -1777,6 +1857,7 @@ function clearClick(ray,first){
   for(const level of levels)if(!level.userData.cutaway)level.traverseVisible(m=>{
    if(m.isMesh&&!m.userData.state&&m.parent!==first.object&&!original.has(m)&&!m.material.transparent)blockers.push(m)
   })
+  for(const m of props.solids())blockers.push(m)
   return !ray.intersectObjects(blockers,false).length
 }
 
@@ -1803,7 +1884,20 @@ export function pickFrame(e){
    const distance=probe.origin.distanceTo(hit)
    if(!first||distance<first.distance)first={object:m,distance}
   }
-  if(first&&clearClick(ray,first))return first.object.userData.state
+  // Projecting trim belongs to the same frame, even after the leaf swings.
+ for(const level of levels)if(!level.userData.cutaway)for(const m of level.children){
+  if(!m.visible||!m.userData.openingTrim)continue
+  const hit=ray.intersectObject(m,false)[0]
+  if(!hit||first&&hit.distance>=first.distance)continue
+  let nearest=Infinity
+  for(const leaf of leaves.values()){
+   const d=leaf.userData.state
+   if(!leaf.visible||!leaf.parent.visible||leaf.parent.userData.cutaway||d.opening!==m.userData.openingTrim)continue
+   const distance=Math.hypot(hit.point.x-(d.hinge.x+d.closed.x)/2,hit.point.z+(d.hinge.z+d.closed.z)/2)
+   if(distance<nearest){nearest=distance;first={object:leaf,distance:hit.distance}}
+  }
+ }
+ if(first&&clearClick(ray,first))return first.object.userData.state
 }
 export function doorAnchor(d){
  const a=d.hinge,b=d.closed
@@ -1999,6 +2093,7 @@ function markZones(p,w,h){
    if(m.isMesh&&m.geometry.attributes.karsGroup&&!original.has(m))parts.push(m)
   })
  }
+ for(const m of props.solids())if(m.geometry.attributes.karsGroup)parts.push(m)
  try{
   tiles.value=size
   renderer.setRenderTarget(atlas)
@@ -2058,6 +2153,21 @@ function updateReveal(){
   renderer.shadowMap.enabled=shadows
  }
 }
+function surfaceShader(mat,finish){
+ const {deck,land,flat,detail,layer,glazing}=mat.userData
+ if(glazing){
+  mat.customProgramCacheKey=()=>'kars-lead-v1-'+!!mat.userData.reveal
+  return leaded
+ }
+ const kind=detail??(finish?'wall':deck!=null?'deck':land!=null?'land':flat!=null?'flat':null)
+ if(!kind)return
+ const coat=relief(mat,kind,layer??deck??land??flat??0,()=>{populationVersion++;invalidate()})
+ mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.transparent?'-ghost':'')
+ return shader=>{
+  if(finish)finishShader(shader)
+  coat(shader)
+ }
+}
 function applyReveal(mesh){
   if(mesh.isMesh&&!mesh.userData.ground)blocker(mesh)
  if(!mesh.isMesh)return
@@ -2066,9 +2176,9 @@ function applyReveal(mesh){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true
   const finish=!!mesh.geometry.attributes.karsFinish
-  if(finish)mat.customProgramCacheKey=()=>"kars-wall-finish-v1"
+  const surface=surfaceShader(mat,finish)
   mat.onBeforeCompile=shader=>{
-   if(finish)finishShader(shader)
+   surface?.(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsMini={value:miniRect}
@@ -2141,6 +2251,7 @@ export function quality(){
  // The light's caster count selects the receiver shader variant. Changing
  // only shadowMap.enabled leaves the old shadow texture visible until reload.
  sun.castShadow=renderer.shadowMap.enabled=setting('shadows',true)
+ for(const lamp of lamps.children)lamp.castShadow=sun.castShadow&&!!lamp.userData.flame
  if(!sun.castShadow)cachedSun.clear()
  dirtyShadows();invalidate()
 }
@@ -2165,7 +2276,7 @@ let previewGroup
 // Keep only materials used by the current preview. Disposing the last
 // reference between pointer events also evicts Three's compiled program.
 let previewMaterials=new Map()
-function previewMaterial(mat,next){
+function previewMaterial(mat,next,finish=false){
  mat.color?.lerp(new T.Color(0x71ffcc),.65)
  mat.emissive?.setHex(0x12564a)
  mat.transparent=true;mat.opacity=.62;mat.depthWrite=false
@@ -2177,6 +2288,10 @@ function previewMaterial(mat,next){
  const key=JSON.stringify([spec,mat.color.toArray(),mat.emissive.toArray()])
  const retained=next.get(key)??previewMaterials.get(key)
  if(retained&&retained!==mat)mat.dispose()
+ if(!retained){
+  const surface=surfaceShader(mat,finish)
+  if(surface)mat.onBeforeCompile=surface
+ }
  next.set(key,retained??mat)
  return retained??mat
 }
@@ -2204,22 +2319,29 @@ export function ghost(data,map){
   ghostBuilding=true
   try{assemble({...map,objects,fixtures,doors:data.doors??[]},true)}finally{ghostBuilding=false}
   flush()
+  const seams=roofSeams(objects)
   for(const o of objects)if(o.roof){
-   const m=makeRoof([o]);if(m)levels[2].add(m)
+   const m=makeRoof([o],false,seams);if(m)levels[2].add(m)
   }
   for(const d of data.doors??[]){
    const a=d.hinge,b=d.tip??(d.open?d.swung:d.closed)
    const w=Math.hypot(a.x-b.x,a.z-b.z),h=d.height??8
-   const leaf=new T.Mesh(doorGeometry(d,w,h),wood.clone())
+   const color=paints({objects}).get(d.opening)??openingPaint.get(d.opening)
+   const leaf=new T.Mesh(doorGeometry(d,w,h),doorFinish(color))
    leaf.position.set((a.x+b.x)/2,a.y+h/2,-(a.z+b.z)/2)
    leaf.rotation.y=Math.atan2(b.z-a.z,b.x-a.x)
    leaf.scale.set(w,h,.18);levels[0].add(leaf)
+   const fittingsPreview=new T.Mesh(fittings(w,h,d.arch,d.double,rgb(color?.hardware)),ironwork.clone())
+   fittingsPreview.position.copy(leaf.position);fittingsPreview.rotation.copy(leaf.rotation)
+   fittingsPreview.scale.copy(leaf.scale);levels[0].add(fittingsPreview)
   }
   for(const g of levels)for(const m of [...g.children]){
    if(m.material===glows.shade){m.dispose();continue}
+   const finish=!!m.geometry.attributes.karsFinish
+   if(finish)m.material.userData.wallPanel=true
    m.material=Array.isArray(m.material)
     ?m.material.map(mat=>previewMaterial(mat,next))
-    :previewMaterial(m.material,next)
+    :previewMaterial(m.material,next,finish)
    m.castShadow=m.receiveShadow=false
    m.raycast=()=>{}
    previewGroup.add(m)

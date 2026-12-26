@@ -1,4 +1,23 @@
-# Kars 3D Support 0.4.26
+# Kars 3D Support 0.4.31
+
+## Architectural finishes and color
+
+Install Kars Scene Editor 0.1.17 alongside Support for its surface library and Build color wheel. Play can load the textures with Editor disabled as long as the module files are installed. If a texture pair is unavailable, Support uses the underlying material. Untagged floors with an existing tint retain their older appearance.
+
+In Build, select a material on a fixture or surface, choose a color and apply. The change belongs to that object and material. Clearing a color restores the authored finish. Painted details can be edited separately where the model defines a mask. Opposite wall faces, corner stones or beams, opening surrounds, door leaves, hardware, glazing, roofs, fascia and gables support independent colors.
+
+Roof choices include pantile, slate, cedar, thatch and copper. Grass and earth vary continuously in world space. The optional stone hearth chimney extends 1–100 local feet above the mantel and scales with the prop. Smoke follows the existing fireplace light switch. Choose enough height to clear your roof.
+
+In Scene Editor, a raised Foundation can extend past the walls and accept exterior entry stairs. The default projection is 3 inches beyond the wall face, with a narrow beveled lip on uncut foundations. Its top remains walkable. The sides block ordinary travel through the masonry, and entry stairs still check clearance, doors and other obstacles.
+
+Normal and roughness maps supply relief on the existing surfaces. The decorative opening frames, leadwork, ironwork and roof edging do not change pathfinding or token sight. Roof and wall cutaways still follow their parent sections.
+
+
+## Existing props
+
+Install Support 0.4.31 and Scene Editor 0.1.17 together before publishing a scene. Table, Chair, Bed, Chest, Shelf, Torch, Round pillar and Square pillar use the corresponding Core models automatically. Old records can be opened without saving. Republished fixtures retain the original dimensions, roll, pillar height, collision and light keys through the legacyAsset field. Per-material colors override the original tint. New decorative props without this marker keep their own size and behavior.
+
+Keep the Editor files installed even if the module is disabled. If a replacement model is unavailable, a stand-in keeps the old obstacle visible. Railings retain their authored guides and gaps and use the structural timber finish.
 
 ## Outdoor scenes and lights
 
@@ -154,3 +173,11 @@ Each client draws the scene. Large maps and full pixel resolution can reduce fra
 Select the Invidiak GLB in Kars Asset Pack 0.1.4 or later. The embedded emissive texture lights the eyes and spectral markings. An optional local particle layer follows the figure's facing, scale and offsets. It casts no shadows, adds no scene light and has no hit target. Other miniatures retain their existing appearance.
 
 GM placement in 3D shows the miniature and its facing before the drop. A model folder skips the last choice in that scene if at least two distinct GLB paths are available. Reach and reaction guides are limited to a started encounter on the viewed scene. Adaptive resolution eases during sustained camera movement.
+
+## Lighting and camera
+
+Daylight follows scene darkness. Newly linked blazes give 20 feet of bright light and dim light out to 40 feet. Publishing updates old generated radii when both still match their previous defaults. Keep custom light radii and smaller wick sources.
+
+When shadows are enabled, up to two fixed blazes use 256-pixel cube faces and four filtered samples. The filter widens from 4 to 32 feet from the emitter, independent of the camera. The sun keeps its 2048-pixel map. Scenes with more than 18 emitters use pooled lighting without local shadow maps. The renderer reuses static scenery shadows and redraws moving doors and miniatures into the sun and fire maps. The two point-light snapshots together use about 8 MiB of extra GPU memory.
+
+Set **3D camera vignette (%)** in the client module settings. The default is 8%, the maximum is 20%, and zero disables it.

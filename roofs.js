@@ -59,13 +59,45 @@ function spans(a,b,p,triangles,emit){
  }
 }
 
-export function makeRoof(objects,collision=false){
- const panels=[],walls=[],glass=[]
+function edgeKey(a,b){
+ const key=p=>p.map(n=>Math.round(n*1e5)).join('/')
+ return [key(a),key(b)].sort().join(':')
+}
+// A saved joined roof can consist of separate, abutting patches. A
+// shared line inside the skin must never get two sets of fascia.
+export function roofSeams(objects){
+ const owner=new Map(),skip=new Set()
+ for(const o of objects)if(o.roof)for(const {p,y} of faces(o)){
+  const vertex=q=>[q.x,y(q),-q.y]
+  for(const [i,a] of p.entries()){
+   const id=edgeKey(vertex(a),vertex(p[(i+1)%p.length]))
+   if(owner.has(id)&&owner.get(id)!==o)skip.add(id)
+   else owner.set(id,o)
+  }
+ }
+ return skip
+}
+export function makeRoof(objects,collision=false,seams){
+ const panels=[],walls=[],glass=[],edges3D=new Map()
+ // Boundary edges are collected once, before triangulation. A shared
+ // slope break takes a ridge instead of two overlapping verge boards.
+ function boundary(a,b,o){
+  const id=edgeKey(a,b)
+  if(seams?.has(id))return
+  if(edges3D.has(id))edges3D.get(id).shared=true
+  else edges3D.set(id,{a,b,o})
+ }
  const vertex=(q,y)=>[q.x,y,-q.y]
  let count=0
  for(const o of objects)if(o.roof)for(const {p,y,edges} of faces(o)){
    const holes=(o.roof.holes??[]).map(r=>r.map(point))
    const triangles=T.ShapeUtils.triangulateShape(p,holes)
+   if(!collision&&triangles.length)for(const ring of [p,...holes]){
+    for(const [i,l] of ring.entries()){
+     const r=ring[(i+1)%ring.length]
+     if(l.distanceToSquared(r)>1e-9)boundary(vertex(l,y(l)),vertex(r,y(r)),o)
+    }
+   }
    p.push(...holes.flat())
    if(!triangles.length)continue
    count++
@@ -73,14 +105,14 @@ export function makeRoof(objects,collision=false){
    if(o.openings?.length)continue
    for(let i=1;i<edges.length;i+=2)spans(edges[i-1],edges[i],p,triangles,(a,b)=>{
      if(Math.max(y(a),y(b))<=o.y+.001)return
-     const offset=b.clone().sub(a).normalize().rotateAround(new T.Vector2(),Math.PI/2).multiplyScalar(.5)
+     const offset=b.clone().sub(a).normalize().rotateAround(new T.Vector2(),Math.PI/2).multiplyScalar(collision ? .5 : .48)
      const edge=(p,sign)=>{
        const q=p.clone().addScaledVector(offset,sign)
        return [vertex(q,o.y),vertex(q,Math.min(y(p),Math.max(o.y,y(q)-.015)))]
      }
      const [A,E]=edge(a,1),[B,F]=edge(b,1),[C,G]=edge(b,-1),[D,H]=edge(a,-1)
      const quad=(p,q,r,s)=>walls.push(...p,...q,...r,...p,...r,...s)
-     quad(A,B,F,E);quad(C,D,H,G);quad(E,F,G,H);quad(A,D,C,B)
+     quad(A,B,F,E);quad(C,D,H,G);quad(E,F,G,H);if(collision)quad(A,D,C,B)
      quad(A,E,H,D);quad(B,C,G,F)
    })
  }
@@ -97,14 +129,72 @@ export function makeRoof(objects,collision=false){
  if(collision)return [...panels,...walls,...glass]
  if(!count)return null
  const geometry=new T.BufferGeometry()
- geometry.setAttribute('position',new T.Float32BufferAttribute([...panels,...walls,...glass],3))
+ const trim=[],uv=[]
+ for(const {a,b,o,shared} of edges3D.values()){
+  const len=Math.hypot(b[0]-a[0],b[2]-a[2])
+  const x=(b[2]-a[2])/len,z=(a[0]-b[0])/len
+  const offset=(p,h,d)=>[p[0]+d*x,p[1]+h,p[2]+d*z]
+  function strip(h,d,k,e,t,v){
+   const A=offset(a,h,d),B=offset(b,h,d),C=offset(b,k,e),D=offset(a,k,e)
+   trim.push(...A,...B,...C,...A,...C,...D)
+   uv.push(0,t,len,t,len,v,0,t,len,v,0,v)
+  }
+  if(!shared){
+   // Continuous vertical fascia shares both endpoints with the panel.
+   // A folded lower lip gives the verge a visible underside.
+   strip(0,0,-.33,0,0,.33)
+   if(!o.roof.cone&&o.kind!=='Patch'&&o.roof.overhang>.1){
+    const center=o.points.reduce((s,p)=>s+(p.x-a[0])*x+(-p.y-a[2])*z,0)
+    // Return the lip diagonally into the corner so even flat eaves
+    // have no coincident underside triangles.
+    const lip=Math.min(.079,len*.2),inset=lip*Math.sign(center)
+    const A=offset(a,-.33,0),B=offset(b,-.33,0)
+    const C=offset(b,-.33,inset),D=offset(a,-.33,inset)
+    C[0]+=z*lip;C[2]-=x*lip;D[0]-=z*lip;D[2]+=x*lip
+    trim.push(...A,...B,...C,...A,...C,...D)
+    uv.push(0,.33,len,.33,len-lip,.41,0,.33,len-lip,.41,lip,.41)
+   }
+  }else if(o.kind==='Gable'){
+   const cap=Math.min(.245,len*.07,o.rise*.12)
+   const slope=o.rise/((o.roof.direction%2?point(o.points[3]):point(o.points[1])).distanceTo(point(o.points[0]))*.5+o.roof.overhang)
+   for(const sign of [1,-1]){
+    strip(0,sign*cap,.117,0,1,1.25)
+    strip(-cap*slope,sign*cap,0,sign*cap,.75,1)
+   }
+   for(const p of [a,b]){
+    for(const sign of [-1,1]){
+     trim.push(...p,...offset(p,-cap*slope,sign*cap),...offset(p,0,sign*cap))
+     uv.push(0,1,.245,.75,.245,1)
+    }
+    trim.push(...offset(p,0,-cap),...offset(p,0,cap),...offset(p,.117,0))
+    uv.push(0,1,.49,1,.245,1.25)
+   }
+  }
+ }
+ const base=[...panels,...walls,...glass]
+ geometry.setAttribute('position',new T.Float32BufferAttribute([...base,...trim],3))
+ if(trim.length){
+  const data=new Float32Array((base.length+trim.length)/3*2)
+  data.set(uv,base.length/3*2)
+  geometry.setAttribute('uv',new T.BufferAttribute(data,2))
+ }
  geometry.computeVertexNormals()
  geometry.addGroup(0,panels.length/3,0)
  geometry.addGroup(panels.length/3,walls.length/3,1)
  const mesh=new T.Mesh(geometry,[0x88412e,0xd6bb90].map(color=>new T.MeshStandardMaterial({color,side:T.DoubleSide})))
+ const roof=objects.find(o=>o.roof).roof,surface=roof.surface
+ Object.assign(mesh.material[0].userData,{detail:'roof',paint:roof.surfaceColor,trim:roof.trimColor,layer:Math.max(0,['pantile','slate','cedar','thatch','copper'].indexOf(surface))})
+ Object.assign(mesh.material[1].userData,{detail:'gable',paint:roof.gableColor,trim:roof.trimColor})
  if(glass.length){
   geometry.addGroup((panels.length+walls.length)/3,glass.length/3,2)
-  mesh.material.push(new T.MeshStandardMaterial({color:0x8cbfc1,transparent:true,opacity:.29,depthWrite:false,side:T.DoubleSide}))
+  mesh.material.push(new T.MeshStandardMaterial({color:Number.isInteger(roof.glassColor)?roof.glassColor:0x8cbfc1,transparent:true,opacity:.29,depthWrite:false,side:T.DoubleSide}))
+ }
+ if(glass.length)mesh.material[2].userData.glazing=true
+ if(trim.length){
+  geometry.addGroup(base.length/3,trim.length/3,mesh.material.length)
+  const fascia=new T.MeshStandardMaterial({color:0x63452e,side:T.DoubleSide})
+  Object.assign(fascia.userData,{detail:'fascia',paint:roof.trimColor})
+  mesh.material.push(fascia)
  }
  mesh.userData.roofFaces=count
  mesh.castShadow=mesh.receiveShadow=true

@@ -629,6 +629,7 @@ Hooks.once('init',()=>{
   ['distance','3D draw distance (ft)',900,{min:160,max:1500,step:20}],
   ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
  ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
+ game.settings.register(id,'vignette',{name:'3D camera vignette (%)',hint:'Darken the corners of the 3D scene on this client. Set to 0 to turn it off. The center and interface stay unchanged.',scope:'client',config:true,type:Number,default:8,range:{min:0,max:20,step:1},onChange:value=>v?.vignette(value)})
  game.settings.register(id,'adaptive',{name:'Adaptive 3D resolution',hint:'Limit the 3D buffer before applying 3D resolution (%). At 16:9 the limits are 1920 × 1080 at rest and about 1066 × 600 in motion. Turn off to use the selected percentage of the viewport at all times.',scope:'client',type:Boolean,default:true,config:true,onChange:()=>v?.quality()})
  game.settings.register(id,'movementSpeed',{name:'Token Movement Animation Speed',hint:'Feet per second for new 3D movement. Does not change rules or action costs.',scope:'world',config:true,type:new foundry.data.fields.NumberField({nullable:false,min:5,max:100,step:5}),default:20})
  game.settings.register(id,'coverage',{name:'Minimum 3D area coverage (%)',type:Number,default:25,range:{min:1,max:100,step:1},scope:'world',config:true})
@@ -791,6 +792,7 @@ function draftKey({objects,doors,rooms,fixtures,terrain,underground,undergroundF
  return JSON.stringify([objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
+ surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
  highlightFace:hit=>{if(editing)v.highlightFace(hit)},
  stairRim:opening,roofClear,
@@ -895,7 +897,8 @@ function refreshLights(){
 for(const action of ['create','update','delete'])Hooks.on(action+'AmbientLight',d=>{
  if(linkedLight(d)&&d.parent===canvas.scene)refreshLights()
 })
-for(const event of ['renderSceneControls','activateCanvasLayer','lightingRefresh','kars3dPlay'])Hooks.on(event,()=>lightButtons?.draw())
+Hooks.on('lightingRefresh',()=>{if(visible&&v){if(editing)v.invalidate();else refreshLights()}})
+for(const event of ['renderSceneControls','activateCanvasLayer','kars3dPlay'])Hooks.on(event,()=>lightButtons?.draw())
 Hooks.on('canvasTearDown',()=>{
  lightButtons?.clear()
  if(v?.diagnostics().propLighting.props){

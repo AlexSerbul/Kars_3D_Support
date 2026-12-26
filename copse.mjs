@@ -5,6 +5,33 @@ import {crownLine} from './tree-size.mjs'
 
 // Ordinary, unmodified forest instances in outdoor Play only. Keep all mesh
 // attributes, GLB transforms, alpha-tested leaves, lighting and shadow flags.
+// Render only coverage before lighting a dense outdoor grove. Keep the
+// original vertex program and early fragment logic including alpha test,
+// trunk taper and camera cutaways. Normal color draws still use LEQUAL.
+// The depth twins share geometry, transforms and texture resources, but
+// never participate in shadow, picking or gameplay passes.
+function coverage(part){
+ const src=part.material
+ if(src.transparent||!src.depthWrite||src.depthFunc!==T.LessEqualDepth)return null
+ const mat=src.clone()
+ mat.colorWrite=false
+ mat.customProgramCacheKey=()=>src.customProgramCacheKey()+'-coverage1'
+ mat.onBeforeCompile=(shader,renderer)=>{
+  src.onBeforeCompile(shader,renderer)
+  const cut=shader.fragmentShader.indexOf('#include <roughnessmap_fragment>')
+  if(cut>shader.fragmentShader.indexOf('#include <alphatest_fragment>')&&cut>0)
+   shader.fragmentShader=shader.fragmentShader.slice(0,cut)+'gl_FragColor=vec4(0.);}'
+ }
+ const mesh=new T.InstancedMesh(part.geometry,mat,0)
+ mesh.instanceMatrix=part.instanceMatrix
+ mesh.boundingSphere=part.boundingSphere
+ mesh.matrixAutoUpdate=false
+ mesh.renderOrder=-20
+ mesh.visible=false
+ mesh.raycast=()=>{}
+ return mesh
+}
+
 export function woodland({scene,dirty,apply,invalidate,visible}){
  const cells=new Map()
  let lastEye=null
@@ -40,7 +67,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
       const source=T.ShaderChunk.lights_fragment_begin
       const start=source.indexOf('getPointLightInfo( pointLight,')
       const direct=source.indexOf('RE_Direct( directLight,',start)
-      if(start<0||direct<start)return
+      if(source.includes('pointLight.distance==0.||')||start<0||direct<start)return
       const end=source.indexOf(';',direct)+1
       if(end>direct)shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',source.slice(0,start)+
        'if(pointLight.distance==0. || distance(pointLight.position,geometryPosition)<pointLight.distance+0.01){\n'+source.slice(start,end)+'\n}\n'+source.slice(end))
@@ -53,6 +80,8 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
       material.customProgramCacheKey=()=> 'kars-forest-range-leader-1'
      }
      else if(upper)cell.upper.push(part)
+     const depth=coverage(part)
+     if(depth){part.userData.preDepth=depth;scene.add(depth)}
      if(!src.geometry.boundingBox)src.geometry.computeBoundingBox()
      const box=src.geometry.boundingBox
      const matrix=new T.Matrix4()
@@ -102,6 +131,10 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   pv.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
   clip.setFromProjectionMatrix(pv)
   for(const cell of cells.values()){
+   for(const part of cell.parts){
+    const depth=part.userData.preDepth
+    if(depth)depth.visible=!!cell.show&&part.visible&&cells.size>=12&&part.count>0
+   }
    if(!cell.show||!cell.limits)continue
    if(cell.projected===cell.count&&cell.pv?.equals(pv))continue
    cell.projected=cell.count
@@ -118,6 +151,8 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     }
     if(a.leader)cell.leader.value=whole
     part.count=a.draw=draw
+    const depth=part.userData.preDepth
+    if(depth){depth.count=draw;depth.visible=part.visible&&cells.size>=12&&draw>0}
     if(!changed)continue
     let front=0,back=draw
     const out=part.instanceMatrix.array
@@ -131,6 +166,8 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
  }
  function clear(){
   for(const c of cells.values())for(const m of c.parts){
+   const depth=m.userData.preDepth
+   if(depth){depth.removeFromParent();depth.dispose();depth.material.dispose()}
    m.removeFromParent();m.dispose();m.material.dispose()
   }
   cells.clear();lastEye=null

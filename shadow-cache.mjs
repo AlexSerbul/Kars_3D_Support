@@ -1,71 +1,88 @@
 import * as T from './three.module.js'
 
-// Keep the sun's original PCF target as the public map. Only the static
-// snapshot is additional. Native depth shaders handle both sets of casters.
+// Static occluders share the original light projection and PCF format.
+// Refresh the depth and packed color together, then add the moving casters.
 export function shadowCache(renderer,sun){
  const gl=renderer.getContext(),sm=renderer.shadowMap
- const pass=new T.Scene(),pixel=new T.WebGLRenderTarget(1,1)
+ const pass=new T.Scene(),seed=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial())
+ const pixel=new T.WebGLRenderTarget(1,1)
  pass.matrixWorldAutoUpdate=false
  pass.overrideMaterial=new T.MeshBasicMaterial({visible:false})
- const seed=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial())
  seed.geometry.setAttribute('position',new T.Float32BufferAttribute([0,0,0],3))
  seed.geometry.setDrawRange(0,0)
  seed.frustumCulled=false;seed.castShadow=true
- let snapshot,read,write,valid=false,dynamic=false
+ const snapshots=new Map()
+ let valid=false,dynamic=false
  const stats={bakes:0,restores:0}
  function clear(){
-  valid=false;dynamic=false;read=write=null
-  snapshot?.dispose();snapshot=null
-  pixel.dispose()
+  valid=dynamic=false
+  for(const entry of snapshots.values())entry.target.dispose()
+  snapshots.clear();pixel.dispose()
  }
- function mark(pawn){
-  if(!pawn)valid=false
-  dynamic=pawn
+ function mark(moving){
+  if(!moving)valid=false
+  dynamic=moving
  }
  renderer.domElement.addEventListener('webglcontextrestored',clear)
- // Runs after Three clears the live shadow target and before any pawn.
- // Only READ_FRAMEBUFFER changes and is immediately restored.
- seed.onBeforeShadow=()=>{
-  const {width:w,height:h}=snapshot
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read)
+ // Three clears a point-light atlas once before all six faces. Restore the
+ // whole atlas before face zero only. Later faces must retain earlier draws.
+ seed.onBeforeShadow=(_r,_mesh,_cam,shadowCamera)=>{
+  const entry=snapshots.get(shadowCamera)
+  if(!entry||entry.copied)return
+  const {width:w,height:h}=entry.target
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,entry.read)
   gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST)
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,write)
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,entry.write)
+  entry.copied=true
   stats.restores++
  }
- function draw(scene,cam,pawns){
-  if(!sm.needsUpdate||!dynamic||!sm.enabled||!sun.castShadow||!pawns.size||sm.type!==T.PCFShadowMap)return
-  const shadow=sun.shadow,live=shadow.map
-  if(!live||renderer.getRenderTarget()||live.samples)return
-  if(snapshot&&(snapshot.width!==live.width||snapshot.height!==live.height))clear()
+ function draw(scene,cam,pawns,leaves,lamps){
+  if(!sm.needsUpdate||!dynamic||!sm.enabled||!sun.castShadow||sm.type!==T.PCFShadowMap||renderer.getRenderTarget())return
+  const lights=[sun,...lamps.children.filter(l=>l.castShadow)]
+  for(const l of lights)l.shadow.needsUpdate=true
+  if(lights.some(l=>!l.shadow.map||l.shadow.map.samples))return
+  if(snapshots.size!==lights.length||lights.some(l=>{
+   const e=snapshots.get(l.shadow.camera)
+   return !e||e.live!==l.shadow.map||e.range!==l.distance
+  }))clear()
   const roots=pass.children
-  try{
-   renderer.setRenderTarget(pixel)
-   if(!valid){
-    const skip=new Set(pawns.values())
-    for(const o of scene.children)if(!skip.has(o))roots.push(o)
-    scene.updateMatrixWorld()
-    shadow.map=snapshot??null
-    renderer.render(pass,cam)
-    snapshot=shadow.map
-    shadow.map=live
-    roots.length=0
-    renderer.setRenderTarget(live)
-    write=gl.getParameter(gl.FRAMEBUFFER_BINDING)
-    renderer.setRenderTarget(snapshot)
-    read=gl.getParameter(gl.FRAMEBUFFER_BINDING)
+  if(!valid)scene.updateMatrixWorld()
+  const actors=[...pawns.values(),...leaves.values()].filter(m=>{
+   for(let p=m;p;p=p.parent)if(!p.visible)return false
+   return true
+  })
+  if(!valid){
+   for(const m of actors)m.visible=false
+   const originals=lights.map(l=>l.shadow.map)
+   try{
+    for(const l of lights)l.shadow.map=snapshots.get(l.shadow.camera)?.target??null
+    roots.push(...scene.children)
     renderer.setRenderTarget(pixel)
-    if(!read||!write){sm.needsUpdate=true;return}
+    renderer.render(pass,cam)
+    for(const [i,l] of lights.entries()){
+     const target=l.shadow.map,live=originals[i]
+     renderer.setRenderTarget(live)
+     const write=gl.getParameter(gl.FRAMEBUFFER_BINDING)
+     renderer.setRenderTarget(target)
+     const read=gl.getParameter(gl.FRAMEBUFFER_BINDING)
+     snapshots.set(l.shadow.camera,{target,live,read,write,range:l.distance})
+     if(!read||!write)return
+    }
     valid=true;stats.bakes++
+   }finally{
+    roots.length=0;for(const m of actors)m.visible=true
+    for(const [i,l] of lights.entries()){l.shadow.map=originals[i];l.shadow.needsUpdate=true}
+    renderer.setRenderTarget(null)
+    sm.needsUpdate=true
    }
-   roots.push(sun,seed)
-   for(const pawn of pawns.values()){pawn.updateMatrixWorld();roots.push(pawn)}
-   sm.needsUpdate=true
-   renderer.render(pass,cam)
-  }finally{
-   shadow.map=live
-   roots.length=0
-   renderer.setRenderTarget(null)
   }
+  for(const e of snapshots.values())e.copied=false
+  try{
+   for(const m of actors)m.updateWorldMatrix(true,true)
+   roots.push(...lights,seed,...actors)
+   renderer.setRenderTarget(pixel)
+   renderer.render(pass,cam)
+  }finally{roots.length=0;renderer.setRenderTarget(null)}
  }
  return {mark,draw,clear,stats}
 }

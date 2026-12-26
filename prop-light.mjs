@@ -1,3 +1,4 @@
+import {legacyName} from './legacy.mjs'
 import {catalog} from './core-index.mjs'
 const namespace='kars-3d-support'
 export const key=(id,index)=>JSON.stringify([id,'fire-'+index])
@@ -8,14 +9,18 @@ export function linked(l){
 export function sources(f){
  if(!f?.mount)return []
  const {center,heading,scale}=f.mount
- const item=catalog.get(f.asset)
- const fire=item?.fire??(f.asset==='Torch'?[{position:[0,1.37,-.58],height:1.1}]:f.asset==='Light'?[{position:[0,0,0]}]:[])
+ const asset=legacyName(f)??f.asset
+ const item=catalog.get(asset)
+ const fire=item?.fire??(asset==='Torch'?[{position:[0,1.37,-.58],height:1.1}]:f.asset==='Light'?[{position:[0,0,0]}]:[])
  const units=item?scale/.3048:scale
  return fire.map(({position:[x,y,z],height,kind},i)=>{
   const point={x:center.x+units*(x*Math.cos(heading)+z*Math.sin(heading)),y:center.y+units*y,z:center.z+units*(x*Math.sin(heading)-z*Math.cos(heading))}
-  const range=f.asset==='Torch'?40:f.asset==='Light'?(f.range??30):kind==='wick'?9:26
-  return {key:key(f.id,i),i,point,range,kind,fixture:f.id,height:(height??0)*units,
-   color:f.color??(f.asset==='Light'?0xffbb77:0xffb365),power:f.power??(item?(kind==='wick' ? .78 : 9)*Math.min(1.5,scale)**2:f.asset==='Light'?50:42)}
+  const blaze=kind==='blaze'||asset==='Torch'
+  const range=blaze?40:f.asset==='Light'?(f.range??30):9
+  const bright=blaze?20:range*.38
+  return {key:key(f.id,i),i,point,range,bright,blaze,kind,fixture:f.id,height:(height??0)*units,
+   mouth:f.asset==='Open hearth'?{x:1.07*scale*Math.sin(heading),z:1.07*scale*Math.cos(heading)}:null,
+   strength:f.power==null?1:Math.max(0,f.power)/(item?9:42),color:f.color??(f.asset==='Light'?0xffbb77:0xffb365),power:f.power??(item?(kind==='wick' ? .78 : 9)*Math.min(1.5,scale)**2:f.asset==='Light'?50:42)}
  })
 }
 export function documents(scene){
@@ -45,15 +50,16 @@ export function plan(scene,map,toBoard){
   const level=scene.levels?.sorted?.find(l=>l.elevation.bottom<=p.elevation&&p.elevation<l.elevation.top)
   if(level)coords.levels=[level.id]
   if(!doc){
-   add.push({...coords,hidden:false,config:{bright:s.range*.38,dim:s.range,color:'#'+s.color.toString(16).padStart(6,'0'),alpha:.34},
+   add.push({...coords,hidden:false,config:{bright:s.bright,dim:s.range,color:'#'+s.color.toString(16).padStart(6,'0'),alpha:.34},
     flags:{[namespace]:{propLight:{version:1,fixture:s.fixture,anchor:'fire-'+s.i,range:s.range,color:s.color}}}})
   }else{
    const patch={}
    for(const k of ['x','y','elevation'])if(Math.abs(doc[k]-coords[k])>.00001)patch[k]=coords[k]
    if(level&&(!doc.levels?.has(level.id)||doc.levels.size!==1))patch.levels=coords.levels
    const tag=doc.flags[namespace].propLight
-   if(tag.range!==s.range){
-    patch['config.dim']=s.range;patch['config.bright']=s.range*.38
+   const original=doc.config?.dim===tag.range&&doc.config?.bright===tag.range*.38
+   if(tag.range!==s.range||s.blaze&&original){
+    if(original){patch['config.dim']=s.range;patch['config.bright']=s.bright}
     patch['flags.'+namespace+'.propLight.range']=s.range
    }
    if(tag.color!==s.color){

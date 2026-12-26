@@ -530,3 +530,213 @@ import {playElevations} from './rooms.mjs'
  assert.equal(root.children.length,0)
  console.log('PASS shadow wake budget, independent phases, grounding and cleanup')
 }
+
+{
+ const {deckIndex,landIndex,rgb}=await import('./relief.mjs')
+ assert.equal(deckIndex({tint:0}),-1)
+ assert.equal(deckIndex({surface:'flagstone'}),1)
+ assert.equal(landIndex({surface:'grass'}),0)
+ assert.equal(rgb(0),0)
+ for(const invalid of [-1,null,'#aa0000',1.5,16777216])assert.equal(rgb(invalid),null)
+ const {makeRoof,roofSeams}=await import('./roofs.js')
+ const slab=x=>({kind:'Flat',points:[{x,y:0},{x:x+8,y:0},{x:x+8,y:8},{x,y:8}],y:10,rise:0,roof:{direction:0,overhang:0}})
+ const roofs=[slab(0),slab(8)],seams=roofSeams(roofs)
+ assert.equal(seams.size,1)
+ for(const o of roofs){
+  const before=makeRoof([o],true)
+  o.roof.trimColor=0;o.roof.surface='slate'
+  const m=makeRoof([o],false,seams)
+  assert.deepEqual(makeRoof([o],true),before)
+  assert.equal(m.material[0].userData.layer,1)
+  assert.equal(m.material.at(-1).userData.paint,0)
+  assert.equal(m.geometry.groups.at(-1).count,18)
+  m.geometry.dispose();m.material.forEach(x=>x.dispose())
+ }
+ const {surround,fittings}=await import('./joinery.mjs')
+ for(const arch of [true,false])for(const window of [true,false]){
+  const frame=surround({width:4,window,arch},{front:'stone',back:'log'},window?3:0,8,10,.73)
+  assert.deepEqual(new Set(frame.attributes.karsJoin.array),new Set([-1,1,2]))
+  assert(frame.attributes.position.array.every(Number.isFinite))
+  frame.dispose()
+  const band=fittings(2,8,arch,true,0)
+  assert(band.attributes.color.array.every(n=>n===0))
+  band.dispose()
+ }
+ console.log('PASS independent finishes, arch and lintel geometry, shared roof boundaries and collision isolation')
+}
+
+{
+ const T=await import('./three.module.js')
+ const {chimney}=await import('./chimney.mjs')
+ const {makeRoof}=await import('./roofs.js')
+ const root=new T.Group(),f={asset:'Open hearth',chimney:{height:1,color:0}}
+ root.position.set(3,4,5)
+ root.rotation.y=.8
+ root.scale.setScalar(1.25/.3048)
+ for(const height of [1,12,100]){
+  f.chimney.height=height
+  const stack=chimney(f,root,false)
+  root.updateMatrixWorld(true)
+  const p=stack.mesh.getWorldPosition(new T.Vector3())
+  assert(Math.abs(p.y-4-(3.68+height)*1.25)<1e-5)
+  assert(Math.abs(p.x-3+.15*1.25*Math.sin(.8))<1e-5)
+  assert.equal(stack.body.material.userData.paint,0)
+  assert.equal(stack.mesh.visible,false)
+  assert.equal(stack.mesh.castShadow,false)
+  stack.dispose();assert.equal(root.children.length,0)
+ }
+ const ghost=chimney(f,root,true)
+ assert.equal(ghost.mesh,null)
+ ghost.dispose()
+ for(const height of [null,0,101,Infinity])assert.equal(chimney({...f,chimney:{height}},root,false),undefined)
+ for(const [layer,surface] of ['pantile','slate','cedar','thatch','copper'].entries()){
+  const m=makeRoof([{kind:'Gable',points:[{x:0,y:0},{x:20,y:0},{x:20,y:10},{x:0,y:10}],y:10,rise:7,roof:{direction:1,overhang:1,surface}}])
+  assert.equal(m.material[0].userData.layer,layer)
+  assert(m.geometry.attributes.position.array.every(Number.isFinite))
+  m.geometry.dispose();m.material.forEach(x=>x.dispose())
+ }
+ console.log('PASS five roof finishes, independent chimney transforms, preview and disposal')
+}
+
+{
+ const {geometry}=await import('./navigation.mjs')
+ for(const rise of [1,2,4,5]){
+  const deck={kind:'Foundation',id:'porch',y:rise,depth:rise,points:[{x:-16,y:-13.5},{x:16,y:-13.5},{x:16,y:13.5},{x:-16,y:13.5}]}
+  const stops=Array.from({length:8},(_,i)=>({x:0,y:(i+1)*rise/8,z:-21+i}))
+  const stair={kind:'Stairs',id:'front',y:0,width:6,entry:{foundationId:'porch'},stairs:{filled:true,slab:'porch',cuts:[],stops,steps:stops.map(s=>({...s,depth:6,width:1,angle:Math.PI/2}))}}
+  const map={objects:[deck,stair],fixtures:[],doors:[],terrain:{west:-60,south:-60,w:120,h:120}}
+  const lower={x:0,y:0,z:-25},upper={x:0,y:rise,z:0},g=geometry(map)
+  assert.ok(g.plan(lower,upper,2.5,5),'up '+rise)
+  assert.ok(g.plan(upper,lower,2.5,5),'down '+rise)
+  assert.ok(!g.walk(lower,{...upper,y:0},2.5,5))
+  assert.ok(!geometry({...map,objects:[deck]}).plan(lower,upper,2.5,5))
+  assert.ok(!geometry({...map,objects:[deck,{...stair,width:4}]}).plan(lower,upper,2.5,5))
+ }
+ console.log('PASS foundation approach, top and solid sides, both directions and width checks')
+}
+
+{
+ const {sources,plan}=await import('./prop-light.mjs')
+ const {skyLight,fireLamp,fireCurve}=await import('./daylight.mjs')
+ const T=await import('./three.module.js')
+ fireCurve();fireCurve()
+ const lights=T.ShaderChunk.lights_fragment_begin
+ assert.equal(lights.split('pointLights[karsIndex]').length,2)
+ assert.ok(lights.includes('int i = 0; i < NUM_POINT_LIGHT_SHADOWS; i ++'))
+ const pooled=lights.slice(lights.indexOf('pointLights[karsIndex]'),lights.indexOf('#if ( NUM_SPOT_LIGHTS'))
+ assert.ok(!pooled.includes('pointShadowMap'))
+ for(const part of [pooled,lights.slice(0,lights.indexOf('pointLights[karsIndex]'))]){
+  assert.ok(part.includes('dot(karsDelta,karsDelta)'))
+  assert.ok(part.includes('pointLight.distance==0.'))
+  assert.ok(part.includes('getPointLightInfo( pointLight,'))
+  assert.ok(part.includes('RE_Direct('))
+ }
+ const shadow=T.ShaderChunk.shadowmap_pars_fragment
+ assert.equal(shadow.split('float reach = smoothstep(4., 32., lightToPositionLength)').length,2)
+ assert.equal(shadow.split('*spread,texelSize.y)').length,5)
+ assert.equal(T.ShaderChunk.lights_pars_begin.split('float karsBright').length,2)
+ const f={id:'pit',asset:'Burning firepit',mount:{center:{x:0,y:0,z:0},heading:0,scale:1}}
+ for(const asset of ['Torch','Torch bracket','Open hearth','Burning firepit','Beacon brazier']){
+  const [s]=sources({...f,asset})
+  assert.equal(s.bright,20)
+  assert.equal(s.range,40)
+ }
+ assert.equal(sources({...f,asset:'Storm lantern'})[0].range,9)
+ const scene={lights:[]},publish=()=>plan(scene,{fixtures:[f]},()=>({x:1,y:2,elevation:0}))
+ const [doc]=publish().add
+ assert.equal(doc.config.bright,20);assert.equal(doc.config.dim,40)
+ scene.lights.push(doc)
+ assert.equal(publish().edit.length,0)
+ doc.flags['kars-3d-support'].propLight.range=26
+ doc.config.bright=26*.38;doc.config.dim=26
+ assert.equal(publish().edit[0]['config.bright'],20)
+ doc.config.bright=7;doc.config.dim=23
+ assert.ok(!('config.bright' in publish().edit[0])&&!('config.dim' in publish().edit[0]))
+ const day=new T.HemisphereLight(),sun=new T.DirectionalLight(),lamp=new T.PointLight()
+ let before=0
+ for(let i=0;i<=10;i++){
+  const n=skyLight(day,sun,i/10)
+  fireLamp(lamp,sources(f)[0],n,1)
+  assert.ok(lamp.intensity>before)
+  before=lamp.intensity
+ }
+ console.log('PASS warm daylight and fire attenuation, 20/40 ranges, wick and customized defaults')
+}
+
+{
+ const T=await import('./three.module.js')
+ const {shadowCache}=await import('./shadow-cache.mjs')
+ const scene=new T.Scene(),sun=new T.DirectionalLight(),lamps=new T.Group(),fire=new T.PointLight()
+ const leaf=new T.Group(),wall=new T.Group(),pawn=new T.Group()
+ const doors=new Map([['leaf',leaf]]),pawns=new Map([['pawn',pawn]])
+ lamps.add(fire);wall.add(leaf);scene.add(wall,pawn,sun,lamps)
+ const lights=[sun,fire]
+ for(const l of lights){l.castShadow=true;l.shadow.map=new T.WebGLRenderTarget(16,16)}
+ let current=null,copies=0
+ const gl={getParameter:()=>current,bindFramebuffer(){},blitFramebuffer(){copies++}}
+ const sm={enabled:true,type:T.PCFShadowMap}
+ const renderer={getContext:()=>gl,domElement:{addEventListener(){}},shadowMap:sm,
+  getRenderTarget:()=>current,setRenderTarget(t){current=t},
+  render(pass){
+   if(pass.children.includes(wall)){
+    assert.equal(wall.visible&&leaf.visible,false);assert.equal(pawn.visible,false)
+    for(const l of lights)l.shadow.map??=new T.WebGLRenderTarget(16,16)
+   }else{
+    assert.equal(pass.children.includes(leaf),wall.visible)
+    assert.ok(pass.children.includes(pawn))
+    for(const l of lights)for(let i=0;i<l.shadow.getViewportCount();i++){
+     pass.children.find(m=>m.isMesh).onBeforeShadow(renderer,null,null,l.shadow.camera)
+    }
+   }
+   sm.needsUpdate=false
+  }}
+ const cache=shadowCache(renderer,sun)
+ function draw(){sm.needsUpdate=true;cache.mark(true);cache.draw(scene,null,pawns,doors,lamps)}
+ draw()
+ for(let i=1;i<=10;i++){leaf.rotation.y=i*.15;draw()}
+ assert.equal(copies,22);assert.equal(cache.stats.bakes,1)
+ assert.equal(leaf.visible,true);assert.equal(pawn.visible,true)
+ wall.visible=false;cache.mark(false);draw()
+ assert.equal(copies,24);assert.equal(cache.stats.bakes,2);assert.equal(current,null)
+ cache.clear()
+ console.log('PASS moving door and pawn shadows, static refresh, single atlas restore, hidden parent')
+}
+
+{
+ const {legacyName,coreName,zoneColor,fitLegacy}=await import('./legacy.mjs')
+ const {footprint}=await import('./navigation.mjs')
+ const {catalog}=await import('./core-index.mjs')
+ const {sources}=await import('./prop-light.mjs')
+ const T=await import('./three.module.js')
+ for(const asset of ['Table','Chair','Bed','Chest','Shelf','Torch','Round pillar','Square pillar']){
+  for(const scale of [.5,1,1.7])for(const heading of [0,.69,Math.PI])for(const roll of [0,30,90,120,180]){
+   if((asset==='Torch'||asset.endsWith('pillar'))&&roll)continue
+   const f={asset,id:'fixture',mount:{scale,heading,center:{x:3,y:2,z:4}},roll,tint:0xef5511}
+   if(asset.endsWith('pillar'))f.height=13
+   const model=coreName(f),spec=catalog.get(model)
+   assert.ok(spec&&model!==asset)
+   const next={...f,asset:model,legacyAsset:asset}
+   assert.equal(legacyName(next),asset)
+   assert.equal(legacyName({asset:model}),null)
+   assert.equal(legacyName({...next,legacyAsset:'unrelated'}),null)
+   assert.deepEqual(footprint(f),footprint(next))
+   assert.deepEqual(sources(f),sources(next))
+   assert.ok(spec.channels.some(c=>zoneColor(next,c.id)===f.tint))
+   const root=new T.Group(),part=new T.Group()
+   root.position.set(3,2,-4);root.rotation.y=heading;root.scale.setScalar(scale/.3048);root.add(part)
+   fitLegacy(root,part,next,spec,footprint(next))
+   root.updateMatrixWorld()
+   if(asset==='Torch'){
+    const pos=new T.Vector3(...spec.fire[0].position).applyMatrix4(part.matrixWorld)
+    const [s]=sources(f)
+    assert.ok(pos.distanceTo(new T.Vector3(s.point.x,s.point.y,-s.point.z))<1e-6)
+   }else{
+    const [w,h,d]=spec.physicalSizeFeetXYZ.map(n=>n*.3048)
+    const box=new T.Box3(new T.Vector3(-w/2,0,-d/2),new T.Vector3(w/2,h,d/2)).applyMatrix4(part.matrixWorld)
+    assert.ok(Math.abs(box.min.y-2)<1e-6)
+    assert.ok(Math.abs(box.max.y-2-(f.height??footprint(f).h*scale))<1e-6)
+   }
+  }
+ }
+ console.log('PASS eight legacy aliases, per-prop tints, rolls, scale, collision footprints and torch anchors')
+}

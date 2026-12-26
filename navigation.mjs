@@ -1,3 +1,4 @@
+import {legacyName} from './legacy.mjs'
 import {crossesLocked,undergroundAt} from './rooms.mjs'
 import {rules} from './rules.mjs'
 import {airspace} from './flight.mjs'
@@ -52,8 +53,8 @@ function inside(p,poly){
 const polygon=o=>o.points.map(p=>({x:p.x,y:o.y,z:p.y}))
 const sizes={'Round pillar':[2,2,10],'Square pillar':[2,2,10],Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
 export function footprint(f){
- const [w,d,h]=sizes[f.asset]??[0,0,0],r=(f.roll??0)*Math.PI/180
- return {w,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
+ const [w,d,h]=sizes[legacyName(f)??f.asset]??[0,0,0],r=(f.roll??0)*Math.PI/180
+ return {w,d0:d,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
 }
 export function ceilingLids(map){
  // Invisible underground lids participate in sight, never camera picking.
@@ -76,10 +77,11 @@ export function geometry(map){
  const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
  const blockedByRoof=roofBlocker(map.objects)
  const lids=ceilingLids(map)
- const edges=[],floors=[],flights=[],widths=new Map(),bins=new Map()
+ const edges=[],floors=[],flights=[],entries=new Map(),widths=new Map(),bins=new Map()
  function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
- function edge(a,b,r,base,top,type='solid'){
+ function edge(a,b,r,base,top,type='solid',foundation){
   const value={a,b,r,base,top,type,left:Math.min(a.x,b.x)-r-eps,right:Math.max(a.x,b.x)+r+eps,front:Math.min(a.z,b.z)-r-eps,back:Math.max(a.z,b.z)+r+eps}
+  if(foundation!=null)value.foundation=foundation
   edges.push(value)
   for(let x=Math.floor((Math.min(a.x,b.x)-r)/10);x<=Math.floor((Math.max(a.x,b.x)+r)/10);x++)
    for(let z=Math.floor((Math.min(a.z,b.z)-r)/10);z<=Math.floor((Math.max(a.z,b.z)+r)/10);z++){
@@ -95,11 +97,15 @@ export function geometry(map){
     if(c.points)cuts.push(c.points.map(p=>({x:p.x,z:p.y,y:o.y})))
     else cuts.push([[c.west,c.south],[c.west,c.north],[c.east,c.north],[c.east,c.south]].map(([x,z])=>({x,z,y:o.y})))
    }
-   floors.push({base:o.y-(o.depth>0?o.depth:.5),y:o.y,noWalk:o.noWalk,poly:polygon(o),cuts})
+   const poly=polygon(o),base=o.y-(o.depth>0?o.depth:.5)
+   const solid=o.kind==='Foundation'&&o.depth>0
+   floors.push({base,y:o.y,noWalk:o.noWalk,poly,cuts,solid})
+   if(solid)poly.forEach((a,i)=>edge(a,poly[(i+1)%poly.length],0,base,o.y-eps,'foundation',o.id))
    for(const cut of cuts)cut.forEach((a,i)=>edge(a,cut[(i+1)%cut.length],0,o.y,o.y+.1,'void'))
   }
   if(o.stairs){
    flights.push(o.stairs.stops)
+   if(o.entry?.foundationId&&o.stairs.slab===o.entry.foundationId)entries.set(o.stairs.stops,o)
    widths.set(o.stairs.stops,o.width??o.stairs.steps?.[0]?.depth)
   }
   if(o.roof&&o.openings?.length)for(const {u,v,lo,hi,A,B,glass} of infill(o).strips){
@@ -142,7 +148,7 @@ export function geometry(map){
   if(f.rail)for(const {p,q,post} of railRuns(map.objects,f,map.fixtures)){
    if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,'rail')
   }
-  if(!f.mount||!Object.hasOwn(sizes,f.asset))continue
+  if(!f.mount||!Object.hasOwn(sizes,legacyName(f)??f.asset))continue
   const {w,d,h}=footprint(f),{center:p,heading:r,scale:s}=f.mount
   const points=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>({
    x:p.x+s*(a*w*Math.cos(r)-b*d*Math.sin(r))/2,y:p.y,z:p.z+s*(a*w*Math.sin(r)+b*d*Math.cos(r))/2}))
@@ -226,6 +232,7 @@ export function geometry(map){
   for(let i=0;i<=n;i++){
    const p=mix(a,b,i/n),y=surface(p)
    if(y===null||Math.abs(y-p.y)>1.01)return false
+   if(floors.some(f=>f.solid&&p.y<f.y-eps&&p.y+h>f.base+eps&&inside(p,f.poly)&&!f.cuts.some(c=>inside(p,c))))return false
    if(t?.samples&&y===terrainHeight(t,p,faces)&&(cliff(t,p.x,p.z,faces)||slope(t,p.x,p.z)>(t.walkLimit??60)))return false
    if(i%5===0||i===n){
     const width=Math.ceil((r+5)/10)
@@ -254,7 +261,7 @@ export function geometry(map){
    }
    return nominal
   }
-  return [at(stops[0],stops[1],Math.floor(stops[0].y)),at(stops.at(-1),stops.at(-2),stops.at(-1).y)]
+  return [at(stops[0],stops[1],entries.get(stops)?.y??Math.floor(stops[0].y)),at(stops.at(-1),stops.at(-2),stops.at(-1).y)]
  }
  // Only an authored stair chain can use the nominal square between
  // wall centrelines. The approach and departure still use full walk().
@@ -263,6 +270,7 @@ export function geometry(map){
   const top=stops.at(-1),low=Math.min(a.y,b.y),high=Math.max(a.y,b.y)+h
   for(const e of edges){
    if(e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
+   if(e.type==='foundation'&&entries.get(stops)?.stairs.slab===e.foundation)continue
    const gap=segmentGap(a,b,e.a,e.b)
    if(gap>=r+e.r-eps)continue
    if(e.type==='solid'){
@@ -366,7 +374,10 @@ export function geometry(map){
    }
    return null
   }
-  if((Math.abs(a.y-b.y)<=1.01||map.terrain?.samples&&terrainHeight(map.terrain,a)===a.y&&terrainHeight(map.terrain,b)===b.y)&&surface(a)===a.y&&surface(b)===b.y)return horizontal(a,b)
+  if((Math.abs(a.y-b.y)<=1.01||map.terrain?.samples&&terrainHeight(map.terrain,a)===a.y&&terrainHeight(map.terrain,b)===b.y)&&surface(a)===a.y&&surface(b)===b.y){
+   const direct=horizontal(a,b)
+   if(direct||!entries.size||Math.abs(a.y-b.y)<eps)return direct
+  }
   for(const stops of flights){
    const first=stops[0],last=stops.at(-1)
    const [low,high]=landings(stops,r,h)

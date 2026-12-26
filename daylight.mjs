@@ -1,0 +1,91 @@
+import * as T from './three.module.js'
+// Only the Support renderer imports this vendored copy. Encode the bright
+// radius in the negative decay of an opted-in lamp. Normal lights retain
+// Three's stock physical attenuation. No extra per-pixel scene loops.
+export function fireCurve(){
+ const chunks=T.ShaderChunk
+ const old='light.color *= getDistanceAttenuation( lightDistance, pointLight.distance, pointLight.decay );'
+ const point='getPointLightInfo( pointLight, geometryPosition, directLight );'
+ if(chunks.lights_pars_begin.includes('karsBright'))return
+ if(!chunks.lights_pars_begin.includes(old)||!chunks.lights_fragment_begin.includes(point))throw Error('Unexpected lighting shader')
+
+ const shadows=chunks.shadowmap_pars_fragment
+ const at=shadows.indexOf('float getPointShadow(')
+ const insert=shadows.indexOf('vec2 offset',at)
+ const last=shadows.indexOf('#else',insert)
+ if(at<0||insert<at||last<insert)throw Error('Unexpected point shadow shader')
+ // Widen the four-point filter continuously in light space. No camera LOD
+ // transitions and no fading a fully shadowed surface back into the light.
+ chunks.shadowmap_pars_fragment=shadows.slice(0,insert)+`
+  float reach = smoothstep(4., 32., lightToPositionLength);
+  float spread = texelSize.y * mix(1.15,shadowRadius,reach);
+  shadow = .25 * (
+   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(-.95,.23,.58)*spread,texelSize.y),dp)+
+   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(.51,-.91,-.65)*spread,texelSize.y),dp)+
+   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(.89,.81,-.39)*spread,texelSize.y),dp)+
+   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(-.46,-.56,.46)*spread,texelSize.y),dp));
+ `+shadows.slice(last)
+ chunks.lights_pars_begin=chunks.lights_pars_begin.replace(old,`
+ if(pointLight.decay<0.){
+  float karsBright=max(.001,-pointLight.decay);
+  float outer=pointLight.distance;
+  float core=1.-smoothstep(0.,karsBright,lightDistance);
+  float dim=1.-smoothstep(karsBright, max(karsBright+.001,outer),lightDistance);
+  float rim=1.-smoothstep(outer*.94,outer,lightDistance);
+  light.color*=(.44*core+.56*dim*mix(dim,1.,.36))*rim;
+ }else{${old}}`)
+ const direct=chunks.lights_fragment_begin
+ const start=direct.indexOf(point),end=direct.indexOf(';',direct.indexOf('RE_Direct(',start))+1
+ const first=direct.lastIndexOf('#pragma unroll_loop_start',start)
+ const lastLoop=direct.indexOf('#pragma unroll_loop_end',end)
+ if(first<0||end<start||lastLoop<end)throw Error('Unexpected point light loop')
+ const evaluate=direct.slice(start,end)
+ const body=evaluate.replace(point,point+`
+  if(pointLight.decay<0.){
+   directLight.color*=smoothstep(-.38,.06,dot(geometryNormal,directLight.direction));
+   directLight.direction=normalize(directLight.direction+.69*geometryNormal);
+  }`)
+ // Keep sampler indices constant for shadowed lights. The remaining lights
+ // share one short loop, including on devices with many local emitters.
+ const plain=body.slice(0,body.indexOf('#if'))+body.slice(body.indexOf('RE_Direct('))
+ function shade(code){
+  return `
+   vec3 karsDelta=pointLight.position-geometryPosition;
+   if((pointLight.distance==0.||dot(karsDelta,karsDelta)<pointLight.distance*pointLight.distance)
+     && any(notEqual(pointLight.color,vec3(0.)))){
+    ${code}
+   }`
+ }
+ chunks.lights_fragment_begin=direct.slice(0,first)+`
+ #pragma unroll_loop_start
+ for ( int i = 0; i < NUM_POINT_LIGHT_SHADOWS; i ++ ) {
+  {
+   pointLight = pointLights[ i ];
+   ${shade(body)}
+  }
+ }
+ #pragma unroll_loop_end
+ #if NUM_POINT_LIGHTS > NUM_POINT_LIGHT_SHADOWS
+ for(int karsIndex=NUM_POINT_LIGHT_SHADOWS;karsIndex<NUM_POINT_LIGHTS;++karsIndex){
+  pointLight=pointLights[karsIndex];
+  ${shade(plain)}
+ }
+ #endif
+ `+direct.slice(lastLoop+'#pragma unroll_loop_end'.length)
+}
+const day=new T.Color(0xffedcf),night=new T.Color(0x93b5ff),gold=new T.Color(0xffdcaa),moon=new T.Color(0x9ab6f8)
+const bounce=new T.Color(0xb89b89),blue=new T.Color(0x586288)
+export function skyLight(sky,sun,t){
+ const n=T.MathUtils.smoothstep(t,0,1)
+ sky.color.copy(day).lerp(night,n);sky.groundColor.copy(bounce).lerp(blue,n)
+ sun.color.copy(gold).lerp(moon,n)
+ sky.intensity=1.52-1.16*n;sun.intensity=2.74-2.32*n
+ return n
+}
+export function fireLamp(lamp,s,n,gain){
+ const bright=Math.min(s.distance,s.inner??s.bright)
+ lamp.decay=-Math.max(.001,bright)
+ if(s.mouth){lamp.position.x+=s.mouth.x;lamp.position.z+=s.mouth.z}
+ lamp.position.y+=Math.min(2.8,s.height*.82)
+ lamp.intensity=(.33+6.2*n*n)*s.strength*gain
+}
