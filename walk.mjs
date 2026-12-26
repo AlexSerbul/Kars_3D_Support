@@ -1,3 +1,4 @@
+import {isGhost} from './ghost.mjs'
 import {activeEncounter} from './melee.mjs'
 import {backing,sides} from './door-state.mjs'
 import {known} from './shroud.mjs'
@@ -444,7 +445,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   try{
    for(const [i,action] of plan.entries()){
     if(activeEncounter()!==combat)break
-    if(!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM||
+    if(isGhost(t)||!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM||
        !game.socket.connected||geo!==initialGeometry||root.hidden||length(body(t),action.path[0])>.15)break
     const before=budget(t)
     const receipt=before&&{user:game.user.id,key:foundry.utils.randomID(),turn:before.turn}
@@ -469,7 +470,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()
     async function advance(points){
-     if(activeEncounter()!==combat)return false
+     if(isGhost(t)||activeEncounter()!==combat)return false
      if(!points.length)return true
      if(receipt&&(!atomic&&t.document.getFlag(id,"travel")?.key!==receipt.key||budget(t)?.turn!==receipt.turn)||!game.socket.connected||geo!==initialGeometry||!t.isOwner||!canvas.ready||root.hidden||canvas.scene!==t.document.parent){
       ui.notifications.warn('Scene changed. Replan from the current position.')
@@ -510,7 +511,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
       const follows=origin!==target.level&&!game.user.isGM&&!scene.tokens.some(o=>
        o!==doc&&!o.hidden&&o.isOwner&&o._source.level===origin&&(!scene.tokenVision||o.sight.enabled))
       const result=await settleLanding(()=>{
-       if(!game.socket.connected||root.hidden||geo!==initialGeometry||!doc.isOwner||
+       if(!game.socket.connected||root.hidden||geo!==initialGeometry||isGhost(doc)||!doc.isOwner||
         scene.tokens.get(doc.id)!==doc||game.paused&&!game.user.isGM)return {abort:'scene or ownership changed'}
        if(!matchesWaypoint(doc._source,target))return {abort:'native destination changed'}
        if(receipt&&doc.getFlag(id,'travel')?.key!==receipt.key)return {abort:'movement receipt changed'}
@@ -609,7 +610,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  Hooks.on('updateToken',(doc,changes,options,userId)=>{
   if(!changes.flags?.[id]?.doorRequest?.nonce)return
   const request=doc.getFlag(id,'doorRequest')
-  if(!request||request.nonce!==changes.flags[id].doorRequest.nonce||!canvas.ready||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
+  if(isGhost(doc)||!request||request.nonce!==changes.flags[id].doorRequest.nonce||!canvas.ready||game.users.activeGM!==game.user||game.paused||root.hidden||canvas.scene!==doc.parent||request.revision!==map.revision)return
   const user=game.users.get(userId)
   const leaf=map.doors.find(d=>d.id===request.door)
   if(!leaf||leaf.locked||request.open!==!leaf.open||root.dataset.editing||!user?.active||!doc.object||
@@ -791,7 +792,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(!game.users.activeGM){
     const wall=offlineWall(d)
     if(!wall||!adjacent(t,d,committed(t)))return false
-    if(d.open&&canvas.tokens.placeables.some(o=>o.actor&&blocksClose(committed(o),d))){
+    if(d.open&&canvas.tokens.placeables.some(o=>o.actor&&!isGhost(o)&&blocksClose(committed(o),d))){
      ui.notifications.info('The doorway is obstructed.');return false
     }
     await wall.update({ds:d.open?0:1})
@@ -801,7 +802,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    return true
   }
   const next=structuredClone(map),leaf=next.doors.find(x=>x.id===d.id)
-  if(leaf.open)for(const t of canvas.tokens.placeables.filter(t=>t.actor)){
+  if(leaf.open)for(const t of canvas.tokens.placeables.filter(t=>t.actor&&!isGhost(t))){
    if(blocksClose(committed(t),leaf)){
     ui.notifications.warn('Door blocked by a miniature');return false
    }
@@ -836,7 +837,11 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   }
   return true
  }
- return {transfer:()=>transferring,dispose:()=>{reaction.reset();for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
+ function dropToken(tokenId){
+  if(journey?.token.id===tokenId){journey=null;clear();dismiss()}
+  if(actor?.id===tokenId){clear();cancel()}
+ }
+ return {dropToken,transfer:()=>transferring,dispose:()=>{reaction.reset();for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
    // Retain the presentation, never a press from a prior scene revision.
    if(ticket){
     const d=map.doors.find(x=>x.id===ticket.d.id)

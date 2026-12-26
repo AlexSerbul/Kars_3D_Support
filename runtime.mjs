@@ -1,3 +1,4 @@
+import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
 import {lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
 import {installFacing,savedHeading,saveAttack} from './facing.mjs'
 let lightButtons
@@ -64,7 +65,7 @@ function directed(a,b){
  if(!restrictedView()||a===b)return true
  return observers().includes(a)&&acceptedBy(a,b)&&rules.identifiable(a,b)===true
 }
-const native=t=>!!(t?.actor&&(game.user.isGM||t.isVisible&&!t.document.hidden)&&(t.isOwner||!rules?.unknown(t)))
+const native=t=>!!(t?.actor&&!isGhost(t)&&(game.user.isGM||t.isVisible&&!t.document.hidden)&&(t.isOwner||!rules?.unknown(t)))
 const controlled=()=>canvas.tokens.controlled.filter(allowed)
 const one=arr=>arr.length===1?arr[0]:null
 const selected=()=>one(controlled())
@@ -85,13 +86,33 @@ function aim(t,add=false){
 }
 function pick(e){
  const t=canvas.tokens.get(v.pick(e))
- return !restrictedView()||allowed(t)?t:null
+ return !isGhost(t)&&(!restrictedView()||allowed(t))?t:null
 }
 function hudPoint(id){
  const p=v.point(id)
  return p&&p[0]>=0&&p[0]<=innerWidth&&p[1]>=0&&p[1]<=innerHeight?p:null
 }
+const restores=new Map()
+const gmView=()=>inPlay()&&game.user.isGM&&!previewing()
+function restoreMarkers(){
+ for(const [t,button] of restores)if(!game.user.isGM||previewing()||!isGhost(t)||canvas.tokens.get(t.id)!==t){
+  button.remove();restores.delete(t)
+ }
+ if(!game.user.isGM||previewing())return
+ for(const t of canvas.tokens.placeables)if(isGhost(t)&&!restores.has(t)){
+  const btn=document.createElement('button')
+  btn.className='kars-restore-token'
+  toggleButton(btn,t,false,gmView)
+  btn.setAttribute('aria-label','Restore token · '+t.name)
+  root.append(btn);restores.set(t,btn)
+ }
+}
 function redraw(){
+ for(const [t,btn] of restores){
+  const p=body(t),[x,y]=v.project(p.x,p.y+p.height*.55,p.z)
+  btn.hidden=!game.user.isGM||previewing()||!isGhost(t)||x<0||x>innerWidth||y<0||y>innerHeight
+  btn.style.left=x+'px';btn.style.top=y+'px'
+ }
  for(const [id,el] of labels){
    const p=(alt||!area?.active&&(id===hover?.id||id===pinned))&&hudPoint(id)
    if(el.hidden===!!p)el.hidden=!p
@@ -196,7 +217,8 @@ function paintScene(){
  if(observations.stats().entries)snapshot()
  area.prune()
  const a=selected(), b=target(),list=new Map()
- combatSpace.update(canvas.tokens.placeables)
+ restoreMarkers()
+ combatSpace.update(canvas.tokens.placeables.filter(t=>!isGhost(t)))
  const sel=new Set(controlled().map(t=>t.id))
  for(const t of canvas.tokens.placeables.filter(allowed)){
   const id=t.id,team=t.document.disposition===CONST.TOKEN_DISPOSITIONS.FRIENDLY?0:t.document.disposition===CONST.TOKEN_DISPOSITIONS.HOSTILE?2:1
@@ -226,7 +248,7 @@ function paintScene(){
    el.classList.toggle('selected',sel.has(id));el.classList.toggle('targeted',isTarget)
    el.classList.toggle('pinned',id===pinned);el.karsFlags=bits
   }
-  if((id===pinned||id===hover?.id||alt)&&(!area?.active||alt)&&hudPoint(id))paint(el,t,a,body,id===pinned,perspective(a,t,snapshot))
+  if((id===pinned||id===hover?.id||alt)&&(!area?.active||alt)&&hudPoint(id))paint(el,t,a,body,id===pinned,perspective(a,t,snapshot),game.user.isGM&&!previewing()?gmView:null)
   else if(el.signature){el.replaceChildren();el.signature=null}
  }
  for(const [id,el] of labels)if(!list.has(id)){el.remove();labels.delete(id)}
@@ -585,6 +607,8 @@ async function start(){if(editing)return
 function stop(keepShield=false){
  placementGhost?.clear()
  lightButtons?.clear()
+ for(const btn of restores.values())btn.remove()
+ restores.clear()
  if(v?.diagnostics().propLighting.props){
   v.releaseProps()
   if(loaded)loaded=loaded.split(':')[0]+':draft'
@@ -705,6 +729,8 @@ Hooks.once('ready',()=>{if(!supported())return
  Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,undergroundAt,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,propLights:1,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
  const api=game.modules.get(recipe.id).api
  Object.defineProperty(api,'playing',{enumerable:true,get:inPlay})
+ api.isGhost=isGhost
+ api.setGhost=(t,on)=>gmView()?setGhost(t,on):false
  api.supportsArea=supportsArea
  api.faceTarget=(a,b)=>{
   const accepted=!!(inPlay()&&!previewing()&&a!==b&&
@@ -855,7 +881,7 @@ function signal(kind,details={}){
 }
 Hooks.on('targetToken',(user,t,on)=>{if(allowed(t))signal('Target',{userId:user.id,tokenId:t.id,on})})
 Hooks.on('moveToken',(doc,move,operation)=>{
- if(!visible||editing||doc.parent!==canvas.scene)return
+ if(!visible||editing||doc.parent!==canvas.scene||isGhost(doc))return
  if((walk?.transfer()===doc.parent||observations.stats().entries)&&move.passed?.waypoints?.length){
   const origin=doc.getCenterPoint({x:0,y:0,elevation:0,width:doc.width,height:doc.height,shape:doc.shape})
   const transform=basis()
@@ -876,6 +902,16 @@ for(const action of ['create','update','delete'])Hooks.on(action+'Combat',combat
  if(combat.scene?.id===canvas.scene?.id)signal('Combat',{action,combatId:combat.id,round:combat.round,turn:combat.turn})
 })
 
+Hooks.once('setup',()=>installGhost(doc=>{
+ if(!visible||editing)return
+ if(isGhost(doc)){
+  if(hover?.id===doc.id){hover=null;v.highlight(null)}
+  if(pinned===doc.id)pinned=null
+  down=null
+  walk?.dropToken(doc.id)
+ }
+ observations.clear();refresh()
+}))
 installFacing(inPlay)
 installAppearance(inPlay)
 // Claim only native board drops of owned folder-configured world actors.

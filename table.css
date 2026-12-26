@@ -136,3 +136,7 @@
 #kars3d .kars-native-light[aria-pressed=false]{border-color:#b6b4bf;background:#1d1927e8}
 #kars3d .kars-native-light img{width:20px;height:20px;border:0}
 #kars3d .kars-native-light:hover{box-shadow:0 0 7px #ffc045}
+
+#kars3d .kars-restore-token{position:absolute;transform:translate(-50%,-50%);width:34px;height:34px;min-width:0;padding:0;border-radius:50%;border:1px dashed #cff4ff;background:#112237bb;color:#cff4ff;opacity:.72;pointer-events:auto;z-index:2}
+#kars3d .kars-restore-token:hover{opacity:1}
+#kars3d :is(.kars-restore-token,.kars-ghost-token) i{font-size:16px;margin:0}

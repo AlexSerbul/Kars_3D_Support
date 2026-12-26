@@ -1,3 +1,4 @@
+import {toggleButton,isGhost} from './ghost.mjs'
 import {activeEncounter} from './melee.mjs'
 import {rules} from './rules.mjs'
 import {id} from './scene.mjs'
@@ -13,7 +14,7 @@ const node=(parent,tag,cls,text='')=>{
 const adding=new WeakSet()
 function canJoin(t){
  const d=t.document,c=game.combats.viewed
- if(!t.isOwner||!t.actor||d.inCombat||d.parent!==canvas.scene||canvas.tokens.get(t.id)!==t)return false
+ if(isGhost(t)||!t.isOwner||!t.actor||d.inCombat||d.parent!==canvas.scene||canvas.tokens.get(t.id)!==t)return false
  if(!c)return game.user.isGM
  if(c.scene&&c.scene!==canvas.scene||c.combatants.some(a=>a.tokenId===t.id&&a.sceneId===canvas.scene.id))return false
  return t.actor.testUserPermission(game.user,'OWNER')
@@ -92,7 +93,7 @@ function icons(el,t){
   }
  }
 }
-export function paint(el,t,observer,body,pinned,view){
+export function paint(el,t,observer,body,pinned,view,canGhost){
  const hp=rules?.hp(t)
  const scale=n=>t.isOwner?n:Math.round(n/20)*20
  const pct=n=>scale(clamp(100*(n||0)/(hp?.max||1)))
@@ -100,7 +101,7 @@ export function paint(el,t,observer,body,pinned,view){
  const range=observer&&observer!==t?distance(body(observer),body(t))+' ft':''
  const b=budget(t)
  const include=pinned&&canJoin(t)
- const signature=JSON.stringify([include,view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
+ const signature=JSON.stringify([!!canGhost,include,view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
  rules?.signature(t)])
  if(el.signature===signature)return
  el.signature=signature
@@ -165,6 +166,7 @@ export function paint(el,t,observer,body,pinned,view){
    node(add,'i','fa-solid fa-swords')
    add.onclick=()=>join(t,add)
   }
+  if(canGhost)toggleButton(node(tools,'button','kars-ghost-token'),t,true,canGhost)
   const settings=node(tools,'button','settings','⚙')
   settings.title='Token settings'
   settings.onclick=()=>t.document.sheet.render(true)
