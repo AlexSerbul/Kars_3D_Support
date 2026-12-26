@@ -1,8 +1,10 @@
-# Kars 3D Support 0.4.35
+# Kars 3D Support 0.4.36
+
+Pair with Scene Editor 0.1.20. Build reuses prop previews and unchanged scenery. Surface picking skips distant terrain. Seats allow movement, floor decorations lie flat, and sheltered fires cast stronger light in daylight. Floor controls now stay in 3D. Publishing preserves existing Foundry levels. No token or furniture scaling changes.
 
 ## Roads and Workshop selection
 
-Use Scene Editor 0.1.19 with this version. In Workshop, choose Roads and click the centerline on existing terrain. Set the dirt path width in feet and adjust flattening. Zero follows the original relief. Higher values level the cross slope while preserving the climbing path. Place an endpoint near another road to snap to it. Hold Alt to bypass snapping. Preview and confirm, then use Reshape to edit the road. Connections are geometric. Check adjoining endpoints after rerouting a branch. Ends at terrain boundaries continue at full width. Interior ends fade. Painted roads share the terrain draw and leave cliff faces untreated.
+Use Scene Editor 0.1.20 with this version. In Workshop, choose Roads and click the centerline on existing terrain. Set the dirt path width in feet and adjust flattening. Zero follows the original relief. Higher values level the cross slope while preserving the climbing path. Place an endpoint near another road to snap to it. Hold Alt to bypass snapping. Preview and confirm, then use Reshape to edit the road. Connections are geometric. Check adjoining endpoints after rerouting a branch. Ends at terrain boundaries continue at full width. Interior ends fade. Painted roads share the terrain draw and leave cliff faces untreated.
 
 In Build, manual floor assignments control cutaways without moving objects or changing Play elevations. Select an elevation to work under its roof and upper stories. Use Show all floors to restore the building. Shift-click or Ctrl-click to toggle additional objects. Each visible selected mesh gets a highlight independent of its shared material.
 
