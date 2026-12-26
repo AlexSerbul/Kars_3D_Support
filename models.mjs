@@ -8,25 +8,11 @@ const clamp=(x,lo,hi,def)=>Number.isFinite(x)?Math.min(hi,Math.max(lo,x)):def
 const local=key=>typeof key==='string'&&/^(?:modules|worlds|assets)\/(?:[\p{L}\p{N} _().-]|%20)+(?:\/(?:[\p{L}\p{N} _().-]|%20)+)*$/u.test(key)&&!key.split('/').some(p=>p==='.'||p==='..')
 const file=key=>resolveAsset(key)??(local(key)&&/\.glb$/i.test(key)?key:null)
 const maps=new Map()
-// Include imports, parsing and image decode in the existing network budget.
-// Late decode completion never attaches to a fallback already on screen.
-async function bounded(work){
- const signal=AbortSignal.timeout(15000)
- let abort
- const failed=new Promise((_,reject)=>{
-  abort=()=>reject(signal.reason)
-  signal.addEventListener('abort',abort,{once:true})
- })
- try{return await Promise.race([work(signal),failed])}
- finally{signal.removeEventListener('abort',abort)}
-}
+import {bounded,download} from './transfer.mjs'
 function override(path){
  if(!local(path)||!/[.](png|jpe?g|webp)$/i.test(path))return null
- if(!maps.has(path))maps.set(path,bounded(async signal=>{
-  const url=globalThis.foundry?.utils?.getRoute?.(path)??path
-  const r=await fetch(url,{mode:'same-origin',redirect:'error',signal})
-  if(!r.ok||Number(r.headers.get('Content-Length'))>16777216)throw Error('Texture unavailable')
-  const image=await r.blob()
+ if(!maps.has(path))maps.set(path,bounded(async (signal,touch)=>{
+  const image=await download(path,signal,touch,16777216)
   if(image.size>16777216||!/^image\/(png|jpeg|webp)$/i.test(image.type))throw Error('Unsupported texture')
   const data=await createImageBitmap(image,{colorSpaceConversion:'none',premultiplyAlpha:'none'})
   if(signal.aborted){data.close();return null}
@@ -59,11 +45,9 @@ export function miniatureFit(meta,bounds){
     c[0]<min.x||c[0]>max.x||c[1]<min.z||c[1]>max.z)return legacy
  return {height:n,x:c[0],z:c[1]}
 }
-async function load(url,entry,signal){
+async function load(url,entry,signal,touch){
  const [{GLTFLoader},{clone}]=await Promise.all([import('./GLTFLoader.js'),import('./SkeletonUtils.js')])
- const response=await fetch(globalThis.foundry?.utils?.getRoute?.(url)??url,{mode:'same-origin',redirect:'error',signal})
- if(!response.ok||Number(response.headers.get('Content-Length'))>33554432)throw Error('Model unavailable')
- const buffer=await response.arrayBuffer()
+ const buffer=await (await download(url,signal,touch,33554432)).arrayBuffer()
  const json=inspectGLB(buffer)
  const meta=json.scenes?.[json.scene??0]?.extras?.karsMiniature
  const manager=new T.LoadingManager()
@@ -76,10 +60,14 @@ async function load(url,entry,signal){
  return {scene,bounds,wraith:json.scenes?.[json.scene??0]?.extras?.karsEffect==='invidiak-v1',fit:miniatureFit(meta,bounds),clone,ground:new Map()}
 }
 function get(url){
- if(!cache.has(url)){
+ if(!cache.has(url)||cache.get(url).retryAt<performance.now()){
   const entry={size:0}
   cache.set(url,entry)
-  entry.promise=bounded(signal=>load(url,entry,signal)).catch(()=>{entry.failed=true;return null})
+  entry.promise=bounded((signal,touch)=>load(url,entry,signal,touch)).catch(error=>{
+   entry.failed=true;entry.retryAt=performance.now()+5000
+   console.warn('Kars model unavailable',url,error)
+   return null
+  })
  }
  return cache.get(url).promise
 }

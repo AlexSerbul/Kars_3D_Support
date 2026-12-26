@@ -1,3 +1,4 @@
+import {bounded,download} from './transfer.mjs'
 import {roadShader} from './roads.mjs'
 import * as T from './three.module.js'
 
@@ -18,11 +19,10 @@ export function deckIndex(o){
 export function landIndex(t){
  return t.surface==null?0:catalog.land.indexOf(t.surface)
 }
-async function pixels(name,signal){
+async function pixels(name){
  const path='modules/kars-scene-editor/Core/surfaces/'+name+'.png'
- const res=await fetch(globalThis.foundry?.utils?.getRoute?.(path)??path,{signal,mode:'same-origin',redirect:'error'})
- if(!res.ok)throw Error('Missing surface')
- const image=await createImageBitmap(await res.blob(),{colorSpaceConversion:'none',imageOrientation:'flipY'})
+ const blob=await bounded((signal,touch)=>download(path,signal,touch,4194304))
+ const image=await createImageBitmap(blob,{colorSpaceConversion:'none',imageOrientation:'flipY'})
  try{
   if(image.width!==side||image.height!==side)throw Error('Unexpected surface size')
   const canvas=new OffscreenCanvas(side,side),ctx=canvas.getContext('2d')
@@ -39,15 +39,16 @@ function array(data,color){
  return tex
 }
 let dressed
-function pair(name,signal){
+function pair(name){
  if(name==='dressed'&&dressed)return dressed
- const request=Promise.all([pixels(name,signal),pixels(name+'-n',signal)])
- if(name==='dressed')dressed=request
+ const request=Promise.all([pixels(name),pixels(name+'-n')])
+ if(name==='dressed'){dressed=request;request.catch(()=>{dressed=null})}
  return request
 }
 async function load(set,names){
- const signal=AbortSignal.timeout(12000)
- const result=await Promise.allSettled(names.map(name=>pair(name,signal)))
+ const result=await Promise.allSettled(names.map(name=>pair(name)))
+ result.forEach((r,i)=>{if(r.status==='rejected')console.warn('Kars surface unavailable',names[i],r.reason)})
+ if(result.some(r=>r.status==='rejected'))set.retryAt=performance.now()+5000
  if(!result.some(r=>r.status==='fulfilled'))return
  const base=new Uint8Array(names.length*bytes),detail=new Uint8Array(names.length*bytes)
  result.forEach((r,i)=>{
@@ -137,7 +138,7 @@ export function relief(mat,kind,index,changed){
  const family=kind==='plinth'?'deck':kind==='flat'?'land':kind==='gable'||kind==='stack'?'wall':['door','timber','fascia','stepStone','stepWood','beam'].includes(kind)?'join':kind
  const mapped=['stack','door','join','roof','gable','timber','fascia','stepStone','stepWood','beam'].includes(kind)
  let set=sets.get(family)
- if(!set){
+ if(!set||set.retryAt<performance.now()){
   set={base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
   sets.set(family,set)
   load(set,catalog[family]).catch(()=>set.ready.value.fill(0)).finally(()=>{

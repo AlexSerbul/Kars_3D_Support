@@ -1,4 +1,8 @@
-# Kars 3D Support 0.4.40
+# Kars 3D Support 0.4.41
+
+Model and surface downloads now track progress and retry transient network errors.
+
+## 0.4.40
 
 Update 3D Support first, then Scene Editor 0.1.22.
 

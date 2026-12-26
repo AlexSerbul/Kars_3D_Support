@@ -1106,3 +1106,25 @@ import {playElevations} from './rooms.mjs'
  assert.ok(Math.abs(ordered[0]-9.998)<.001&&Math.abs(ordered[3]-9.998)<.001)
  console.log('PASS scaled chimney cut and restore, solid light boundaries and shadow-first lamp order')
 }
+
+{
+ const {bounded,download}=await import('./transfer.mjs')
+ const before=globalThis.fetch
+ try{
+  let count=0
+  globalThis.fetch=async(url,options)=>{
+   assert.equal(options.redirect,'error')
+   assert.equal(options.mode,'same-origin')
+   return ++count===1?new Response(null,{status:503}):new Response('ok')
+  }
+  const read=limit=>bounded((signal,touch)=>download('test',signal,touch,limit))
+  assert.equal(await (await read(2)).text(),'ok')
+  assert.equal(count,2)
+  await assert.rejects(read(1),RangeError)
+  assert.equal(count,3)
+  globalThis.fetch=async()=>{count++;return new Response(null,{status:404})}
+  await assert.rejects(read(2),/404/)
+  assert.equal(count,4)
+ }finally{globalThis.fetch=before}
+ console.log('PASS temporary failure retry, size ceiling and missing asset handling')
+}

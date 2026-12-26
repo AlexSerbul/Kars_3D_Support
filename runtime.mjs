@@ -478,7 +478,7 @@ function uncover(completed=false){
 function recovery(){
  if(!curtain||curtain.element.childElementCount)return
  const note=document.createElement('span')
- note.textContent='Waiting for a protected 3D view.'
+ note.textContent='Still loading the 3D scene. You can keep waiting.'
  curtain.element.append(note)
  for(const [title,url] of [['Reload',location.href],['Return to join',foundry.utils.getRoute('join')]]){
   const a=document.createElement('a');a.textContent=title;a.href=url
