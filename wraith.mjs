@@ -104,6 +104,14 @@ void main(){
 }`
 
 export function attachWraith(parent,id){
+ // Composite the translucent skirt below the moving wisps from every angle.
+ // A conventional depth shadow would draw its full outline even at zero alpha.
+ parent.traverse(o=>{
+  if(o.isMesh&&o.material?.name==='Smoke'&&o.material.transparent){
+   o.castShadow=false
+   o.renderOrder=-1
+  }
+ })
  let n=7121
  for(const c of String(id))n=Math.imul(n^c.charCodeAt(0),16777619)
  const random=()=>((n=Math.imul(n,1664525)+1013904223|0)>>>0)/4294967296

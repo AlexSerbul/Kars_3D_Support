@@ -503,6 +503,17 @@ import {playElevations} from './rooms.mjs'
 {
  const T=await import('./three.module.js')
  const {attachWraith}=await import('./wraith.mjs')
+ const layer=new T.Group()
+ const smoke=new T.Mesh(new T.PlaneGeometry(),new T.MeshStandardMaterial({name:'Smoke',transparent:true,depthWrite:false}))
+ const shell=new T.Mesh(new T.PlaneGeometry(),new T.MeshStandardMaterial({name:'Penumbra'}))
+ smoke.castShadow=shell.castShadow=true
+ layer.add(smoke,shell)
+ const veil=attachWraith(layer,'fade')
+ assert.equal(smoke.castShadow,false)
+ assert.equal(shell.castShadow,true)
+ assert.ok(smoke.renderOrder<veil.fx.renderOrder)
+ veil.dispose()
+ for(const o of [smoke,shell]){o.geometry.dispose();o.material.dispose()}
  const root=new T.Group()
  const a=attachWraith(root,'first'),b=attachWraith(root,'second')
  assert.equal(a.fx.geometry.instanceCount*2,384)
