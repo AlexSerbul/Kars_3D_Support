@@ -140,7 +140,7 @@ In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [late
 | Input | Result |
 | --- | --- |
 | Middle drag, wheel | Orbit, zoom |
-| WASD or right drag, Q/E | Pan, rotate |
+| WASD or right drag, Q/E | Pan, rotate. Hold Shift with WASD for double pan speed. |
 | F, O | Follow the selected token, toggle overhead view |
 | Shift + right-click outside combat, Shift + left-click while planning | Prefer an obscured stair tread over its own linked upper floor |
 | Up / Down | View an adjacent available level without moving tokens |

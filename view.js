@@ -1342,6 +1342,43 @@ export function patchProps(a,removed,added,lightsChanged){
  populationVersion++;selection.changed();invalidate()
  return true
 }
+// Hold one extra material per linked shader across a same-scene GM round trip.
+// No scene nodes are retained. Play still rebuilds permissions and geometry.
+let leases=[]
+export function releasePrograms(){
+ for(const material of leases)material.dispose()
+ leases=[]
+}
+function cachePrograms(){
+ const seen=new Set(),batch=new T.Group()
+ scene.traverseVisible(m=>{
+  if(!m.isMesh||m.isSkinnedMesh||seen.size>=20)return
+  const mat=m.material
+  if(!mat?.isMeshStandardMaterial)return
+  const program=renderer.properties.get(mat).currentProgram
+  if(!program||seen.has(program))return
+  seen.add(program)
+  const copy=mat.clone()
+  copy.onBeforeCompile=mat.onBeforeCompile
+  const key=mat.customProgramCacheKey()
+  copy.customProgramCacheKey=()=>key
+  const mesh=new T.Mesh(m.geometry,copy)
+  if(m.isInstancedMesh){mesh.isInstancedMesh=true;mesh.instanceColor=m.instanceColor}
+  batch.add(mesh)
+ })
+ if(!batch.children.length)return
+ leases=batch.children.map(m=>m.material)
+ renderer.compile(batch,cam,scene)
+ // Drop hooks that close over the old mesh hierarchy.
+ for(const mat of leases)delete mat.onBeforeCompile
+}
+export function holdPrograms(){
+ releasePrograms()
+ try{cachePrograms()}catch(error){
+  releasePrograms()
+  console.warn("KARS could not retain shaders for Play",error)
+ }
+}
 // Prepare timber when the GM chooses the tool, ahead of the first click.
 export function warmRails(){
  if(!draftWalls||sectionMaterials.has('draftRail'))return
@@ -1537,7 +1574,7 @@ export function exploration(source,states){
 export function floor(up){setLimit(up?Infinity:upperY)}
 export function reset(){controls.target.set(...home);cam.position.copy(controls.target).add(new V(...focus));controls.update()}
 // The tabletop cylinder is narrower than its gameplay space. Never use
-// miniature dimensions for navigation, distance, adjacency or melee reach.
+// miniature dimensions for rules distance, adjacency or melee reach.
 import {miniDiameter} from './scene.mjs'
 export {miniDiameter}
 const pawns=new Map(),flights=new Map()
@@ -1763,17 +1800,20 @@ export function project(x,y,z){
   const q=new V(x,y,-z).project(cam)
   return [(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]
 }
-export function pick(e,drop=false){
+export function pick(e,drop=false,only=null){
  const ray=new T.Raycaster()
  ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
- const first=ray.intersectObjects([...pawns.values()].filter(p=>p.visible),true).find(h=>
+ const first=ray.intersectObjects((only?[pawns.get(only)]:[...pawns.values()]).filter(p=>p?.visible),true).find(h=>
   h.object.userData.id&&(!drop||h.object.visible&&h.object.material.visible!==false&&h.object.material.opacity>0))
  if(!first)return
+ // Test the real deck triangles only up to the pawn hit. This includes
+ // foundations and non-walkable slabs but leaves stair cuts open.
+ ray.far=first.distance-.001
+ if(opaqueFog(ray)||surfaces.some(m=>m.userData.slab!=null&&m.visible&&
+    m.parent.visible&&!m.parent.userData.cutaway&&ray.intersectObject(m,false).length))return
  if(drop){
   // Never drop onto the hidden fallback cylinder, through fog, or on
   // another pawn behind a solid wall. The focused body cuts its own hole.
-  ray.far=first.distance-.001
-  if(opaqueFog(ray))return
   if(first.object.userData.id!==observed&&(!clearClick(ray,first)||ray.intersectObjects([...leaves.values()].filter(m=>m.visible&&m.parent.visible&&!m.parent.userData.cutaway),false).length))return
  }
  return first.object.userData.id
@@ -2162,7 +2202,9 @@ function stepCamera(){
  const held=k=>Number(keys.has('Key'+k))
  const direction=new V(held('D')-held('A'),0,held('S')-held('W')).normalize()
  const up=new V(0,1,0)
- direction.applyAxisAngle(up,controls.getAzimuthalAngle()).multiplyScalar(dt*controls.getDistance()*.65)
+ // Poll every frame so Shift can change while a direction stays held.
+ const speed=globalThis.game?.keyboard?.isModifierActive?.('SHIFT')?1.3:.65
+ direction.applyAxisAngle(up,controls.getAzimuthalAngle()).multiplyScalar(dt*controls.getDistance()*speed)
  yawSpeed+=((held('Q')-held('E'))*T.MathUtils.degToRad(100)-yawSpeed)*(1-Math.exp(-18*dt))
  cam.position.sub(controls.target).applyAxisAngle(up,yawSpeed*dt)
  controls.target.add(direction)

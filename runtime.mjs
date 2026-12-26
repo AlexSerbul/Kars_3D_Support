@@ -108,7 +108,20 @@ function restoreMarkers(){
   root.append(btn);restores.set(t,btn)
  }
 }
+let hoverPointer,hoverView
+function clearHover(){
+ hover=null;hoverPointer=hoverView=null
+ v.highlight(null);v.surface.style.cursor='grab';refresh()
+}
 function redraw(){
+ // Floor changes and camera motion can cover a stationary pointer.
+ // Recheck just the hovered miniature when its projection changes.
+ if(hover&&hoverPointer){
+  const p=v.pawns.get(hover.id)
+  const view=p&&[v.floorLimit(),innerWidth,innerHeight,...v.camera.matrixWorld.elements,...p.position.toArray()].join('/')
+  if(!p||view!==hoverView&&v.pick(hoverPointer,false,hover.id)!==hover.id)clearHover()
+  else hoverView=view
+ }
  for(const [t,btn] of restores){
   const p=body(t),[x,y]=v.project(p.x,p.y+p.height*.55,p.z)
   btn.hidden=!game.user.isGM||previewing()||!isGhost(t)||x<0||x>innerWidth||y<0||y>innerHeight
@@ -278,6 +291,7 @@ function viewFloor(direction){
  const i=ys.findLastIndex(y=>y<v.floorLimit())
  const y=ys[direction?i+direction:(i+1)%ys.length]
  if(y==null)return
+ if(hover)clearHover()
  v.follow(null);v.floorAt(y);refresh()
 }
 function focus(){
@@ -385,8 +399,8 @@ async function mount(){
   placementPress=placing()
   down=placementPress?null:e
  },true)
- v.surface.addEventListener('pointermove',e=>{if(!e.buttons){if(area.move(e))return;walk.move(e);const t=pick(e);if(hover!==t){hover=t;refresh()}v.highlight(t?.id);v.surface.style.cursor=t?'pointer':'grab'}})
- v.surface.addEventListener('pointerleave',()=>{hover=null;v.highlight(null);refresh()})
+ v.surface.addEventListener('pointermove',e=>{if(!e.buttons){if(area.move(e))return;walk.move(e);const t=pick(e);hoverPointer=t?{clientX:e.clientX,clientY:e.clientY}:null;if(hover!==t){hoverView=null;hover=t;refresh()}v.highlight(t?.id);v.surface.style.cursor=t?'pointer':'grab'}})
+ v.surface.addEventListener('pointerleave',clearHover)
  v.surface.addEventListener('contextmenu',e=>e.preventDefault())
  v.surface.addEventListener('pointerup',e=>{
   if(placing()||!down||Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)>5)return
@@ -472,7 +486,7 @@ function recovery(){
   curtain.element.append(a)
  }
 }
-function protect(scene){
+function protect(scene,quick=false){
  uncover()
  const element=document.createElement('div')
  element.id='kars-loading'
@@ -487,7 +501,7 @@ function protect(scene){
   },{passive:false})
  }
  document.body.append(element)
- curtain={scene,element,timer:setTimeout(recovery,20000)}
+ curtain={scene,element,quick,timer:setTimeout(recovery,20000)}
 }
 function releaseAfterPaint(){
  if(!curtain||curtain.scene!==canvas.scene)return
@@ -501,11 +515,12 @@ function releaseAfterPaint(){
   if(curtain!==ticket||ticket.fade||epoch!==serial||canvas.scene!==ticket.scene||
      !canvas.ready||!visible||root.hidden||!editing&&!visionReady()||v.surface.getContext('webgl2').isContextLost())return
   if(!editing&&queued)return // queued sync will re-arm on current permissions
+  if(!editing)v.releasePrograms()
   clearTimeout(ticket.timer)
   ticket.element.replaceChildren()
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)
   // The black layer alone animates. A new scene replaces it synchronously.
-  const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:1000,easing:'ease-in-out',fill:'forwards'})
+  const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:ticket.quick?180:1000,easing:'ease-in-out',fill:'forwards'})
   fade.onfinish=()=>{
    if(curtain!==ticket||ticket.fade!==fade)return
    if(epoch===serial&&canvas.scene===ticket.scene&&canvas.ready&&visible&&!root.hidden)uncover(true)
@@ -513,11 +528,11 @@ function releaseAfterPaint(){
   }
  })
 }
-async function start(){if(editing)return
+async function start(fromBuilder=false){if(editing)return
  if(!sceneOK())return
  if(!game.settings.get(recipe.id,'enabled'))return
  const serial=epoch
- if(!visible&&!curtain)protect(canvas.scene)
+ if(!visible&&!curtain)protect(canvas.scene,fromBuilder===true)
  try{
   await (loading??=mount())
   if(serial!==epoch||editing||!sceneOK()||!game.settings.get(recipe.id,'enabled'))return
@@ -559,7 +574,8 @@ async function start(){if(editing)return
   v.invalidate()
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
 }
-function stop(keepShield=false){
+function stop(keepShield=false,returning=false){
+ if(!returning&&(!keepShield||editing))v?.releasePrograms()
  placementGhost?.clear()
  lightButtons?.clear()
  for(const btn of restores.values())btn.remove()
@@ -640,8 +656,10 @@ Hooks.once('init',()=>{
   game.keybindings.register(id,'camera'+key,{
    name:({KeyF:'Follow token',KeyO:'Tactical view',KeyQ:'Rotate left',KeyE:'Rotate right',KeyA:'Pan left',KeyW:'Pan forward',KeyS:'Pan backward',KeyD:'Pan right'})[key],
    editable:[{key}],precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
-   onDown:()=>{if(curtain||!visible)return false;if(key==='KeyF')focus();else if(key==='KeyO')v.tactical();else v.key(key,true);return true},
-   onUp:()=>{v?.key(key,false);return visible}
+   // Match core movement on held keys and Shift, including while the scene loads.
+   ...(['KeyW','KeyA','KeyS','KeyD'].includes(key)?{repeat:true,reservedModifiers:['Shift']}:{}),
+   onDown:()=>{if(curtain)return true;if(!visible)return false;if(key==='KeyF')focus();else if(key==='KeyO')v.tactical();else v.key(key,true);return true},
+   onUp:()=>{v?.key(key,false);return visible||!!curtain}
   })
  }
  const bind=(name,key,action)=>game.keybindings.register(id,key,{
@@ -780,6 +798,7 @@ const authoring={
   await (loading??=mount())
   if(canvas.scene!==scene||epoch!==serial||!canvas.ready)return false
   const retain=visible&&loaded?.startsWith(scene.id+':')
+  if(retain)v.holdPrograms()
   protect(canvas.scene)
   const ready=new Promise(resolve=>{curtain.resolve=resolve})
   stop(true);editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
@@ -848,7 +867,7 @@ const authoring={
  surface:e=>editing?v.authorSurface(e):null,
  focus:p=>v.focusAt(p),plane:(e,y)=>v.plane(e,y),pick:(e,options)=>v.walkPoint(e,0,options),
  project:p=>v.project(p.x,p.y,p.z),overlay:fn=>v.onOverlay(fn),
- close:async()=>{if(editing){const id=canvas.scene?.id;v.roof(true,false);stop();loaded=id+':draft';await start()}}
+ close:async()=>{if(editing){const id=canvas.scene?.id;v.roof(true,false);stop(false,true);loaded=id+':draft';await start(true)}}
 }
 
 function signal(kind,details={}){
