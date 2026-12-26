@@ -1,4 +1,6 @@
-# Kars 3D Support 0.4.36
+# Kars 3D Support 0.4.37
+
+Scene Builder now updates only the affected props when moving, deleting or undoing ordinary furniture edits. Meadow grass returns where objects move away and stays hidden under overlapping furniture. Changes to light sources, rails and structures still use a full rebuild. Works with Scene Editor 0.1.20.
 
 Pair with Scene Editor 0.1.20. Build reuses prop previews and unchanged scenery. Surface picking skips distant terrain. Seats allow movement, floor decorations lie flat, and sheltered fires cast stronger light in daylight. Floor controls now stay in 3D. Publishing preserves existing Foundry levels. No token or furniture scaling changes.
 
