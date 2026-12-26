@@ -55,8 +55,12 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
    for(const item of list)if(!ids.has(item.a.fixture.id))list[keep++]=item
    list.length=keep
   }
-  for(const a of entries)if(!a.ghost&&ids.has(a.fixture.id))discard(a)
-  dirty()
+  let changed=false
+  for(const a of entries)if(!a.ghost&&ids.has(a.fixture.id)){
+   if(a.fixture.asset!=='Light')changed=true
+   discard(a)
+  }
+  if(changed)dirty()
  }
  function clear(ghost){
   if(!ghost)moving.clear()

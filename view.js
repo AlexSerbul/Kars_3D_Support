@@ -238,7 +238,7 @@ let shadowStamp=-Infinity
 function dirtyShadows(animated=false,pawn=animated){
  const now=performance.now()
  if(animated&&moving&&now-shadowStamp<100)return
- if(!pawn)for(const lamp of lamps.children)if(lamp.castShadow)lamp.shadow.needsUpdate=true
+ if(!pawn)for(const lamp of lamps.children)if(lamp.castShadow&&!lamp.userData.idle)lamp.shadow.needsUpdate=true
  cachedSun.mark(pawn);shadowStamp=now;renderer.shadowMap.needsUpdate=true
 }
 let sun=new T.DirectionalLight(0xffdfad,2.25);sun.castShadow=renderer.shadowMap.enabled
@@ -1115,7 +1115,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
 }
 // Wall fixtures use the saved mount origin. Cutaways hide the fitting but
 // retain its illumination in the same manner as architectural shadows.
-import {pool} from './light-pool.mjs'
+import {pool,lampCapacity,draftCasters} from './light-pool.mjs'
 const lamps=new T.Group(),emitters=[]
 const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)
 let ghostBuilding=false
@@ -1163,10 +1163,17 @@ function lightFrame(now){
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
  fireFrame=(props.frame(now)||wraithsActive)&&!document.querySelector('#kars3d')?.hidden
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
- for(const lamp of lamps.children)lamp.intensity=0
+ let plain=0
+ for(const lamp of lamps.children){
+  lamp.intensity=0
+  // The two casters sort first when shadows are enabled. Mark the
+  // unused tail so empty Build slots cost no additional shading.
+  if(draftWalls&&!lamp.userData.flame)lamp.distance=sun.castShadow?-1:0
+ }
  for(const [i,slot] of lighting.slots.entries()){
-  const source=slot.source, lamp=source?.fixedLamp??lamps.children[i]
+  const source=slot.source
   if(!source)continue
+  const lamp=source.fixedLamp??lamps.children[draftWalls?plain++:i]
   lamp.position.copy(source.position);lamp.color.copy(source.color)
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
   if(source.blaze){
@@ -1174,6 +1181,29 @@ function lightFrame(now){
    if(lamp.castShadow&&lamp.userData.range!==lamp.distance){lamp.userData.range=lamp.distance;cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true}
   }
  }
+}
+function shadowLamp(l){
+ l.userData.flame=true;l.castShadow=sun.castShadow;l.shadow.autoUpdate=false;l.shadow.needsUpdate=true;l.shadow.mapSize.set(256,256);l.shadow.camera.near=.18
+ l.shadow.bias=-.003;l.shadow.normalBias=.12;l.shadow.radius=8;l.shadow.intensity=1
+}
+function playLighting(){
+ lighting=pool(emitters)
+ let shadowsLeft=2
+ for(const slot of lighting.slots){
+  const l=new T.PointLight(0,0,0,2)
+  const fixed=emitters.length===lighting.slots.length?emitters[lamps.children.length]:null
+  if(fixed){fixed.fixedLamp=l;l.position.copy(fixed.position);l.distance=fixed.distance}
+  if(fixed?.blaze&&shadowsLeft>0){
+   shadowsLeft--
+   shadowLamp(l)
+  }
+  lamps.add(l)
+ }
+}
+function draftLighting(){
+ lighting=pool(emitters)
+ // Deleting a plain light can bring the source count back under the cap.
+ if(draftCasters(emitters,lamps.children.slice(lampCapacity)))dirtyShadows()
 }
 scene.add(lamps)
 function prop(f,map){
@@ -1281,11 +1311,12 @@ function assemble(a,qa){
  }
  assembleFixtures(a,a.fixtures)
 }
-export function patchProps(a,removed,added){
+export function patchProps(a,removed,added,lightsChanged){
  if(!draftWalls)return false
  ghost(null)
  if(removed.length){
   const ids=new Set(removed.map(f=>f.id))
+  if(lightsChanged)for(let i=emitters.length-1;i>=0;i--)if(ids.has(emitters[i].fixture))emitters.splice(i,1)
   props.remove(ids)
   for(const id of ids)pinned.delete(id)
  }
@@ -1294,7 +1325,15 @@ export function patchProps(a,removed,added){
   const ids=new Set(added.map(f=>f.id))
   for(const [id,key] of a.buildHierarchy.pins)if(ids.has(id)&&Number.isFinite(floors.get(key)))pinned.set(id,floors.get(key))
  }
+ const offset=emitters.length
  assembleFixtures(a,added)
+ if(lightsChanged){
+  fireShelter(emitters.slice(offset),[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
+  const order=new Map(a.fixtures.map((f,i)=>[f.id,i]))
+  emitters.sort((x,y)=>order.get(x.fixture)-order.get(y.fixture))
+  draftLighting()
+  if(added.some(f=>f.asset!=='Light'))dirtyShadows()
+ }
  for(const g of levels)for(const child of g.children)if(child.userData.meadow)child.patchProps?.(removed,added)
  populationVersion++;selection.changed();invalidate()
  return true
@@ -1437,19 +1476,16 @@ export function build(a,qa,retainCamera=false){
  if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
  }
  assemble(a,qa)
- lighting=pool(emitters)
- let shadowsLeft=2
- for(const slot of lighting.slots){
-  const l=new T.PointLight(0,0,0,2)
-  const fixed=emitters.length===lighting.slots.length?emitters[lamps.children.length]:null
-  if(fixed){fixed.fixedLamp=l;l.position.copy(fixed.position);l.distance=fixed.distance}
-  if(fixed?.blaze&&shadowsLeft>0){
-   shadowsLeft--
-   l.userData.flame=true;l.castShadow=sun.castShadow;l.shadow.autoUpdate=false;l.shadow.needsUpdate=true;l.shadow.mapSize.set(256,256);l.shadow.camera.near=.18
-   l.shadow.bias=-.003;l.shadow.normalBias=.12;l.shadow.radius=8;l.shadow.intensity=1
+ if(draftWalls){
+  // Keep the shader layout stable across placements. Reserve two separate
+  // shadow casters so ordinary lights never inherit a hearth shadow.
+  for(let i=0;i<lampCapacity+2;i++){
+   const l=new T.PointLight(0,0,0,2)
+   if(i>=lampCapacity)shadowLamp(l)
+   lamps.add(l)
   }
-  lamps.add(l)
- }
+  draftLighting()
+ }else playLighting()
  roofParts(a.objects)
  fireShelter(emitters,[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
  roof(true)

@@ -1029,3 +1029,20 @@ import {playElevations} from './rooms.mjs'
  mesh.geometry.dispose();mesh.material.dispose()
  console.log('PASS incremental overlapping grass exclusions match Play after move, remove and restore')
 }
+
+{
+ const {draftCasters,lampCapacity}=await import('./light-pool.mjs')
+ const lamps=Array.from({length:2},()=>({userData:{},shadow:{needsUpdate:true}}))
+ const sources=Array.from({length:lampCapacity},(_,i)=>({blaze:i>0}))
+ draftCasters([],lamps)
+ assert.ok(lamps.every(l=>l.userData.idle&&!l.shadow.needsUpdate))
+ assert.ok(draftCasters(sources,lamps))
+ assert.deepEqual(sources.slice(0,4).map(s=>s.fixedLamp),[null,...lamps,null])
+ assert.equal(draftCasters(sources,lamps),false)
+ draftCasters([...sources,{}],lamps)
+ assert.ok(sources.every(s=>!s.fixedLamp))
+ assert.ok(draftCasters(sources,lamps))
+ assert.equal(sources[1].fixedLamp,lamps[0])
+ assert.equal(sources[2].fixedLamp,lamps[1])
+ console.log('PASS draft shadow slots recover after deleting an over-cap light')
+}

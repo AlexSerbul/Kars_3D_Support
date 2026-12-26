@@ -68,6 +68,7 @@ export function fireCurve(){
  #if NUM_POINT_LIGHTS > NUM_POINT_LIGHT_SHADOWS
  for(int karsIndex=NUM_POINT_LIGHT_SHADOWS;karsIndex<NUM_POINT_LIGHTS;++karsIndex){
   pointLight=pointLights[karsIndex];
+  if(pointLight.distance<0.)break; // End of the packed Build lights.
   ${shade(plain)}
  }
  #endif

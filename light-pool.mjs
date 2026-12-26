@@ -1,6 +1,7 @@
 // Stable GPU slots. A hidden source is cut immediately. A visible source
 // yielding its place to a closer one dims before that slot is reassigned.
-export function pool(sources,capacity=18){
+export const lampCapacity=18
+export function pool(sources,capacity=lampCapacity){
  const slots=Array.from({length:Math.min(capacity,sources.length)},()=>({source:null,gain:0}))
  let last
  function tick(now,focus,eligible){
@@ -34,4 +35,19 @@ export function pool(sources,capacity=18){
   return slots.some(s=>s.source&&s.gain<1)||next.size>0
  }
  return {slots,tick}
+}
+// Build holds a stable set of lights, including two dedicated shadow
+// slots. Match Play's first two blazes only while all sources fit.
+export function draftCasters(sources,casters){
+ let count=0,refresh=false
+ for(const source of sources){
+  const fixed=sources.length<=lampCapacity&&source.blaze&&count<casters.length
+  source.fixedLamp=fixed?casters[count++]:null
+  if(fixed&&source.fixedLamp.userData.idle)refresh=true
+ }
+ for(const [i,lamp] of casters.entries()){
+  lamp.userData.idle=i>=count
+  if(lamp.userData.idle)lamp.shadow.needsUpdate=false
+ }
+ return refresh
 }

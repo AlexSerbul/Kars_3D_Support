@@ -804,7 +804,7 @@ const authoring={
   const fixtures=new Map(data.fixtures.map(f=>[f.id,JSON.stringify(f)]))
   const pins=data.buildHierarchy?.pins??[],doors=JSON.stringify(data.doors)
   const pinKey=JSON.stringify(pins)
-  let fast=false
+  let fast=false,lightsChanged=false
   if(retain&&key===priorDraft?.key&&priorDraft.unique&&fixtures.size===data.fixtures.length){
    const changed=walls.filter((o,i)=>signatures[i]!==priorDraft.signatures[i])
    const added=data.fixtures.filter(f=>priorDraft.fixtures.get(f.id)!==fixtures.get(f.id))
@@ -814,20 +814,23 @@ const authoring={
    else if(!changed.length&&doors===priorDraft.doors){
     const touched=[...removed,...added],ids=new Set(touched.map(f=>f.id))
     const unchanged=key=>JSON.stringify(JSON.parse(key).filter(([id])=>!ids.has(id)))
-    if(touched.length&&touched.every(f=>f.id&&f.mount&&!f.rail&&!fixtureLights(f).length)&&
-       (pinKey===priorDraft.pinKey||unchanged(pinKey)===unchanged(priorDraft.pinKey)))
-     fast=v.patchProps(data,removed,added)
+    if(touched.length&&touched.every(f=>f.id&&f.mount&&!f.rail)&&
+       (pinKey===priorDraft.pinKey||unchanged(pinKey)===unchanged(priorDraft.pinKey))){
+     lightsChanged=touched.some(f=>fixtureLights(f).length)
+     fast=v.patchProps(data,removed,added,lightsChanged)
+    }
    }
   }
   priorDraft={key,signatures,fixtures,unique:fixtures.size===data.fixtures.length,pinKey,doors}
   map=data
-  if(fast)return
-  v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
+  if(fast&&!lightsChanged)return
+  if(!fast)v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
   if(map.linkedLights===true){
    const docs=propLights(canvas.scene)
-   for(const source of v.lightPoints())if(!docs.has(source.key))docs.set(source.key,{config:{dim:source.range}})
+   for(const source of v.lightPoints())if(!docs.has(source.key))docs.set(source.key,{config:{dim:source.range,bright:source.bright}})
    v.nativeLights(docs)
   }
+  if(fast)return
   v.doors(map.doors.map(d=>({...d,tip:d.open?d.swung:d.closed})))
   v.invalidate()
  },
