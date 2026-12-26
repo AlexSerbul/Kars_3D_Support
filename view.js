@@ -1479,7 +1479,6 @@ function animateFlights(now){
 // Retain the public helpers for integrations. Selection and targeting use their own cues.
 export function teamColor(){return '#e6dfc8'}
 export function teamBases(){}
-function colorBase(pawn){pawn.children[1].material.color.set('#8d7756')}
 const reveals=new Map()
 function revealPawns(now){
  for(const [pawn,start] of reveals){
@@ -1559,7 +1558,6 @@ export function sync(list,selected){
    p.userData.id=id
    p.userData.team=t.team
    p.children[2].material.color.set(teamColor(t.team))
-   colorBase(p)
  }
  if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready){
    if(p.userData.ready)motion()

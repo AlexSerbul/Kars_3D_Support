@@ -1,3 +1,4 @@
+import {installBaseShape} from './base-choice.mjs'
 import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
 import {lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
 import {installFacing,savedHeading,saveAttack} from './facing.mjs'
@@ -646,6 +647,7 @@ Hooks.on('getSceneControlButtons',controls=>{
 Hooks.once('init',()=>{
  game.modules.get(recipe.id).api={version:1,registerRules}
  const id=recipe.id
+ installBaseShape(id,refresh)
  for(const [key,name,value,range] of [
   ['aa','3D antialiasing (reload)',true],['shadows','3D shadows',true],
   ['fogSoftness','3D fog softness (ft)',2.5,{min:0,max:5,step:.5}],

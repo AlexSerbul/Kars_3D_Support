@@ -1,4 +1,8 @@
-# Kars 3D Support 0.4.31
+# Kars 3D Support 0.4.33
+
+## Miniature bases
+
+In Configure Settings, choose **3D token base** under Kars 3D Support. Round is the default. Hexagonal and Square use the same slate, iron and brass finish. Changes apply to the whole world. In 3D Play, open a token or prototype's Appearance tab and choose **Base shape** to override the world setting or select **World default** to follow it again. Existing explicit choices are preserved. Show token base still controls visibility independently of shape and model scale.
 
 ## Architectural finishes and color
 

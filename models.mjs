@@ -1,5 +1,7 @@
+import {shapeOptions} from './base-choice.mjs'
 import * as T from './three.module.js'
 import {resolveAsset,id,defaultMini,miniaturePath} from './scene.mjs'
+import {applyTokenBase} from './token-base.mjs'
 import {attachWraith} from './wraith.mjs'
 const cache=new Map(),active=new WeakMap()
 const clamp=(x,lo,hi,def)=>Number.isFinite(x)?Math.min(hi,Math.max(lo,x)):def
@@ -122,11 +124,10 @@ export function release(pawn){
  active.delete(pawn)
  pawn.children[2].visible=true
 }
-const bases={round:new T.CylinderGeometry(.5,.5,1,40),square:new T.BoxGeometry(1,1,1),hex:new T.CylinderGeometry(.5,.5,1,6)}
 export function dress(pawn,t,refresh){
- const cfg=t.model??{},url=t.team===3?null:file(miniaturePath(cfg.asset)),base=Object.hasOwn(bases,cfg.base)?cfg.base:'round'
+ const cfg=t.model??{},url=t.team===3?null:file(miniaturePath(cfg.asset))
  const show=cfg.showBase!==false
- for(const m of pawn.children.slice(0,2)){m.geometry=bases[base];m.visible=show}
+ applyTokenBase(pawn,t)
  pawn.children[2].position.y=t.height*(show?.55:.45)
  const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.offsetX,cfg.offsetY,cfg.offsetZ,cfg.yaw,t.rotation,t.pose==='prone',t.ghost])
  if(active.get(pawn)?.signature===signature)return
@@ -189,9 +190,9 @@ export function dress(pawn,t,refresh){
 export async function configure(t){
  if(!t||!game.user.isGM)return ui.notifications.warn('Select one miniature as GM.')
  const cfg=t.document.getFlag(id,'miniature')??{}
- const content='<label>GLB path or registered key <input name="asset"></label><label>Scale <input type="number" min=".1" max="4" step=".01" name="scale"></label><label>Facing offset <input name="yaw" type="number" min="-360" max="360"></label><label>Base <select name="base"><option>round</option><option>square</option><option>hex</option></select></label>'
+ const content='<label>GLB path or registered key <input name="asset"></label><label>Scale <input type="number" min=".1" max="4" step=".01" name="scale"></label><label>Facing offset <input name="yaw" type="number" min="-360" max="360"></label><label>Base <select name="base">'+shapeOptions+'</select></label>'
  const result=await foundry.applications.api.DialogV2.prompt({window:{title:'3D miniature'},content,
- render:(event,dialog)=>{for(const [k,v] of Object.entries({asset:'',scale:1,yaw:0,base:'round',...cfg})){
+ render:(event,dialog)=>{for(const [k,v] of Object.entries({asset:'',scale:1,yaw:0,base:'world',...cfg})){
   const el=dialog.element.querySelectorAll('input,select')
   for(const field of el)if(field.name===k)field.value=v
  }},

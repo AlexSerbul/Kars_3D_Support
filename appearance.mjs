@@ -1,3 +1,4 @@
+import {shapes,shapeOptions} from './base-choice.mjs'
 import {modelFolder} from './wildcard.mjs'
 import {id,miniaturePath,resolveAsset} from './scene.mjs'
 
@@ -58,7 +59,13 @@ export function installAppearance(playing){
   const base=document.createElement('div');base.className='form-group'
   base.innerHTML='<label>Show token base</label><div class="form-fields"><input type="checkbox" aria-label="Show token base"></div>'
   const check=base.querySelector('input');check.name=prefix+'showBase';check.checked=flags.showBase!==false
-  panel.append(base)
+  const shape=document.createElement('div')
+  shape.className='form-group'
+  shape.innerHTML='<label>Base shape</label><div class="form-fields"><select aria-label="Base shape">'+shapeOptions+'</select></div>'
+  const select=shape.querySelector('select')
+  select.name=prefix+'base'
+  select.value=Object.hasOwn(shapes,flags.base)?flags.base:'world'
+  panel.append(base,shape)
   const fields=[]
   for(const [key,label,value,min,max] of [
    ['scale','Model scale (×)',1,.1,4],

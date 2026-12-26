@@ -812,3 +812,26 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS GM ghost and restore, sight, targeting, prior hidden, linked sibling and stale writes')
 }
+
+{
+ const {installBaseShape,baseShape}=await import('./base-choice.mjs')
+ const originalGame=globalThis.game,originalHooks=globalThis.Hooks
+ let descriptor,ready,count=0
+ try{
+  globalThis.Hooks={once:(event,f)=>{assert.equal(event,'ready');ready=f}}
+  globalThis.game={settings:{register:(id,key,o)=>{assert.equal(key,'tokenBase');descriptor=o},get:()=> 'hex'}}
+  installBaseShape('kars-3d-support',()=>count++)
+  assert.equal(descriptor.scope,'world')
+  assert.equal(descriptor.default,'round')
+  ready()
+  assert.equal(baseShape(),'hex')
+  assert.equal(baseShape('world'),'hex')
+  descriptor.onChange('square')
+  assert.equal(baseShape(),'square')
+  assert.equal(baseShape('round'),'round')
+  assert.equal(baseShape('unknown'),'square')
+  descriptor.onChange('round')
+  assert.equal(count,2)
+  console.log('PASS world token base, ready, live change, override and fallback')
+ }finally{globalThis.game=originalGame;globalThis.Hooks=originalHooks}
+}

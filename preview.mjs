@@ -1,4 +1,6 @@
+import {baseShape} from './base-choice.mjs'
 import * as T from './three.module.js'
+import {applyTokenBase} from './token-base.mjs'
 import {dress,release} from './models.mjs'
 import {clone} from './SkeletonUtils.js'
 
@@ -6,6 +8,7 @@ import {clone} from './SkeletonUtils.js'
 // hierarchy is private. Keep the transparent shader linked between gestures.
 const materials=new WeakMap()
 const trim=new T.MeshStandardMaterial({color:0xf4bf69,transparent:true,opacity:.36,depthWrite:false})
+const bevel=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.36,depthWrite:false})
 const ink=new T.MeshBasicMaterial({color:0x63ffeb,side:T.DoubleSide,depthWrite:false})
 const figure=p=>p?.children.find(c=>c.userData.figure)
 function translucent(source){
@@ -26,10 +29,12 @@ function translucent(source){
 export function preparePreviews(renderer,scene,camera,pawns){
  if(!globalThis.game?.user?.isGM)return
  const batch=new T.Group()
+ let baseGeometry
  for(const pawn of pawns.values()){
   if(pawn.userData.team===3)continue
   const group=figure(pawn)
   if(!group)continue
+  baseGeometry??=pawn.children[0].geometry
   group.traverse(m=>{
    if(!m.isMesh||m.userData.wraith||materials.has(m.material))return
    const sample=new T.Mesh(m.geometry,translucent(m.material))
@@ -39,7 +44,7 @@ export function preparePreviews(renderer,scene,camera,pawns){
  }
  if(batch.children.length){
   const geometry=batch.children[0].geometry
-  batch.add(new T.Mesh(geometry,ink),new T.Mesh(geometry,trim))
+  batch.add(new T.Mesh(baseGeometry,bevel),new T.Mesh(geometry,ink),new T.Mesh(geometry,trim))
   renderer.compile(batch,camera,scene)
  }
 }
@@ -76,7 +81,7 @@ export function miniaturePreview(v){
    clear();return false
   }
   const h=t.height*(t.small?2/3:1),d=v.miniDiameter(t)
-  const next=JSON.stringify([t.id,h,d,t.model,t.pose,t.rotation])
+  const next=JSON.stringify([t.id,h,d,baseShape(t.model?.base),t.model,t.pose,t.rotation])
   const live=t.id&&v.pawns.get(t.id)
   if(live&&(!live.visible||live.userData.team===3)){clear();return false}
   const ready=live?figure(live):undefined
@@ -98,6 +103,7 @@ export function miniaturePreview(v){
    heading.scale.setScalar(d);heading.position.y=.08
    pawn.add(heading)
    if(source){
+    applyTokenBase(pawn,{...t,height:h})
     for(let i=0;i<3;i++){
      const m=pawn.children[i]
      m.geometry=live.children[i].geometry
