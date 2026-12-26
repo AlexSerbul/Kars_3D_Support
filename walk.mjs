@@ -1,3 +1,4 @@
+import {terrainHeight} from './terrain.mjs'
 import {movementBody} from './scene.mjs'
 import {isGhost} from './ghost.mjs'
 import {activeEncounter} from './melee.mjs'
@@ -17,12 +18,23 @@ import {pathLength} from './spatial.mjs'
 import {concealed} from './rooms.mjs'
 import {snapshot,publish,id} from './scene.mjs'
 
+// Exploration only. Combat and hidden-contact checks retain solid bases.
+export function alliedTravel(t,o,encounter){
+ return !encounter&&(o.document.disposition===1&&t.document.disposition===1||
+  !!o.actor?.hasPlayerOwner&&!!t.actor?.hasPlayerOwner&&o.document.disposition!==-1&&t.document.disposition!==-1)
+}
 export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,levelAt,refresh}){
  const ink=overlay(root,v)
  const leaders=ink.line('leader',false)
  const marks=new T.Group()
  v.space.add(marks)
  const footprintOf=t=>movementBody(body(t),t,game.system.id)
+ function obstacles(t){
+  const combat=activeEncounter()
+  return canvas.tokens.placeables.filter(o=>o!==t&&allowed(o)).map(o=>({
+   ...footprintOf(o),passThrough:alliedTravel(t,o,combat)
+  }))
+ }
  const lineMat=routeMaterial()
  const ghost=new T.Mesh(new T.CylinderGeometry(.5,.5,1,32),new T.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.52,depthWrite:false}))
  ghost.visible=false;v.space.add(ghost)
@@ -199,13 +211,29 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  const routes=scheduler(()=>{
   if(mode&&event&&!busy&&!root.hidden)move(event)
  })
+ function nativePoint(t,dest){
+  const transform=basis(),q=transform.toBoard(dest)
+  const center=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
+  return transform.fromBoard(Math.round(q.x-center.x)+center.x,Math.round(q.y-center.y)+center.y,dest.y)
+ }
+ function groundTarget(t,e){
+  const dest=v.walkPoint(e,0)
+  // Ray hits are sub-pixel. Resolve the final native pixel before costing
+  // the route so a stop on a grade starts the next move on the same mesh.
+  if(dest&&map.terrain?.samples&&Math.abs(dest.y-(terrainHeight(map.terrain,dest)??Infinity))<.001){
+   const p=nativePoint(t,dest)
+   p.y=terrainHeight(map.terrain,p)
+   if(p.y!=null&&known(p))return p
+  }
+  return dest
+ }
  function preview(e,kind,hover=false){
   const t=selected()
   if(!t?.isOwner||busy)return
   if(mode&&activeEncounter()!==encounter){cancel();return}
   const unit=footprintOf(t)
   const from=legs.at(-1)?.path.at(-1)??unit
-  let dest=kind==='fly'?v.plane(e,altitude??from.y):v.walkPoint(e,0)
+  let dest=kind==='fly'?v.plane(e,altitude??from.y):groundTarget(t,e)
   if(kind==='fly'&&dest){
    // Use the same pixel center as the committed native waypoint. A tiny
    // projection offset can otherwise charge another foot or turn a vertical
@@ -216,11 +244,9 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     const delta=dest[axis]-from[axis]
     if(Math.abs(delta-Math.round(delta))<=.1)dest[axis]=from[axis]+Math.round(delta)
    }
-   const transform=basis(),q=transform.toBoard(dest)
-   const center=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
-   dest=transform.fromBoard(Math.round(q.x-center.x)+center.x,Math.round(q.y-center.y)+center.y,dest.y)
+   dest=nativePoint(t,dest)
   }
-  const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(footprintOf)
+  const others=obstacles(t)
   const speed=rules?.speed(t,'land')??0
   const route=[from,dest,unit.radius,unit.height,others,kind,lockedGroups(map)]
   const key=JSON.stringify(route)
@@ -297,14 +323,14 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(end)circle(end,footprintOf(t))
  }
  function pathTo(t,end){
-  const p=footprintOf(t),others=canvas.tokens.placeables.filter(o=>o!==t&&allowed(o)).map(footprintOf)
+  const p=footprintOf(t),others=obstacles(t)
   const path=geo.plan(p,end,p.radius,p.height,others,'walk',lockedGroups(map))
   return path?.length>1?path:null
  }
  function redirect(job,end,required=false,arrive=null){
   if(!runnable(job))return false
   if(end&&!pathTo(job.token,end)){
-   const t=job.token,other=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(footprintOf)
+   const t=job.token,other=obstacles(t)
    const fit=!required&&nearby(geo,footprintOf(t),end,other,lockedGroups(map),known,levelAt)
    if(fit)return redirect(job,fit.at(-1))
    if(!required){ui.notifications.info('No reachable destination.');return false}
@@ -817,7 +843,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(busy){
    if(journey&&!t&&(e.button===0||e.button===2)&&(v.pickDoor(e)??v.pickFrame?.(e)))return true
    if(journey&&e.button===2&&!t&&!activeEncounter()&&!transferring){
-    const end=v.walkPoint(e,0)
+    const end=groundTarget(journey.token,e)
     if(end)redirect(journey,end)
     else ui.notifications.info('No reachable destination.')
    }

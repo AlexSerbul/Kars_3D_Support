@@ -35,7 +35,7 @@ function coverage(part){
 export function woodland({scene,dirty,apply,invalidate,visible}){
  const cells=new Map()
  let lastEye=null
- function add(spec,f,level){
+ function add(spec,f,level,zone=0){
   const {center:p,scale,heading}=f.mount
   const key=[spec.id,level].join('|')
   let cell=cells.get(key)
@@ -51,7 +51,12 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     model.scene.updateMatrixWorld(true)
     model.scene.traverse(src=>{
      if(!src.isMesh)return
-     const part=new T.InstancedMesh(src.geometry,src.material.clone(),rows.length)
+     // Draw order changes with the frustum. Keep instance IDs in lockstep
+     // with the matrices, without mutating the shared GLB template.
+     const groups=Float32Array.from(rows,r=>r.zone)
+     const geometry=src.geometry.clone()
+     geometry.setAttribute('karsGroup',new T.InstancedBufferAttribute(groups.slice(),1))
+     const part=new T.InstancedMesh(geometry,src.material.clone(),rows.length)
      part.name=spec.label+'/'+src.material.name
      part.castShadow=part.receiveShadow=true
      for(let i=0;i<rows.length;i++)part.setMatrixAt(i,new T.Matrix4().multiplyMatrices(rows[i].matrix,src.matrixWorld))
@@ -89,7 +94,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
       part.getMatrixAt(i,matrix)
       return box.clone().applyMatrix4(matrix).expandByScalar(.015)
      })
-     part.userData.clip={bounds,base:part.instanceMatrix.array.slice(),mask:new Int8Array(rows.length).fill(-1),
+     part.userData.clip={bounds,groups,base:part.instanceMatrix.array.slice(),mask:new Int8Array(rows.length).fill(-1),
       upper:cell.upper.includes(part),leader:upper&&src.material.name==='leader',draw:rows.length}
      // Always include off-camera casters. They occupy the tail of the same buffer.
      part.onBeforeShadow=()=>{part.count=rows.length}
@@ -104,7 +109,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   }
   const matrix=new T.Matrix4().makeRotationY(heading).scale(new T.Vector3().setScalar(scale/.3048))
   matrix.setPosition(p.x,p.y,-p.z)
-  cell.rows.push({matrix,limit:crownLine(spec.tree,scale,p.y)})
+  cell.rows.push({matrix,zone,limit:crownLine(spec.tree,scale,p.y)})
  }
  function frame(eye){
   let changed=false
@@ -158,9 +163,43 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     const out=part.instanceMatrix.array
     for(let i=0;i<n;i++){
      let start=(a.mask[i]?front++:back++)*16
+     part.geometry.attributes.karsGroup.array[start/16]=a.groups[i]
      for(let j=0;j<16;j++)out[start+j]=a.base[16*i+j]
     }
+    part.geometry.attributes.karsGroup.needsUpdate=true
     part.instanceMatrix.needsUpdate=true
+   }
+  }
+ }
+ // The reveal pass runs before the main view culls instances. Compact only
+ // boxes touching the miniature's crop, using original (unsorted by camera)
+ // matrices. Never draw the whole forest again or include a depth twin.
+ function* occluders(frustum){
+  for(const c of cells.values())if(c.show)for(const m of c.parts){
+   if(!m.visible)continue
+   const a=m.userData.clip
+   let count=0
+   for(let i=0,n=a.upper?c.count:a.bounds.length;i<n;i++){
+    if(!a.groups[i]||!frustum.intersectsBox(a.bounds[i]))continue
+    if(!a.proxy){
+     const g=new T.BufferGeometry()
+     g.setAttribute('position',m.geometry.attributes.position)
+     g.setIndex(m.geometry.index)
+     g.setAttribute('karsGroup',new T.InstancedBufferAttribute(new Float32Array(a.groups.length),1))
+     a.proxy=new T.InstancedMesh(g,m.material,a.groups.length)
+     a.proxy.frustumCulled=false
+     a.proxy.matrixAutoUpdate=false
+    }
+    // Negative IDs identify arbitrary GLB extents to the atlas shader.
+    a.proxy.geometry.attributes.karsGroup.array[count]=-a.groups[i]
+    for(let j=0;j<16;j++)a.proxy.instanceMatrix.array[16*count+j]=a.base[16*i+j]
+    count++
+   }
+   if(count){
+    a.proxy.count=count
+    a.proxy.geometry.attributes.karsGroup.needsUpdate=true
+    a.proxy.instanceMatrix.needsUpdate=true
+    yield a.proxy
    }
   }
  }
@@ -168,7 +207,9 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   for(const c of cells.values())for(const m of c.parts){
    const depth=m.userData.preDepth
    if(depth){depth.removeFromParent();depth.dispose();depth.material.dispose()}
-   m.removeFromParent();m.dispose();m.material.dispose()
+   const proxy=m.userData.clip.proxy
+   if(proxy){proxy.geometry.dispose();proxy.dispose()}
+   m.removeFromParent();m.dispose();m.material.dispose();m.geometry.dispose()
   }
   cells.clear();lastEye=null
  }
@@ -185,5 +226,5 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   for(const c of cells.values())if(c.pending)return false
   return true
  }
- return {add,clear,frame,stats,ready}
+ return {add,clear,frame,stats,ready,occluders}
 }

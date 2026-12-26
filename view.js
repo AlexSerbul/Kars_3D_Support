@@ -17,7 +17,7 @@ import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {ceilingLids} from './navigation.mjs'
 import {meadowMesh} from './meadow.mjs'
-import {cliff,profileHeight} from './terrain.mjs'
+import {cliff,profileHeight,terrainHeight} from './terrain.mjs'
 import {makeRoof,roofSeams} from './roofs.js'
 import {railRuns} from './rails.js'
 import * as T from './three.module.js'
@@ -89,7 +89,7 @@ function easeDetail(down){
 }
 // Only the loading curtain pays for readiness checks. Normal animation,
 // pointer previews and cached assets of detached objects are not barriers.
-let painted,completion,populationVersion=0
+let painted,completion,populationVersion=0,localSwap=false
 export function populated(){
  if(!props.ready()||!readySurfaces())return false
  for(const p of pawns.values())if(dressing(p))return false
@@ -103,9 +103,15 @@ export function cancelPaint(){
   completion=null
  }
 }
-export function afterPaint(fn){painted=fn;invalidate()}
+export function afterPaint(fn,quick=false){painted=fn;localSwap=quick;invalidate()}
 function completedFrame(){
  if(!painted||completion||reveals.size||!populated()||gpu.isContextLost())return
+ // A GM already viewing this scene may continue after submitting the
+ // complete frame. The compositor keeps the old frame until presentation.
+ if(localSwap){
+  const done=painted;painted=null;localSwap=false;done()
+  return
+ }
  const sync=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
  const check=completion={sync,version:populationVersion}
  if(sync)gpu.flush()
@@ -621,7 +627,7 @@ function slab(o,holes,cuts=[]){
    levels[level].add(mesh)
    if(deck>=0)Object.assign(mesh.material.userData,{deck,deckTop:o.y,paint:o.surfaceColor})
    if(o.kind==='Foundation'&&o.depth>0&&deck>=0)Object.assign(mesh.material.userData,{detail:'plinth',layer:deck})
-   mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
+   mesh.userData.foundation=o.kind==='Foundation';mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
  const poly=o.points
@@ -1186,7 +1192,7 @@ export function releaseProps(){
 }
 export const lightPoints=()=>emitters.filter(s=>s.key)
 export function nativeLights(docs){props.sync(docs)}
-let lighting=pool(emitters)
+let lighting=pool(emitters),packedLights=false
 // A flame outside the frustum cannot affect color or cast shadows. The
 // point lights still participate, and re-entry uses absolute shader time.
 const flameBall=new T.Sphere(),flameFrustum=new T.Frustum(),flameVP=new T.Matrix4()
@@ -1219,12 +1225,12 @@ function lightFrame(now){
   lamp.intensity=0
   // The two casters sort first when shadows are enabled. Mark the
   // unused tail so empty Build slots cost no additional shading.
-  if(draftWalls&&!lamp.userData.flame)lamp.distance=sun.castShadow?-1:0
+  if(packedLights&&!lamp.userData.flame)lamp.distance=sun.castShadow?-1:0
  }
  for(const [i,slot] of lighting.slots.entries()){
   const source=slot.source
   if(!source)continue
-  const lamp=source.fixedLamp??lamps.children[draftWalls?plain++:i]
+  const lamp=source.fixedLamp??lamps.children[packedLights?plain++:i]
   lamp.position.copy(source.position);lamp.color.copy(source.color)
   lamp.userData.low=source.low;lamp.userData.high=source.high
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
@@ -1237,7 +1243,7 @@ function lightFrame(now){
 }
 function shadowLamp(l){
  l.userData.flame=true;l.castShadow=sun.castShadow;l.shadow.autoUpdate=false;l.shadow.needsUpdate=true;l.shadow.mapSize.set(256,256);l.shadow.camera.near=.18
- l.shadow.bias=-.003;l.shadow.normalBias=.12;l.shadow.radius=8;l.shadow.intensity=1
+ l.shadow.bias=-.003;l.shadow.normalBias=.12;l.shadow.radius=5.5;l.shadow.intensity=1
 }
 function playLighting(){
  lighting=pool(emitters)
@@ -1285,6 +1291,7 @@ export function floorAt(y){
  if(limit!==storeyLimit)setLimit(limit)
 }
 export function setLimit(limit){
+ floorFade.y=0
  if(storeyLimit!==limit)dirtyShadows()
  if(storeyLimit!==limit)selection.changed()
  storeyLimit=limit
@@ -1296,10 +1303,11 @@ export function setLimit(limit){
  for(const pawn of pawns.values())updateLevel(pawn)
  invalidate()
 }
-let landscapeGrid
+let landscapeGrid,landKey,meadowKey
 export function refreshDraft(map,retain=true,editing=false){
   populationVersion++
-  for(const m of sectionMaterials.values())m.dispose()
+  if(!retain)releasePrograms()
+  for(const m of sectionMaterials.values())retireArchitecture(m)
   sectionMaterials.clear()
   faceHover.value=0;faceSerial=0
   if(!editing)selection.select([])
@@ -1307,18 +1315,38 @@ export function refreshDraft(map,retain=true,editing=false){
   draftWalls=editing?new Map():null
   ghost(null)
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled,priorLimit=storeyLimit
+  // A same-scene GM mode change reuses the live terrain, road texture
+  // and meadow buffers. Never reuse mode-specific picking/visibility data.
+  const nextLand=map.terrain?.samples?JSON.stringify(map.terrain):null
+  const nextMeadow=map.terrain?.meadowSeed!=null?JSON.stringify([map.objects,map.rooms,map.fixtures]):null
+  const reuse={decks:new Map()}
+  // A deck's holes are part of its geometry even when the slab itself
+  // hasn't changed. Only reuse a complete match, never just the id.
+  const decks=retain?new Map(map.objects.filter(o=>['Floor','Foundation'].includes(o.kind)&&deckIndex(o)>=0)
+    .map(o=>[o.id,JSON.stringify(deckParts(map,o))])):new Map()
   for(const group of levels){
     cutaway(group,false)
     for(const child of [...group.children]){
+      const id=child.userData.slab,key=decks.get(id)
+      if(key&&child.userData.deckStamp===key){
+        if(!reuse.decks.has(id))reuse.decks.set(id,[])
+        reuse.decks.get(id).push(child);group.remove(child);continue
+      }
+      if(retain&&nextLand&&nextLand===landKey){
+        if(child.userData.terrain){reuse.land=child;group.remove(child);continue}
+        if(child.userData.meadow&&nextMeadow&&nextMeadow===meadowKey){
+          reuse.grass=child;group.remove(child);continue
+        }
+      }
       if(child.isInstancedMesh){
         child.dispose()
-        if(!Object.values(glows).includes(child.material))child.material.dispose()
+        if(!Object.values(glows).includes(child.material))retireArchitecture(child.material)
       }else if(child.userData.roofFaces){
         child.geometry.dispose()
-        child.material.forEach(m=>m.dispose())
+        child.material.forEach(retireArchitecture)
       }else if(child.userData.meadow||child.userData.arch||surfaces.includes(child)){
         child.geometry.dispose()
-        child.material.dispose()
+        retireArchitecture(child.material)
       }else continue
       group.remove(child)
     }
@@ -1334,7 +1362,8 @@ export function refreshDraft(map,retain=true,editing=false){
     landscapeGrid.material.dispose()
     landscapeGrid=null
   }
-  build(map,false,retain)
+  landKey=nextLand;meadowKey=nextMeadow
+  build(map,false,retain,reuse)
   if(retain&&map.undergroundFloors?.length&&(priorLimit===Infinity||bands.includes(priorLimit)))setLimit(priorLimit)
   else floor(retain&&up)
   if(hasRoof)roof(!retain||showRoof)
@@ -1370,13 +1399,29 @@ function stairPiece(o,t,i){
   }
  }
 }
-function assemble(a,qa){
+function deckParts(a,o){
+ return [o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points)]
+}
+function assemble(a,qa,decks){
  const contacts=wallContacts(a.objects)
  if(!previewGroup)wallEnds=contacts
  for(let o of a.objects){level=storeyGroup(o.y,o.id)
  if(['Floor','Foundation'].includes(o.kind)){
   groundBatch=true
-  slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
+  const parts=deckParts(a,o),cached=decks?.get(o.id)
+  if(cached){
+   const [,holes,cuts]=parts
+   if(o.kind==='Foundation'&&o.depth>0&&o.overhang!=null&&!holes.length&&!cuts.length)coping(o)
+   for(const mesh of cached){levels[level].add(mesh);surfaces.push(mesh)}
+   decks.delete(o.id)
+  }else{
+   const start=surfaces.length
+   slab(...parts)
+   if(!previewGroup&&deckIndex(o)>=0){
+    const stamp=JSON.stringify(parts)
+    for(let i=start;i<surfaces.length;i++)surfaces[i].userData.deckStamp=stamp
+   }
+  }
   groundBatch=false
  }
  if(o.kind==='Wall'){
@@ -1385,14 +1430,14 @@ function assemble(a,qa){
   wall(o,qa||a.native,a,plan,null,contacts)
  }
  if(draftWalls&&o.kind==='Stairs')buildHost=o.id
- if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
+ if(o.stairs){zone=newZone();for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
    sides=inside(a,t.x,t.y-.05,t.z)
    if(o.stairStyle==='stone'||o.stairStyle==='wood')stairPiece(o,t,index)
    else emit(o.entry?'entry':'box',o.entry?0x998877:0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
    sides=null
    treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
- buildHost=null
+ buildHost=null;zone=0
  }
  assembleFixtures(a,a.fixtures)
 }
@@ -1421,46 +1466,33 @@ export function patchProps(a,removed,added,lightsChanged){
   draftLighting()
   if(added.some(f=>f.asset!=='Light'))dirtyShadows()
  }
+ meadowKey=null
  for(const g of levels)for(const child of g.children)if(child.userData.meadow)child.patchProps?.(removed,added)
  populationVersion++;selection.changed();invalidate()
  return true
 }
-// Hold one extra material per linked shader across a same-scene GM round trip.
-// No scene nodes are retained. Play still rebuilds permissions and geometry.
-let leases=[]
+// Keep one already-linked architectural material per program while the
+// GM swaps modes on this scene. Compiling a clone can produce a different
+// variant for instancing, textures and the number of shadow lights.
+const leases=new Map(),retired=new WeakSet()
+let sharedScene=false
+export function holdPrograms(){sharedScene=true}
 export function releasePrograms(){
- for(const material of leases)material.dispose()
- leases=[]
+ sharedScene=false
+ for(const mat of leases.values())mat.dispose()
+ leases.clear()
 }
-function cachePrograms(){
- const seen=new Set(),batch=new T.Group()
- scene.traverseVisible(m=>{
-  if(!m.isMesh||m.isSkinnedMesh||seen.size>=20)return
-  const mat=m.material
-  if(!mat?.isMeshStandardMaterial)return
+function retireArchitecture(mat){
+ if(retired.has(mat))return
+ if(sharedScene&&mat.isMeshStandardMaterial&&!mat.roadMap&&leases.size<40){
   const program=renderer.properties.get(mat).currentProgram
-  if(!program||seen.has(program))return
-  seen.add(program)
-  const copy=mat.clone()
-  copy.onBeforeCompile=mat.onBeforeCompile
-  const key=mat.customProgramCacheKey()
-  copy.customProgramCacheKey=()=>key
-  const mesh=new T.Mesh(m.geometry,copy)
-  if(m.isInstancedMesh){mesh.isInstancedMesh=true;mesh.instanceColor=m.instanceColor}
-  batch.add(mesh)
- })
- if(!batch.children.length)return
- leases=batch.children.map(m=>m.material)
- renderer.compile(batch,cam,scene)
- // Drop hooks that close over the old mesh hierarchy.
- for(const mat of leases)delete mat.onBeforeCompile
-}
-export function holdPrograms(){
- releasePrograms()
- try{cachePrograms()}catch(error){
-  releasePrograms()
-  console.warn("KARS could not retain shaders for Play",error)
+  if(program&&!leases.has(program)){
+   leases.set(program,mat);retired.add(mat)
+   delete mat.onBeforeCompile
+   return
+  }
  }
+ mat.dispose()
 }
 // Prepare timber when the GM chooses the tool, ahead of the first click.
 export function warmRails(){
@@ -1501,7 +1533,7 @@ function assembleFixtures(a,fixtures){
        const axis=v.sub(u).normalize(),ref=Math.abs(axis.y)>.99?new V(0,0,1):new V(0,1,0)
        const lateral=ref.cross(axis).normalize()
        const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(axis,lateral,axis.clone().cross(lateral)))
-       sides=inside(a,mid.x,base+.05,-mid.z)
+       sides=ghostBuilding?null:inside(a,mid.x,base+.05,-mid.z)
        box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation,{timber:true,paint:[-1,-1,-1,-1]})
        sides=null
      }
@@ -1547,7 +1579,7 @@ export function indexTerrain(mesh){
   }finally{g.setDrawRange(start,count)}
  }
 }
-export function build(a,qa,retainCamera=false){
+export function build(a,qa,retainCamera=false,reuse={}){
  pinned=new Map()
  if(draftWalls&&a.buildHierarchy?.pins?.length){
   const floors=new Map(a.buildHierarchy.floors.map(f=>[f.id,f.y]))
@@ -1562,7 +1594,7 @@ export function build(a,qa,retainCamera=false){
  bands=a.storeys?.length?a.storeys:[upperY]
  upperY=bands[0]
  while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
- cachedSun.clear();props.clear(false);for(const l of lamps.children)l.shadow.dispose();lamps.clear();emitters.length=0
+ cachedSun.clear();for(const l of lamps.children)l.shadow.dispose();lamps.clear();emitters.length=0
  shadowCeilings(a)
  lightBounds(a)
  ground=a.terrain
@@ -1570,7 +1602,7 @@ export function build(a,qa,retainCamera=false){
  if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[0,Math.sin(pitch(52))*52,Math.cos(pitch(52))*52]}
  level=a.undergroundFloors?.length?storeyGroup(0):0
  if(ground){
- if(ground.samples){
+ if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples){
  const t=ground,faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const tri=new T.BufferGeometry(),rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
  const shades=[rock,new T.Color(0x696e77),new T.Color(0xb8b2a8)]
@@ -1612,10 +1644,10 @@ export function build(a,qa,retainCamera=false){
   mesh.material.roadMap=roadMap(t,mesh.material)
  }
  mesh.userData.terrain=true
- if(draftWalls)indexTerrain(mesh)
+ indexTerrain(mesh)
  levels[level].add(mesh);surfaces.push(mesh)
  }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'box',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
- const grass=meadowMesh(a,!!draftWalls)
+ const grass=reuse.grass??meadowMesh(a,true)
  if(grass)levels[level].add(grass)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
@@ -1625,8 +1657,14 @@ export function build(a,qa,retainCamera=false){
  }
  if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
  }
- assemble(a,qa)
- if(draftWalls){
+ if(retainCamera)props.beginReuse()
+ else props.clear(false)
+ try{assemble(a,qa,reuse.decks)}finally{if(retainCamera)props.endReuse()}
+ // When a GM already uses both hearth shadows, share Build's light
+ // layout so entering the editor can use the same linked GPU programs.
+ // Empty slots terminate the light loop and add no new shadow maps.
+ packedLights=!!draftWalls||!!(globalThis.game?.user?.isGM&&emitters.length<=lampCapacity&&emitters.filter(s=>s.blaze).length>=2)
+ if(packedLights){
   // Keep the shader layout stable across placements. Reserve two separate
   // shadow casters so ordinary lights never inherit a hearth shadow.
   for(let i=0;i<lampCapacity+2;i++){
@@ -1800,7 +1838,21 @@ function settleTurns(now){
   else again=true
  }
 }
+// Preserve dressed GM miniatures off-scene while building. Returning to
+// Play still reconciles every id, model, pose and permission before painting.
+const parked=new Map()
+export function dropParked(){if(parked.size)sync(new Map(),new Set())}
+export function parkPawns(){
+ for(const [id,p] of pawns){
+  p.removeFromParent();reveals.delete(p);rotating.delete(p);parked.set(id,p)
+ }
+ pawns.clear()
+}
 export function sync(list,selected){
+ if(parked.size){
+  for(const [id,p] of parked){pawns.set(id,p);scene.add(p)}
+  parked.clear()
+ }
  invalidate()
  for(let [id,p] of pawns)if(!list.has(id)&&!pilot(id)){
   dirtyShadows(false,true);scene.remove(p)
@@ -1910,7 +1962,7 @@ export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
  if(revealingRooms)again=true
- animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();ceiling();fadeRoofs(performance.now());reprojectDoor()
+ animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();clearFoundation();ceiling();fadeRoofs(performance.now());reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  if(prepareDrag){prepareDrag=false;preparePreviews(renderer,scene,cam,pawns)}
@@ -2088,7 +2140,7 @@ export function doors(states){
       leaf=new T.Mesh(doorGeometry(state,width,height),doorFinish(paint))
       leaf.userData.paint=paint
       const mat=leaf.material
-      leaf.geometry.addEventListener('dispose',()=>mat.dispose())
+      leaf.geometry.addEventListener('dispose',()=>retireArchitecture(mat))
       const leafZone=newZone()
       tagZone(leaf,leafZone)
       leaf.castShadow=leaf.receiveShadow=true
@@ -2238,11 +2290,60 @@ function fallbackEdge(p,color){
  }
 }
 
-let observed,following
+let observed,following,lastFeet,verticalDebt=0
+const floorFade=new T.Vector2()
+const foundationRay=new T.Raycaster(new V(),new V(0,-1,0))
+// Constrain the near plane without changing the user's orbit radius or focus.
+function clearFoundation(){
+ const c=cam.position,t=controls.target
+ if(draftWalls||t.y<-.1||!ground&&surfaces.length===0)return
+ const margin=Math.max(.38,cam.near*2)
+ let min=(terrainHeight(ground,{x:c.x,z:-c.z})??-Infinity)+margin
+ for(const m of surfaces){
+  const y=m.userData.y
+  if(!m.userData.foundation||m.parent.userData.cutaway||y+margin<=Math.max(c.y,min))continue
+  const g=m.geometry
+  if(!g.boundingBox)g.computeBoundingBox()
+  const b=g.boundingBox
+  if(c.y<b.min.y-margin||c.x<b.min.x-margin||c.x>b.max.x+margin||c.z<b.min.z-margin||c.z>b.max.z+margin)continue
+  foundationRay.ray.origin.set(T.MathUtils.clamp(c.x,b.min.x+.001,b.max.x-.001),y+1,T.MathUtils.clamp(c.z,b.min.z+.001,b.max.z-.001))
+  if(foundationRay.intersectObject(m,false).length)min=y+margin
+ }
+ if(c.y>=min-.0001)return
+ const r=c.distanceTo(t),dy=Math.min(min-t.y,r*.99999)
+ const f=Math.sqrt(Math.max(0,r*r-dy*dy))/Math.max(.00001,Math.hypot(c.x-t.x,c.z-t.z))
+ c.set(t.x+(c.x-t.x)*f,t.y+dy,t.z+(c.z-t.z)*f)
+ cam.lookAt(t);cam.updateMatrixWorld();again=true
+}
+function trackHeight(dt){
+ if(floorFade.y>0){floorFade.y=Math.max(0,floorFade.y-dt/.36);again=true}
+ const p=pawns.get(observed)
+ if(!p||draftWalls){lastFeet=undefined;verticalDebt=0;return}
+ const pos=p.position,y=pos.y,prior=lastFeet??y
+ lastFeet=y
+ if(y!==prior){
+  const h=.85*(p.userData.height||5),eye=y+h
+  const edge=bands.find(b=>Number.isFinite(b)&&(prior+h<b)!==(eye<b))
+  if(edge!=null&&treads.some(t=>{
+   const dx=pos.x-t.center.x,dz=pos.z-t.center.z,a=t.angle||0
+   return Math.abs(t.bounds.max.y-y)<1.6&&Math.abs(dx*Math.cos(a)-dz*Math.sin(a))<=t.bounds.max.x-t.center.x+.4&&Math.abs(dz*Math.cos(a)+dx*Math.sin(a))<=t.bounds.max.z-t.center.z+.4
+  })){
+   const hidden=storeyLimit<=edge
+   floorAt(eye)
+   if(hidden&&storeyLimit>edge)floorFade.set(edge-.55,1)
+  }
+ }
+ if(following){verticalDebt=0;return}
+ verticalDebt+=y-prior
+ if(verticalDebt){
+  const d=Math.abs(verticalDebt)<.002?verticalDebt:verticalDebt*(1-Math.exp(-14*dt))
+  controls.target.y+=d;cam.position.y+=d;verticalDebt-=d;again=true
+ }
+}
 const keys=new Set()
 let stamp=0,yawSpeed=0
 export function observe(id){
- if(id!==observed)following=false
+ if(id!==observed){following=false;lastFeet=pawns.get(id)?.position.y;verticalDebt=0}
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
@@ -2273,6 +2374,7 @@ controls.addEventListener('change',()=>{
 function stepCamera(){
  const now=performance.now(),dt=Math.min(.05,(now-stamp)/1000)
  stamp=now
+ trackHeight(dt)
  if(following&&pawns.get(observed)?.visible){
   const delta=pawns.get(observed).position.clone().sub(controls.target)
   if(delta.lengthSq()>.00001){
@@ -2326,13 +2428,13 @@ zoneScene.overrideMaterial=new T.ShaderMaterial({
   mat4 clip=projectionMatrix*mv;
   for(int i=0;i<4;i++)clip[i].xy=clip[i].xy*crop.xy+clip[i].w*crop.zw;
   #ifdef USE_INSTANCING
-   // Unit primitives. Reject whole instances before the tile remap.
+   // Unit primitives only. Woodland batches have already been crop-culled.
    vec4 e=.5*(abs(clip[0])+abs(clip[1])+abs(clip[2]));
-   if(any(greaterThan(abs(clip[3].xy)-e.xy,vec2(clip[3].w+e.w)))){
+   if(karsGroup>=0.&&any(greaterThan(abs(clip[3].xy)-e.xy,vec2(clip[3].w+e.w)))){
     gl_Position=vec4(2.,2.,2.,1.);return;
    }
   #endif
-  tile=vec2(mod(karsGroup,tiles),floor(karsGroup/tiles));
+  tile=vec2(mod(abs(karsGroup),tiles),floor(abs(karsGroup)/tiles));
   vec4 q=clip*vec4(position,1.);
   q.xy=(q.xy+(2.*tile+1.-tiles)*q.w)/tiles;
   gl_Position=q;
@@ -2349,6 +2451,7 @@ zoneScene.overrideMaterial=new T.ShaderMaterial({
   gl_FragColor=vec4(1.);
  }`
 })
+const cropFrustum=new T.Frustum(),cropMatrix=new T.Matrix4()
 function markZones(p,w,h){
  if(!zoneCount)return
  const size=Math.max(4,T.MathUtils.ceilPowerOfTwo(Math.sqrt(zoneCount+1)))
@@ -2369,7 +2472,11 @@ function markZones(p,w,h){
    if(m.isMesh&&m.geometry.attributes.karsGroup&&!original.has(m))parts.push(m)
   })
  }
- for(const m of props.solids())if(m.geometry.attributes.karsGroup)parts.push(m)
+ // Cull fixtures against the same projection used by the tile shader.
+ cropMatrix.set(crop.x,0,0,crop.z,0,crop.y,0,crop.w,0,0,1,0,0,0,0,1).multiply(projection)
+ cropFrustum.setFromProjectionMatrix(cropMatrix)
+ for(const m of props.solids())if(m.geometry.attributes.karsGroup&&cropFrustum.intersectsObject(m))parts.push(m)
+ for(const m of props.woodland(cropFrustum))parts.push(m)
  try{
   tiles.value=size
   renderer.setRenderTarget(atlas)
@@ -2438,7 +2545,7 @@ function surfaceShader(mat,finish){
  const kind=detail??(finish?'wall':deck!=null?'deck':land!=null?'land':flat!=null?'flat':null)
  if(!kind)return
  const coat=relief(mat,kind,layer??deck??land??flat??0,()=>{populationVersion++;invalidate()})
- mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.transparent?'-ghost':'')+(mat.roadMap?'-roads':'')
+ mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.userData.previewTint?'-ghost':'')+(mat.roadMap?'-roads':'')
  return shader=>{
   if(finish)finishShader(shader)
   coat(shader)
@@ -2460,6 +2567,7 @@ function applyReveal(mesh){
    surface?.(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
+   shader.uniforms.karsFloorFade={value:floorFade}
    shader.uniforms.karsMini={value:miniRect}
    shader.uniforms.karsDepth=miniDepth
    Object.assign(shader.uniforms,{karsTiles:tiles,karsHits:hits,karsAim:{value:zoneAim}})
@@ -2479,12 +2587,14 @@ function applyReveal(mesh){
    shader.fragmentShader=`
     flat varying float karsActive;
     uniform vec4 karsAim;
+    uniform vec2 karsFloorFade;
     uniform vec4 karsMini;
     uniform highp sampler2D karsDepth;
    `+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
     #include <clipping_planes_fragment>
     vec2 pixel=gl_FragCoord.xy-karsMini.xy;
     float fade=0.;
+    if(karsFloorFade.y>0.&&cameraPosition.y-(vViewPosition*mat3(viewMatrix)).y>=karsFloorFade.x)fade=karsFloorFade.y;
     if(all(greaterThanEqual(pixel,vec2(0.)))&&all(lessThan(pixel,karsMini.zw))){
      float bodyDepth=texelFetch(karsDepth,ivec2(pixel),0).r;
      if(bodyDepth<1.&&gl_FragCoord.z<bodyDepth)fade=1.;
@@ -2558,6 +2668,7 @@ let previewMaterials=new Map()
 function previewMaterial(mat,next,finish=false){
  mat.color?.lerp(new T.Color(0x71ffcc),.65)
  mat.emissive?.setHex(0x12564a)
+ mat.userData.previewTint=true
  mat.transparent=true;mat.opacity=.62;mat.depthWrite=false
  // Stock, untextured ghost materials only. Use linear colors to avoid
  // aliasing distinct shades rounded to the same RGB by toJSON.
@@ -2584,7 +2695,7 @@ export function ghost(data,map){
    if(!m.isMesh)return
    if(m.isInstancedMesh)m.dispose()
    if(!Object.values(shapes).includes(m.geometry))m.geometry.dispose()
-   for(const mat of [m.material].flat())if(!previous.has(mat))mat.dispose()
+   for(const mat of [m.material].flat())if(!previous.has(mat)&&mat!==previewGroup.userData.railGhost)mat.dispose()
   })
   previewGroup=null;invalidate()
  }
@@ -2592,12 +2703,18 @@ export function ghost(data,map){
  const saved={levels,surfaces,treads,partitions,wallRuns,openingSides,batches,level,sides,groundBatch,partHost}
  const lights=emitters.length
  const objects=data.objects??[],fixtures=data.fixtures??[]
+ const railOnly=!objects.length&&fixtures.length&&fixtures.every(f=>f.rail)
  previewGroup=new T.Group()
  try{
   levels=levels.map(()=>new T.Group());surfaces=[];treads=[];partitions=[]
   wallRuns=new Map();openingSides=new Map();batches=new Map()
   ghostBuilding=true
-  try{assemble({...map,objects,fixtures,doors:data.doors??[]},true)}finally{ghostBuilding=false}
+  try{
+   // A rail ghost needs the existing guide, stair mouths and matching returns.
+   // Only batch the new run. Never rebuild the supporting scene for hover.
+   if(railOnly)assembleFixtures(map,fixtures)
+   else assemble({...map,objects,fixtures,doors:data.doors??[]},true)
+  }finally{ghostBuilding=false}
   flush()
   const seams=roofSeams(objects)
   for(const o of objects)if(o.roof){
@@ -2619,7 +2736,14 @@ export function ghost(data,map){
    if(m.material===glows.shade){m.dispose();continue}
    const finish=!!m.geometry.attributes.karsFinish
    if(finish)m.material.userData.wallPanel=true
-   m.material=Array.isArray(m.material)
+   // Keep the single timber ghost program warm between runs. The draft
+   // owns it and releases it with the other section materials on refresh.
+   if(railOnly&&draftWalls&&m.material.userData?.detail==='timber'){
+    const cached=sectionMaterials.get('railGhost')
+    if(cached)m.material.dispose()
+    else sectionMaterials.set('railGhost',previewMaterial(m.material,new Map()))
+    m.material=previewGroup.userData.railGhost=sectionMaterials.get('railGhost')
+   }else m.material=Array.isArray(m.material)
     ?m.material.map(mat=>previewMaterial(mat,next))
     :previewMaterial(m.material,next,finish)
    m.castShadow=m.receiveShadow=false

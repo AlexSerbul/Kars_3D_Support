@@ -28,16 +28,24 @@ export function fireCurve(){
  const insert=shadows.indexOf('vec2 offset',at)
  const last=shadows.indexOf('#else',insert)
  if(at<0||insert<at||last<insert)throw Error('Unexpected point shadow shader')
- // Widen the four-point filter continuously in light space. No camera LOD
- // transitions and no fading a fully shadowed surface back into the light.
+ // Sample a disk perpendicular to the light ray. The old four widely
+ // separated cubemap taps produced four distinct copies of distant edges.
+ const disk=Array.from({length:12},(_,i)=>{
+  const a=i*2.39996323,r=Math.sqrt((i+.5)/12)
+  return 'vec2('+(r*Math.cos(a)).toFixed(5)+','+(r*Math.sin(a)).toFixed(5)+')'
+ })
  chunks.shadowmap_pars_fragment=shadows.slice(0,insert)+`
   float reach = smoothstep(4., 32., lightToPositionLength);
-  float spread = texelSize.y * mix(1.15,shadowRadius,reach);
-  shadow = .25 * (
-   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(-.95,.23,.58)*spread,texelSize.y),dp)+
-   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(.51,-.91,-.65)*spread,texelSize.y),dp)+
-   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(.89,.81,-.39)*spread,texelSize.y),dp)+
-   texture2DCompare(shadowMap,cubeToUV(bd3D+vec3(-.46,-.56,.46)*spread,texelSize.y),dp));
+  float spread = texelSize.y * mix(1.5,shadowRadius,reach);
+  vec3 axisU=normalize(cross(bd3D,abs(bd3D.y)<.95?vec3(0.,1.,0.):vec3(1.,0.,0.)));
+  vec3 axisV=cross(bd3D,axisU);
+  const vec2 offsets[12]=vec2[12](${disk.join(",")});
+  shadow=0.;
+  for(int tap=0;tap<12;tap++){
+   vec2 o=offsets[tap];
+   shadow+=texture2DCompare(shadowMap,cubeToUV(bd3D+(axisU*o.x+axisV*o.y)*spread,texelSize.y),dp);
+  }
+  shadow/=12.;
  `+shadows.slice(last)
  chunks.lights_pars_begin=chunks.lights_pars_begin.replace(old,`
  if(pointLight.decay<0.){

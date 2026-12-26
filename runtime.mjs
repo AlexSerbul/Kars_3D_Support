@@ -15,7 +15,7 @@ import {tools} from './tools.mjs'
 import {visionReady,nativeFog,movement,stats,sightContext,acceptedBy,previewing,previewVision,vision,resetVision,detectedByUser,controlRooms} from './vision.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
-import {opening} from './rails.js'
+import {opening,railRuns} from './rails.js'
 import {geometry} from './navigation.mjs'
 import {draftBands,playElevations,undergroundAt,roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
 let editing=false
@@ -487,10 +487,13 @@ function recovery(){
  }
 }
 function protect(scene,quick=false){
+ // Keep the existing board visible only across the same GM's local mode swap.
+ quick=!!(quick&&game.user.isGM&&!previewing()&&scene===canvas.scene&&!curtain&&loaded?.startsWith(scene.id+':'))
  uncover()
  const element=document.createElement('div')
  element.id='kars-loading'
  element.style.cssText='position:fixed;inset:0;z-index:calc(var(--z-index-canvas, 0) + 2);background:black;color:white;display:flex;align-items:center;justify-content:center'
+ if(quick)element.style.background='transparent'
  element.setAttribute('aria-label','Loading protected 3D scene')
  // Absorb board gestures throughout the fade. Native UI lives above this layer.
  if(root)root.inert=true
@@ -515,18 +518,18 @@ function releaseAfterPaint(){
   if(curtain!==ticket||ticket.fade||epoch!==serial||canvas.scene!==ticket.scene||
      !canvas.ready||!visible||root.hidden||!editing&&!visionReady()||v.surface.getContext('webgl2').isContextLost())return
   if(!editing&&queued)return // queued sync will re-arm on current permissions
-  if(!editing)v.releasePrograms()
+  if(!editing&&!ticket.quick)v.releasePrograms()
   clearTimeout(ticket.timer)
   ticket.element.replaceChildren()
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)
+  if(ticket.quick||matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)
   // The black layer alone animates. A new scene replaces it synchronously.
-  const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:ticket.quick?180:1000,easing:'ease-in-out',fill:'forwards'})
+  const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:1000,easing:'ease-in-out',fill:'forwards'})
   fade.onfinish=()=>{
    if(curtain!==ticket||ticket.fade!==fade)return
    if(epoch===serial&&canvas.scene===ticket.scene&&canvas.ready&&visible&&!root.hidden)uncover(true)
    else{protect(canvas.scene);recovery()}
   }
- })
+ },ticket.quick)
 }
 async function start(fromBuilder=false){if(editing)return
  if(!sceneOK())return
@@ -575,12 +578,13 @@ async function start(fromBuilder=false){if(editing)return
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
 }
 function stop(keepShield=false,returning=false){
+ if(!returning)v?.dropParked()
  if(!returning&&(!keepShield||editing))v?.releasePrograms()
  placementGhost?.clear()
  lightButtons?.clear()
  for(const btn of restores.values())btn.remove()
  restores.clear()
- if(v?.diagnostics().propLighting.props){
+ if(!returning&&v?.diagnostics().propLighting.props){
   v.releaseProps()
   if(loaded)loaded=loaded.split(':')[0]+':draft'
  }
@@ -790,7 +794,7 @@ const authoring={
  meadow:1,surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
  highlightFace:hit=>{if(editing)v.highlightFace(hit)},
- stairRim:opening,roofClear,
+ stairRim:opening,railRuns,roofClear,
  async roofFaces(o){return (await import('./roofs.js')).describe(o)},
  async open(scene,data){
   if(!game.user.isGM||!canvas.ready||canvas.scene.id!==scene.id||!canvas.grid.isGridless)throw Error('View a gridless scene as GM first.')
@@ -799,12 +803,13 @@ const authoring={
   if(canvas.scene!==scene||epoch!==serial||!canvas.ready)return false
   const retain=visible&&loaded?.startsWith(scene.id+':')
   if(retain)v.holdPrograms()
-  protect(canvas.scene)
+  protect(canvas.scene,retain)
   const ready=new Promise(resolve=>{curtain.resolve=resolve})
-  stop(true);editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
+  stop(true,retain);editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
   for(const el of labels.values())el.hidden=true
   coverStage()
-  v.sync(new Map(),new Set())
+  if(retain)v.parkPawns()
+  else v.sync(new Map(),new Set())
   priorDraft=null
   try{
    authoring.preview(data,retain)

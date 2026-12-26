@@ -15,7 +15,7 @@ import {crownLine} from './tree-size.mjs'
 export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,limit=()=>Infinity,tagZone}){
  const grove=woodland({scene,dirty,apply,invalidate,visible})
  const entries=new Set(),targets=[],solids=[]
- let docs=null
+ let docs=null,reusable=null
  function sync(documents){
   docs=documents
   for(const item of entries)for(const s of item.lights){
@@ -63,9 +63,41 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   if(changed)dirty()
  }
  function clear(ghost){
-  if(!ghost)moving.clear()
+  if(!ghost){moving.clear();reusable=null}
   for(const a of entries)if(a.ghost===ghost)discard(a)
   if(!ghost){targets.length=solids.length=0;docs=null;grove.clear()}
+ }
+ // A synchronous rebuild may borrow static instances only within this scene.
+ // Snapshot the original value on placement, since a draft can mutate in place.
+ // Lights, crown clipping, Play batches and failed loads have their own lifecycle.
+ function beginReuse(){
+  resetMoves()
+  docs=null;grove.clear();reusable=new Map()
+  targets.length=solids.length=0
+  for(const a of entries)if(!a.ghost){
+   if(a.signature&&(a.pending||a.loaded)&&!reusable.has(a.fixture.id))reusable.set(a.fixture.id,a)
+   else discard(a)
+  }
+ }
+ function endReuse(){
+  if(reusable)for(const a of reusable.values())discard(a)
+  reusable=null
+ }
+ function bindPart(a,m){
+  const item={a,m}
+  targets.push(item)
+  if(a.flat)return
+  solids.push(item)
+  // Keep per-placement IDs off the shared GLB. Reuse the same attribute
+  // if the assembly order changes, and reset it to zero in Build.
+  const group=m.geometry.attributes.karsGroup
+  if(group){
+   if(group.array[0]!==a.zone){group.array.fill(a.zone);group.needsUpdate=true}
+  }else if(a.zone){
+   m.geometry=m.geometry.clone()
+   ;(a.zones??=[]).push(m.geometry)
+   tagZone(m,a.zone)
+  }
  }
  // Floor decoration is a decal. Keep upward faces, UVs and color channels.
  // Bake child transforms into the plane without touching cached GLB geometry.
@@ -90,7 +122,15 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   const spec=catalog.get(coreName(f)),old=legacyName(f)
   if(!spec&&f.asset!=='Light')return false
   if(!ghost&&!editing()&&spec?.category==='forest'&&!sides&&!spec.fire.length&&!f.overrides&&!f.colors&&!f.tint&&!f.roll){
-   grove.add(spec,f,level);return true
+   grove.add(spec,f,level,zone);return true
+  }
+  const signature=!ghost&&f.id&&spec&&!spec.tree&&!spec.fire.length&&!f.chimney?JSON.stringify(f):null
+  const prior=signature&&reusable?.get(f.id)
+  if(prior&&prior.signature===signature){
+   reusable.delete(f.id)
+   Object.assign(prior,{fixture:f,level,sides,zone})
+   for(const m of prior.parts)bindPart(prior,m)
+   return true
   }
   const {center:p,scale,heading}=f.mount
   const root=new T.Group()
@@ -98,7 +138,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   const lights=ghost?[]:sources(f).map(s=>({...s,level,sides,position:new T.Vector3(s.point.x,s.point.y,-s.point.z),
    on:true,pigment:s.color,color:new T.Color(s.color),distance:s.range,intensity:s.power}))
   emitters.push(...lights)
-  const a={root,level,sides,lights,ghost,fixture:f}
+  const a={root,level,sides,lights,ghost,fixture:f,signature,zone,parts:[]}
   scene.add(root);entries.add(a)
   if(!spec)return true
   a.pending=true
@@ -123,6 +163,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
     if(old==='Torch'&&!ghost)inst.fire=attachFire(T,inst.object,{fire:[{position:[0,1.37,-.58],height:1.12,kind:'blaze'}]})
    }
    const flat=spec.tags?.includes('floor')||spec.tags?.includes('floor-decor')
+   a.flat=flat
    if(flat)flatten(inst.object,a)
    root.add(inst.object);a.fx=inst.fire
    a.stack=chimney(f,inst.object,ghost)
@@ -139,20 +180,12 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
      m.material.color.lerp(new T.Color(0x8effdb),.48);m.material.transparent=true;m.material.opacity=.49;m.material.depthWrite=false
     }else{
      m.castShadow=!flat;m.receiveShadow=true;m.userData.propHost=f.id
-     if(old){
-      solids.push({a,m})
-      // Keep per-instance reveal IDs off the shared GLB template.
-      if(zone){
-       m.geometry=m.geometry.clone()
-       ;(a.zones??=[]).push(m.geometry)
-       tagZone(m,zone)
-      }
-     }
-     targets.push({a,m});apply(m)
+     // Every physical fixture can obstruct a pawn, regardless of its catalog revision.
+     a.parts.push(m);bindPart(a,m);apply(m)
     }
    })
    for(const s of lights)a.fx?.setEnabled(s.i,s.on)
-   root.updateMatrixWorld(true);if(!ghost)dirty();invalidate()
+   root.updateMatrixWorld(true);a.loaded=!!model;if(!ghost)dirty();invalidate()
   }).catch(e=>console.warn('Core prop failed',e)).finally(()=>{
    a.pending=false
    if(entries.has(a))invalidate()
@@ -204,5 +237,5 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   for(const a of entries)if(!a.ghost&&a.pending)return false
   return grove.ready()
  }
- return {sync,clear,remove,add,move,resetMoves,frame,ready,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
+ return {sync,clear,beginReuse,endReuse,remove,add,move,resetMoves,frame,ready,woodland:grove.occluders,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
 }

@@ -1,3 +1,4 @@
+import {catalog} from './core-index.mjs'
 import {legacyName} from './legacy.mjs'
 import {crossesLocked,undergroundAt} from './rooms.mjs'
 import {rules} from './rules.mjs'
@@ -53,7 +54,8 @@ function inside(p,poly){
 const polygon=o=>o.points.map(p=>({x:p.x,y:o.y,z:p.y}))
 const sizes={'Round pillar':[2,2,10],'Square pillar':[2,2,10],Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
 export function footprint(f){
- const [w,d,h]=sizes[legacyName(f)??f.asset]??[0,0,0],r=(f.roll??0)*Math.PI/180
+ const spec=legacyName(f)?null:catalog.get(f.asset),[x,y,z]=spec?.physicalSizeFeetXYZ??[0,0,0]
+ const [w,d,h]=sizes[legacyName(f)??f.asset]??[x,z,y],r=(f.roll??0)*Math.PI/180
  return {w,d0:d,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
 }
 export function ceilingLids(map){
@@ -77,8 +79,16 @@ export function geometry(map){
  const faces=new Map(map.terrain?.faces?.map(f=>[f.cell,f]))
  const blockedByRoof=roofBlocker(map.objects)
  const lids=ceilingLids(map)
- const edges=[],floors=[],flights=[],entries=new Map(),widths=new Map(),bins=new Map()
- function bin(x,z){return Math.floor(x/10)+':'+Math.floor(z/10)}
+ const volumes=new Map(),corners=[],edges=[],floors=[],flights=[],entries=new Map(),widths=new Map(),bins=new Map()
+ function addVolume(box){
+  const dx=Math.abs(box.c)*box.w+Math.abs(box.s)*box.d,dz=Math.abs(box.c)*box.d+Math.abs(box.s)*box.w
+  for(let x=Math.floor((box.x-dx)/10);x<=Math.floor((box.x+dx)/10);x++)
+   for(let z=Math.floor((box.z-dz)/10);z<=Math.floor((box.z+dz)/10);z++){
+    const k=x+':'+z
+    if(!volumes.has(k))volumes.set(k,[])
+    volumes.get(k).push(box)
+   }
+ }
  function edge(a,b,r,base,top,type='solid',foundation){
   const value={a,b,r,base,top,type,left:Math.min(a.x,b.x)-r-eps,right:Math.max(a.x,b.x)+r+eps,front:Math.min(a.z,b.z)-r-eps,back:Math.max(a.z,b.z)+r+eps}
   if(foundation!=null)value.foundation=foundation
@@ -105,6 +115,15 @@ export function geometry(map){
   }
   if(o.stairs){
    flights.push(o.stairs.stops)
+   for(const t of o.stairs.steps??[]){
+    const c=Math.cos(t.angle??0),s=Math.sin(t.angle??0)
+    addVolume({x:t.x,z:t.z,c,s,w:t.width/2,d:t.depth/2,base:o.stairStyle==='stone'||(o.stairs.filled??o.filled)?o.y:t.y-1,top:t.y,step:true})
+    // Tight turns around a stair mouth often fit between grid nodes.
+    if(t===o.stairs.steps[0]||t===o.stairs.steps.at(-1)){
+     const along=(t===o.stairs.steps[0]?-1:1)*t.width/2
+     for(const side of [-t.depth/2,t.depth/2])corners.push({x:t.x+c*along-s*side,z:t.z+s*along+c*side,y:t.y})
+    }
+   }
    if(o.entry?.foundationId&&o.stairs.slab===o.entry.foundationId)entries.set(o.stairs.stops,o)
    widths.set(o.stairs.stops,o.width??o.stairs.steps?.[0]?.depth)
   }
@@ -150,11 +169,17 @@ export function geometry(map){
   }
   // Seats retain their mounting footprint but do not obstruct movement.
   const asset=legacyName(f)??f.asset
-  if(!f.mount||!Object.hasOwn(sizes,asset))continue
-  const {w,d,h}=footprint(f),{center:p,heading:r,scale:s}=f.mount
+  const spec=catalog.get(f.asset),tags=spec?.tags??[]
+  if(!f.mount||!Object.hasOwn(sizes,asset)&&(!spec||spec.mount!=='ground'||tags.some(k=>['floor','floor-decor','grass','foliage'].includes(k))))continue
+  const seat=asset==='Chair'||tags.includes('seat')||tags.includes('bench')
+  let {w,d,h}=footprint(f)
+  const {center:p,heading:r=0,scale:s=1}=f.mount
+  if(!tags.includes('log')&&(tags.includes('tree')||tags.includes('trees')))w=d=Math.min(2.4,Math.min(w,d)*.17)
+  if(!w||!d||!h)continue
+  if(!seat)addVolume({x:p.x,z:p.z,c:Math.cos(r),s:Math.sin(r),w:w*s/2,d:d*s/2,base:p.y,top:p.y+(f.height??h*s)})
   const points=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>({
    x:p.x+s*(a*w*Math.cos(r)-b*d*Math.sin(r))/2,y:p.y,z:p.z+s*(a*w*Math.sin(r)+b*d*Math.cos(r))/2}))
-  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),asset==='Chair'?'seat':'prop'))
+  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),seat?'seat':'prop'))
  }
  function surface(p){
   let y=null
@@ -225,32 +250,55 @@ export function geometry(map){
   }
   return true
  }
+ const onTerrain=p=>Math.abs(p.y-(terrainHeight(map.terrain,p,faces)??Infinity))<.11
+ function overlaps(box,p,r,h){
+  if(p.y>=box.top-eps||p.y+h<=box.base+eps)return false
+  const x=p.x-box.x,z=p.z-box.z
+  const u=Math.abs(x*box.c+z*box.s)-box.w,v=Math.abs(z*box.c-x*box.s)-box.d
+  return u<0&&v<0||Math.max(0,u)**2+Math.max(0,v)**2<(r-eps)**2
+ }
  function walk(a,b,r,h,others=[]){
   const t=map.terrain
-  const follows=t?.samples&&Math.abs(a.y-terrainHeight(t,a,faces))<.01&&Math.abs(b.y-terrainHeight(t,b,faces))<.01
+  const follows=t?.samples&&onTerrain(a)&&onTerrain(b)
   if(Math.abs(a.y-b.y)>1.01&&!follows)return false
-  const n=Math.max(1,Math.ceil(flat(a,b)))
-  const nearby=new Set()
+  const n=a===b?0:Math.max(1,Math.ceil(flat(a,b)*2))
+  const nearby=new Set(),boxes=new Set()
+  let low=Infinity,high=-Infinity
+  const left=Math.min(a.x,b.x)-r,right=Math.max(a.x,b.x)+r,front=Math.min(a.z,b.z)-r,back=Math.max(a.z,b.z)+r
+  // Visit just the swept strip. A long diagonal must not scan every
+  // occupied cell of a rectangular map on each line-of-sight shortcut.
+  for(let x=Math.floor(left/10);x<=Math.floor(right/10);x++){
+   const at=x=>a.z+(b.z-a.z)*Math.min(1,Math.max(0,(x-a.x)/(b.x-a.x)))
+   const z1=b.x===a.x?a.z:at(10*x-r),z2=b.x===a.x?b.z:at(10*x+10+r)
+   for(let z=Math.floor((Math.min(z1,z2)-r)/10);z<=Math.floor((Math.max(z1,z2)+r)/10);z++){
+    const key=x+':'+z
+    for(const box of volumes.get(key)??[])boxes.add(box)
+    for(const e of bins.get(key)??[])if(e.type!=='seat'&&e.right>=left&&e.left<=right&&e.front<=back&&e.back>=front)nearby.add(e)
+   }
+  }
   for(let i=0;i<=n;i++){
-   const p=mix(a,b,i/n),y=surface(p)
-   if(y===null||Math.abs(y-p.y)>1.01)return false
+   const p=mix(a,b,n?i/n:0),y=surface(p)
+   if(y===null||!follows&&Math.abs(y-p.y)>1.01)return false
+   const terrain=t?.samples&&terrainHeight(t,p,faces)
+   if(follows){
+    if(terrain==null||Math.abs(y-terrain)>.01)return false
+    p.y=y
+   }
+   low=Math.min(low,p.y);high=Math.max(high,p.y+h)
+   for(const box of boxes)if(overlaps(box,p,box.step?r:Math.max(0,r-.01),h))return false
    if(floors.some(f=>f.solid&&p.y<f.y-eps&&p.y+h>f.base+eps&&inside(p,f.poly)&&!f.cuts.some(c=>inside(p,c))))return false
-   if(t?.samples&&y===terrainHeight(t,p,faces)&&(cliff(t,p.x,p.z,faces)||slope(t,p.x,p.z)>(t.walkLimit??60)))return false
-   if(i%5===0||i===n){
-    const width=Math.ceil((r+5)/10)
-    for(let x=-width;x<=width;x++)for(let z=-width;z<=width;z++){
-     const group=bins.get(bin(p.x+x*10,p.z+z*10))
-     if(group)for(const e of group)nearby.add(e)
-    }
+   if(y===terrain){
+    // Points on the far border belong to the last authored cell.
+    const x=Math.min(p.x,t.west+t.w-eps),z=Math.min(p.z,t.south+t.h-eps)
+    if(cliff(t,x,z,faces)||slope(t,x,z)>(t.walkLimit??60))return false
    }
   }
   for(const e of nearby){
-   if(e.type==='seat')continue
-   if(e.base>=Math.max(a.y,b.y)+h||e.top<=Math.min(a.y,b.y))continue
+   if(e.base>=high||e.top<=low)continue
    // Furniture transforms from Unity can drift by fractions of a board pixel.
    if(segmentGap(a,b,e.a,e.b)<r+e.r-(e.type==='prop'?.01:eps))return false
   }
-  return !others.some(t=>t.y<Math.max(a.y,b.y)+h&&t.y+t.height>Math.min(a.y,b.y)&&pointGap(t,a,b)<r+t.radius-eps)
+  return !others.some(t=>t.y<high&&t.y+t.height>low&&pointGap(t,a,b)<r+t.radius-eps)
  }
  function landings(stops,r=2.5,h=5){
   const at=(p,q,y)=>{
@@ -274,6 +322,7 @@ export function geometry(map){
   for(const e of edges){
    if(e.type==='seat'||e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
    if(e.type==='foundation'&&entries.get(stops)?.stairs.slab===e.foundation)continue
+   if(e.right<Math.min(a.x,b.x)-r||e.left>Math.max(a.x,b.x)+r||e.front>Math.max(a.z,b.z)+r||e.back<Math.min(a.z,b.z)-r)continue
    const gap=segmentGap(a,b,e.a,e.b)
    if(gap>=r+e.r-eps)continue
    if(e.type==='solid'){
@@ -296,11 +345,14 @@ export function geometry(map){
  }
  let air
  function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
- function plan(a,b,r=2.5,h=5,others=[],mode='walk',blocked=[]){
+ function plan(a,b,r=2.5,h=5,others=[],mode='walk',blocked=[],work={left:7000}){
   const denied=new Set(blocked)
   const locked=blocked.length?map.rooms.filter(q=>denied.has(q.group)):[]
   const legal=(u,v)=>!locked.length||!crossesLocked(locked,[u,v],()=>true)
   if(mode==='fly')return flight().plan(a,b,r,h,others,legal)
+  if(others.some(t=>b.y<t.y+t.height&&b.y+h>t.y&&flat(b,t)<r+t.radius-eps))return null
+  // Exploration allies can pass through, but must finish on a free base.
+  others=others.filter(t=>!t.passThrough)
   // A native correction midway through a tread animation has a real
   // interpolated elevation. Accept only points along the authored path.
   function stairIndex(chain,p){
@@ -314,16 +366,51 @@ export function geometry(map){
    }
    return null
   }
-  const chainFor=stops=>{const [lo,hi]=landings(stops,r,h);return [lo,...stops,hi]}
-  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.01||flights.some(stops=>stairIndex(chainFor(stops),p)!==null)
+  const chains=new Map()
+  function chainFor(stops){
+   if(!chains.has(stops)){
+    const [lo,hi]=landings(stops,r,h)
+    chains.set(stops,[lo,...stops,hi])
+   }
+   return chains.get(stops)
+  }
+  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.11||flights.some(stops=>stairIndex(chainFor(stops),p)!==null)
   if(!grounded(a)||!grounded(b))return null
   const valid=(x,y)=>legal(x,y)&&walk(x,y,r,h,others)
+  const sameBand=(u,v)=>Math.abs(u.y-v.y)<=1.01||map.terrain?.samples&&onTerrain(u)&&onTerrain(v)
+  // PlaneGeometry changes slope at cell boundaries and the u=v diagonal.
+  // Keep true crests and hollows; an evenly sampled chord can miss them
+  // and leave a redirected token hovering above or buried under the grade.
+  function grade(result,a,b){
+   const t=map.terrain,x=a.x-t.west,z=a.z-t.south,dx=b.x-a.x,dz=b.z-a.z
+   const knots=[]
+   function crossings(start,delta){
+    const end=start+delta
+    for(let i=Math.floor(Math.min(start,end))+1;i<Math.max(start,end);i++)knots.push((i-start)/delta)
+   }
+   crossings(x,dx);crossings(z,dz);crossings(x-z,dx-dz)
+   knots.sort((a,b)=>a-b)
+   let last=0,prev=0,q=a
+   for(const k of [...knots,1]){
+    if(k<1&&(k-prev<1e-8||1-k<1e-8))continue
+    const v=k===1?b:mix(a,b,k)
+    if(v!==b)v.y=terrainHeight(t,v,faces)
+    const y=result.at(-1).y
+    if(prev>last&&Math.abs(q.y-y-(v.y-y)*(prev-last)/(k-last))>1e-6){
+     result.push(q);last=prev
+    }
+    q=v;prev=k
+   }
+   result.push(b)
+  }
   function horizontal(start,end){
+   if(!sameBand(start,end))return null
    const path=search(start,end)
    if(!path)return null
    const result=[start]
    for(let i=1;i<path.length;i++){
     const a=path[i-1],b=path[i],n=Math.ceil(length(a,b))
+    if(map.terrain?.samples&&onTerrain(a)&&onTerrain(b)){grade(result,a,b);continue}
     let prev=a
     for(let j=1;j<n;j++){
      const p=mix(a,b,j/n)
@@ -353,7 +440,7 @@ export function geometry(map){
     open.splice(i,0,node)
    }
    push(start,0,null)
-   for(let tries=0;open.length&&tries<3500;tries++){
+   for(let tries=0;open.length&&tries<3500&&work.left-- > 0;tries++){
     const node=open.pop(),p=node.p
     if(node.g>best.get(node.key))continue
     if(valid(p,end)){
@@ -368,38 +455,53 @@ export function geometry(map){
      }
      return path
     }
+    // Refine only near exposed stair corners. Retain coarse edges there,
+    // both to leave the fine grid and to avoid penalising open approaches.
+    const tight=corners.some(c=>Math.abs(c.y-p.y)<1.1&&flat(p,c)<r+1.7)
+    for(let step=1;step>=(tight?.25:1);step/=4)
     for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){
-     const q={x:Math.round(p.x)+x,y:p.y,z:Math.round(p.z)+z}
+     const q={x:(Math.round(p.x/step)+x)*step,y:p.y,z:(Math.round(p.z/step)+z)*step}
+     if((best.get(q.x+':'+q.z)??Infinity)<=node.g+flat(p,q))continue
      q.y=surface(q)
-     if(q.y===null||flat(p,q)<eps||Math.abs(q.y-p.y)>1.01||!valid(p,q))continue
+     if(q.y===null||flat(p,q)<eps||!valid(p,q))continue
      push(q,node.g+length(p,q),node)
     }
    }
    return null
   }
-  if((Math.abs(a.y-b.y)<=1.01||map.terrain?.samples&&terrainHeight(map.terrain,a)===a.y&&terrainHeight(map.terrain,b)===b.y)&&surface(a)===a.y&&surface(b)===b.y){
+  if(sameBand(a,b)&&Math.abs((surface(a)??Infinity)-a.y)<.11&&Math.abs((surface(b)??Infinity)-b.y)<.11){
    const direct=horizontal(a,b)
    if(direct||!entries.size||Math.abs(a.y-b.y)<eps)return direct
   }
-  for(const stops of flights){
-   const first=stops[0],last=stops.at(-1)
-   const [low,high]=landings(stops,r,h)
-   const chain=[low,...stops,high]
-   function attach(p){
-    const i=stairIndex(chain,p)
-    if(i!=null)return {index:i,path:[p]}
-    const index=p.y===last.y?chain.length-1:0
-    const path=horizontal(p,chain[index])
-    return path?{index,path}:null
+  // Search authored flights as a small graph. Each landing connects to
+  // other reachable mouths on its storey, never by a straight vertical hop.
+  // Reuse the same bounded horizontal search across connected flights.
+  const queue=[[a]],seen=new Set()
+  for(const route of queue){
+   const from=route.at(-1)
+   for(const stops of flights){
+    const chain=chainFor(stops),last=chain.length-1
+    const start=stairIndex(chain,from),goal=stairIndex(chain,b)
+    for(const i of start==null?[0,last]:[start]){
+     if(start==null&&goal==null&&seen.has(chain[last-i]))continue
+     const approach=start==null?horizontal(from,chain[i]):[from]
+     if(!approach)continue
+     for(const j of goal==null?[0,last]:[goal]){
+      if(i===j||goal==null&&seen.has(chain[j]))continue
+      const run=chain.slice(Math.floor(Math.min(i,j))+1,Math.ceil(Math.max(i,j)))
+      if(i>j)run.reverse()
+      const end=goal==null?chain[j]:b
+      const crossing=[approach.at(-1),...run,end]
+      if(crossing.some((p,k)=>k&&(!legal(crossing[k-1],p)||!stairClear(crossing[k-1],p,stops,r,h,others))))continue
+      const path=[...route,...approach.slice(1),...run,end]
+      if(goal!=null)return path
+      seen.add(end)
+      const exit=horizontal(end,b)
+      if(exit)return [...path,...exit.slice(1)]
+      queue.push(path)
+     }
+    }
    }
-   const left=attach(a),right=attach(b)
-   if(!left||!right)continue
-   const run=chain.slice(Math.floor(Math.min(left.index,right.index))+1,Math.ceil(Math.max(left.index,right.index)))
-   if(left.index>right.index)run.reverse()
-   const crossing=[left.path.at(-1),...run,right.path.at(-1)]
-   if(crossing.length>1&&crossing.some((p,i)=>i&&!stairClear(crossing[i-1],p,stops,r,h,others)))continue
-   const result=[...left.path,...run,...right.path.reverse()]
-   if(result.every((p,i)=>!i||legal(result[i-1],p)))return result
   }
   return null
  }
@@ -523,14 +625,14 @@ export function nearby(geo,from,end,others,locked,known,levelAt){
  if(!known(end)||geo.walk(end,end,from.radius,from.height,others))return null
  const height=Math.min(1,from.height/2)
  const clicked={...end,y:end.y+height}
- const candidates=[]
+ const candidates=[],work={left:3500}
  const limit=Math.ceil(from.radius*2+3)
  for(let x=-limit;x<=limit;x++)for(let z=-limit;z<=limit;z++){
   const d=x*x+z*z
   if(!d||d>limit*limit)continue
   const p={...end,x:end.x+x,z:end.z+z}
   const surface=geo.surface(p)
-  if(surface==null||Math.abs(surface-end.y)>.01||levelAt(surface)!==levelAt(end.y))continue
+  if(surface==null||Math.abs(surface-end.y)>Math.sqrt(d)*1.74+.01||levelAt(surface)!==levelAt(end.y))continue
   p.y=surface
   if(!known(p)||!geo.walk(p,p,from.radius,from.height,others))continue
   if(!geo.clear(clicked,{...p,y:p.y+height}))continue
@@ -538,7 +640,7 @@ export function nearby(geo,from,end,others,locked,known,levelAt){
  }
  candidates.sort((a,b)=>a.d-b.d||a.bias-b.bias)
  for(const {p} of candidates){
-  const path=geo.plan(from,p,from.radius,from.height,others,'walk',locked)
+  const path=geo.plan(from,p,from.radius,from.height,others,'walk',locked,work)
   if(path)return path
  }
  return null

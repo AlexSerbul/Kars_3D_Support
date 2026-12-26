@@ -255,7 +255,7 @@ export function relief(mat,kind,index,changed){
      paint*=vec3(.97,1.,1.07)*(.87+.26*grain)*(.78+.22*smoothstep(.02,.092,gap));
      paint=mix(vec3(.102,.079,.052),paint,smoothstep(.038-aa,.038+aa,gap));
     }`:''}
-    diffuseColor.rgb=${mat.transparent?'mix(paint,vec3(.168,.854,.604),.55)':'paint'};
+    diffuseColor.rgb=${mat.userData.previewTint?'mix(paint,vec3(.168,.854,.604),.55)':'paint'};
    }
    ${mat.roadMap?roadShader:''}
   `

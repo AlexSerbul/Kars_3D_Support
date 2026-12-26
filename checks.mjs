@@ -648,7 +648,8 @@ import {playElevations} from './rooms.mjs'
  }
  const shadow=T.ShaderChunk.shadowmap_pars_fragment
  assert.equal(shadow.split('float reach = smoothstep(4., 32., lightToPositionLength)').length,2)
- assert.equal(shadow.split('*spread,texelSize.y)').length,5)
+ assert.equal(shadow.split('*spread,texelSize.y)').length,2)
+ assert.ok(shadow.includes('tap<12;tap++'))
  assert.equal(T.ShaderChunk.lights_pars_begin.split('float karsBright').length,2)
  const f={id:'pit',asset:'Burning firepit',mount:{center:{x:0,y:0,z:0},heading:0,scale:1}}
  for(const asset of ['Torch','Torch bracket','Open hearth','Burning firepit','Beacon brazier']){

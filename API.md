@@ -99,3 +99,10 @@ In 0.4.22, `api.spatial.distance(a, b)` returns whole feet for two token bodies.
 `api.faceTarget(fromToken, toToken)` accepts current identified Token placeables in Play. It returns false for unavailable, hidden or stale participants and during GM player preview. Call once locally for a newly witnessed public attack, never during history replay. Turning affects only the rendered miniature. It writes no document, broadcasts no message and does not affect sight.
 
 An optional rules provider may implement `dropItem(token, data, modifiers, valid)` for a native Item drag onto a visible owned miniature. The modifiers contain altKey and shiftKey. Recheck `valid()` after async resolution before delegating to the native sheet. Return true when handled. No second canvas drop is dispatched. Actor placement remains independent.
+
+### Camera checks for new props
+
+- Register physical dimensions, mount and tags in the catalog. Verify collision separately from camera cutaway. A passable seat can still obscure a miniature. Reserve `floor` and `floor-decor` for flat decals.
+- In Play, assign one reveal ID per placement across all its physical mesh parts. Apply the camera shader to the color pass and any depth prepass. Keep effects, placement previews and flat decals out of the obstruction pass. Preserve shadows.
+- When batching, carry IDs with transforms through sorting, frustum culling and crown cuts. Test two identical assets with only one in front of a selected miniature. Orbit past both, change floors and deselect. The actual obstruction should fade around the miniature and restore when clear. Its neighbor should remain opaque.
+- Repeat with a painted copy and the unmodified batch. Check a dense forest with at least 12 batches to exercise the depth prepass. Verify that the cutaway reveals the area around the figure and that fog still hides unexplored rooms.
