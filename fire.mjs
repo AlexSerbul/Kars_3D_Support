@@ -98,8 +98,10 @@ export function attachFire(T,root,entry){
   vec3 color=mix(hue*vec3(.91,.029,.018),hue*vec3(1.,.39,.048),smoothstep(.09,.46,heat));
   color=mix(color,mix(hue,vec3(1.,.61,.003),.94),smoothstep(.44,.72,heat));
   color=mix(color,vec3(1.,.88,.24),smoothstep(.79,.96,heat));
-  gl_FragColor=vec4(color,alpha);
-  #include <colorspace_fragment>
+  // Average in the display space used for compositing, before multiplying by coverage.
+  vec3 soft=mix(hue*vec3(.72,.112,.22),hue,smoothstep(.08,.53,heat));
+  soft=mix(soft,mix(hue,vec3(1.,.94,.56),.94),smoothstep(.48,.80,heat));
+  gl_FragColor=mix(linearToOutputTexel(vec4(soft,alpha)),linearToOutputTexel(vec4(color,alpha)),.5);
   // Mostly alpha compositing with a small emission component at hot cores.
   gl_FragColor.rgb*=alpha*(1.+.13*smoothstep(.53,.86,heat)+.22*spark);
  }`})

@@ -1,4 +1,4 @@
-# Kars 3D Support 0.4.25
+# Kars 3D Support 0.4.26
 
 ## Outdoor scenes and lights
 
