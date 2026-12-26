@@ -94,8 +94,10 @@ export function attachFire(T,root,entry){
   alpha*=mix(.50+.21*life.w,.98,spark);
   if(alpha<.003)discard;
   float heat=1.-age-.35*edge+.10*fold+.063*sin(life.y);
-  vec3 color=mix(hue*vec3(.72,.112,.22),hue,smoothstep(.08,.53,heat));
-  color=mix(color,mix(hue,vec3(1.,.94,.56),.94),smoothstep(.48,.80,heat));
+  // Linear RGB. Keep pale yellow confined to the hottest parts of the fuel bed.
+  vec3 color=mix(hue*vec3(.91,.029,.018),hue*vec3(1.,.39,.048),smoothstep(.09,.46,heat));
+  color=mix(color,mix(hue,vec3(1.,.61,.003),.94),smoothstep(.44,.72,heat));
+  color=mix(color,vec3(1.,.88,.24),smoothstep(.79,.96,heat));
   gl_FragColor=vec4(color,alpha);
   #include <colorspace_fragment>
   // Mostly alpha compositing with a small emission component at hot cores.
