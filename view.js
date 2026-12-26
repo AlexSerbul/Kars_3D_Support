@@ -462,8 +462,9 @@ function inside(map,x,y,z){
 }
 function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
  if(finish)type=finish.timber?'timber':'panel'
- const k=edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
- if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,transforms:[]})
+ const railBatch=!!buildHost&&type==='timber'&&!previewGroup&&!ghostBuilding
+ const k=railBatch?'rail_'+level:edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
+ if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,railBatch,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
@@ -477,8 +478,8 @@ function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
  batches.get(k).transforms.push(m)
 }
 function flush(){
- for(let {level,type,color,groundBatch,transforms,edge} of batches.values()){
- const mat=type==='quad'?glows[color]:edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
+ for(let {level,type,color,groundBatch,transforms,edge,railBatch} of batches.values()){
+ const mat=railBatch?sectionMaterial('draftRail',{color,roughness:.87}):type==='quad'?glows[color]:edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
  if(type==='glass'){mat.userData.glazing=true;mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  const flat=type.startsWith('soil')
@@ -501,6 +502,7 @@ function flush(){
  if(transforms.some(m=>m.sides)){b.userData.parts=transforms;partitions.push(b)}
  if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
  if(transforms.some(m=>m.buildHost))b.userData.editorIds=transforms.map(m=>m.buildHost)
+ if(railBatch)b.userData.draftRail=true
  b.userData.ground=groundBatch
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
  transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
@@ -1317,7 +1319,7 @@ export function patchProps(a,removed,added,lightsChanged){
  if(removed.length){
   const ids=new Set(removed.map(f=>f.id))
   if(lightsChanged)for(let i=emitters.length-1;i>=0;i--)if(ids.has(emitters[i].fixture))emitters.splice(i,1)
-  props.remove(ids)
+  if(removed.some(f=>!f.rail))props.remove(ids)
   for(const id of ids)pinned.delete(id)
  }
  if(a.buildHierarchy?.pins?.length){
@@ -1326,7 +1328,9 @@ export function patchProps(a,removed,added,lightsChanged){
   for(const [id,key] of a.buildHierarchy.pins)if(ids.has(id)&&Number.isFinite(floors.get(key)))pinned.set(id,floors.get(key))
  }
  const offset=emitters.length
- assembleFixtures(a,added)
+ const railsChanged=removed.some(f=>f.rail)||added.some(f=>f.rail)
+ assembleFixtures(a,railsChanged?added.filter(f=>!f.rail):added)
+ if(railsChanged)patchRails(a)
  if(lightsChanged){
   fireShelter(emitters.slice(offset),[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
   const order=new Map(a.fixtures.map((f,i)=>[f.id,i]))
@@ -1337,6 +1341,32 @@ export function patchProps(a,removed,added,lightsChanged){
  for(const g of levels)for(const child of g.children)if(child.userData.meadow)child.patchProps?.(removed,added)
  populationVersion++;selection.changed();invalidate()
  return true
+}
+// Prepare timber when the GM chooses the tool, ahead of the first click.
+export function warmRails(){
+ if(!draftWalls||sectionMaterials.has('draftRail'))return
+ const material=sectionMaterial('draftRail',{color:0x643921,roughness:.87})
+ material.userData.detail='timber'
+ const sample=new T.InstancedMesh(shapes.box,material,1)
+ applyReveal(sample)
+ const batch=new T.Group()
+ batch.add(sample)
+ renderer.compile(batch,cam,scene)
+ sample.dispose()
+}
+// Rebuild the joined rails together, keeping slabs, stairs and furniture.
+function patchRails(a){
+ partitions=partitions.filter(m=>!m.userData.draftRail)
+ for(const g of levels)for(const m of [...g.children])if(m.userData.draftRail){
+  cutaway(m,false);m.removeFromParent();m.dispose()
+ }
+ assembleFixtures(a,a.fixtures.filter(f=>f.rail))
+ flush()
+ for(const g of levels)for(const m of g.children)if(m.userData.draftRail){
+  applyReveal(m)
+  if(g.userData.cutaway)cutaway(m,true)
+ }
+ geometryChanged();dirtyShadows()
 }
 function assembleFixtures(a,fixtures){
  const supports=new Map(a.objects.map(o=>[o.id,o]))
@@ -1508,7 +1538,8 @@ export function floor(up){setLimit(up?Infinity:upperY)}
 export function reset(){controls.target.set(...home);cam.position.copy(controls.target).add(new V(...focus));controls.update()}
 // The tabletop cylinder is narrower than its gameplay space. Never use
 // miniature dimensions for navigation, distance, adjacency or melee reach.
-export function miniDiameter(t){const full=(t.diameter||5)*3/5;return t.small?Math.max(full/3,full-1):full}
+import {miniDiameter} from './scene.mjs'
+export {miniDiameter}
 const pawns=new Map(),flights=new Map()
 export function holdFlight(id,allowed,speed){
  const pawn=pawns.get(id)

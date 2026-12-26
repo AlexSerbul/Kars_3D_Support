@@ -1,7 +1,7 @@
 import {manualTurn} from './facing.mjs'
 import {miniaturePreview} from './preview.mjs'
 import {rules} from './rules.mjs'
-import {id,smallFigure} from './scene.mjs'
+import {id,smallFigure,movementBody} from './scene.mjs'
 import {lit} from './vision.mjs'
 import {pathLength,distance,pointDistance,wholeFeet} from './spatial.mjs'
 const fmt=n=>Number(n.toFixed(1))+' ft'
@@ -70,7 +70,9 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed,c
    const m=measure(from,to)
    label.textContent='Planar '+fmt(m.horizontal)+' · Vertical '+fmt(m.vertical)+' · 3D '+fmt(m.direct)+'\nRange '+fmt(m.range)
    if(finish){
-    const route=walk.geometry().plan(from,to,from.radius,from.height)
+    const token=from.subject&&canvas.tokens.get(from.subject)
+    const radius=token?movementBody(from,token,game.system.id).radius:from.radius
+    const route=walk.geometry().plan(from,to,radius,from.height)
     label.textContent+=' · Walk '+(route?fmt(pathLength(route)):'unreachable')
    }else label.textContent+=' · Click for walk cost'
   }

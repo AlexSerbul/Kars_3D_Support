@@ -1,3 +1,4 @@
+import {movementBody} from './scene.mjs'
 import {isGhost} from './ghost.mjs'
 import {activeEncounter} from './melee.mjs'
 import {backing,sides} from './door-state.mjs'
@@ -21,6 +22,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  const leaders=ink.line('leader',false)
  const marks=new T.Group()
  v.space.add(marks)
+ const footprintOf=t=>movementBody(body(t),t,game.system.id)
  const lineMat=routeMaterial()
  const ghost=new T.Mesh(new T.CylinderGeometry(.5,.5,1,32),new T.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.52,depthWrite:false}))
  ghost.visible=false;v.space.add(ghost)
@@ -38,7 +40,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   m.scale.setScalar(unit.radius);m.position.set(p.x,p.y+.12,-p.z)
   marks.add(m)
   ghost.visible=valid
-  ghost.scale.set(unit.radius*1.2,unit.height,unit.radius*1.2)
+  ghost.scale.set(unit.radius*2,unit.height,unit.radius*2)
   ghost.position.set(p.x,p.y+unit.height/2,-p.z)
  }
  const ringMat=new T.MeshBasicMaterial({color:0x66f6e1,depthWrite:false,transparent:true})
@@ -201,7 +203,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   const t=selected()
   if(!t?.isOwner||busy)return
   if(mode&&activeEncounter()!==encounter){cancel();return}
-  const unit=body(t)
+  const unit=footprintOf(t)
   const from=legs.at(-1)?.path.at(-1)??unit
   let dest=kind==='fly'?v.plane(e,altitude??from.y):v.walkPoint(e,0)
   if(kind==='fly'&&dest){
@@ -218,7 +220,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    const center=t.document.getCenterPoint({x:0,y:0,elevation:0,width:t.document.width,height:t.document.height,shape:t.document.shape})
    dest=transform.fromBoard(Math.round(q.x-center.x)+center.x,Math.round(q.y-center.y)+center.y,dest.y)
   }
-  const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
+  const others=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(footprintOf)
   const speed=rules?.speed(t,'land')??0
   const route=[from,dest,unit.radius,unit.height,others,kind,lockedGroups(map)]
   const key=JSON.stringify(route)
@@ -292,18 +294,18 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  }
  function drawStop(t,end){
   clear()
-  if(end)circle(end,body(t))
+  if(end)circle(end,footprintOf(t))
  }
  function pathTo(t,end){
-  const p=body(t),others=canvas.tokens.placeables.filter(o=>o!==t&&allowed(o)).map(body)
+  const p=footprintOf(t),others=canvas.tokens.placeables.filter(o=>o!==t&&allowed(o)).map(footprintOf)
   const path=geo.plan(p,end,p.radius,p.height,others,'walk',lockedGroups(map))
   return path?.length>1?path:null
  }
  function redirect(job,end,required=false,arrive=null){
   if(!runnable(job))return false
   if(end&&!pathTo(job.token,end)){
-   const t=job.token,other=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(body)
-   const fit=!required&&nearby(geo,body(t),end,other,lockedGroups(map),known,levelAt)
+   const t=job.token,other=canvas.tokens.placeables.filter(o=>allowed(o)&&o!==t).map(footprintOf)
+   const fit=!required&&nearby(geo,footprintOf(t),end,other,lockedGroups(map),known,levelAt)
    if(fit)return redirect(job,fit.at(-1))
    if(!required){ui.notifications.info('No reachable destination.');return false}
    end=null
@@ -400,7 +402,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   const p=basis().fromBoard(end.x+center.x,end.y+center.y,end.elevation)
   if(!remoteAllowed(t,p))return
   const mesh=new T.Mesh(footprint,white)
-  mesh.scale.setScalar(body(t).radius);mesh.position.set(p.x,p.y+.12,-p.z)
+  mesh.scale.setScalar(footprintOf(t).radius);mesh.position.set(p.x,p.y+.12,-p.z)
   mesh.userData.destination=true;v.space.add(mesh);v.invalidate()
   remoteStops.set(t.id,{t,p,mesh})
   queueMicrotask(()=>{
@@ -477,8 +479,8 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
       return false
      }
      if(!routeAllowed(map,[body(t),...points]))return false
-     const blockers=canvas.tokens.placeables.filter(o=>o!==t&&o.actor&&o.isVisible&&!o.document.hidden&&!allowed(o)).map(body)
-     const safe=contactPath(body(t),points,blockers)
+     const blockers=canvas.tokens.placeables.filter(o=>o!==t&&o.actor&&o.isVisible&&!o.document.hidden&&!allowed(o)).map(footprintOf)
+     const safe=contactPath(footprintOf(t),points,blockers)
      const stopped=safe!==points
      if(stopped&&!safe.length){ui.notifications.info('Movement blocked at contact.');return false}
      const nativePath=waypoints(safe),doc=t.document
@@ -771,10 +773,11 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(activeEncounter()||mode){
    ui.notifications.info('Move within reach of the door first.');return false
   }
-  const stops=approachPoints(unit,d)
-  if(d.open&&d.swung)stops.push(...approachPoints(unit,{...d,closed:d.swung}))
+  const base=footprintOf(t)
+  const stops=approachPoints(base,d)
+  if(d.open&&d.swung)stops.push(...approachPoints(base,{...d,closed:d.swung}))
   for(const end of stops){
-   if(blocksClose({...unit,...end},d)||!known(end)||!geo.walk(end,end,unit.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
+   if(blocksClose({...unit,...end},d)||!known(end)||!geo.walk(end,end,base.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
    const path=pathTo(t,end)
    if(!path)continue
    if(job)return redirect(job,end,false,arrive)&&job.fixing

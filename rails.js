@@ -92,6 +92,39 @@ function* join(objects,fixtures,f,p,side,base){
    }
  }
 }
+// Work in the terminal flight's frame. A rim may be inset from the
+// actual landing, or cross a stair whose endpoint is inside the deck.
+// Keep parallel guards and rails on other floors intact.
+function passages(objects,base){
+ const result=[]
+ for(const stair of objects){
+  const path=stair.stairs?.path
+  if(!path?.length||!(stair.width>0))continue
+  for(const [tip,prev] of [[path[0],path[1]],[path.at(-1),path.at(-2)]]){
+   if(!prev||Math.abs(tip.y-base)>.01)continue
+   const axis=unit(prev,tip)
+   result.push({tip,axis,width:stair.width/2+.16,depth:Math.min(length(prev,tip),5)})
+  }
+ }
+ return result
+}
+function spans(p,q,doors){
+ let runs=[[0,1]]
+ for(const {tip,axis,width,depth} of doors){
+  const lateral=a=>(a.x-tip.x)*axis.z-(a.z-tip.z)*axis.x
+  const start=lateral(p),delta=lateral(q)-start
+  if(Math.abs(delta)<.001||Math.abs(delta)<length(p,q)*.25)continue
+  const center=-start/delta,half=width/Math.abs(delta)
+  const lo=Math.max(0,center-half),hi=Math.min(1,center+half)
+  if(hi<=lo)continue
+  const hit=mix(p,q,Math.max(lo,Math.min(hi,center)))
+  const along=(hit.x-tip.x)*axis.x+(hit.z-tip.z)*axis.z
+  if(along< -depth-.05||along>1.25)continue
+  runs=runs.flatMap(([a,b])=>hi<=a||lo>=b?[[a,b]]:
+   [[a,lo],[hi,b]].filter(([u,v])=>(v-u)*length(p,q)>.12))
+ }
+ return runs
+}
 export function* railRuns(objects,f,fixtures=[]){
  const host=objects.find(o=>o.id===f.host)
  if(!host)return
@@ -111,6 +144,7 @@ export function* railRuns(objects,f,fixtures=[]){
    path=source.map((p,i)=>corner(source,i,.25*Math.sign(area)*(guide?-1:1),loop))
    if(loop){source.push(source[0]);path.push(path[0])}
  }
+ const doors=host.stairs||!loop?[]:passages(objects,base)
  const up=(p,n)=>({...p,y:p.y+n})
  for(let i=1;i<nodes.length;i++){
    if(gaps.includes(i-1))continue
@@ -119,20 +153,24 @@ export function* railRuns(objects,f,fixtures=[]){
      const d=length(source[j-1],source[j]),a=Math.max(0,nodes[i-1]-at),b=Math.min(d,nodes[i]-at)
      at+=d
      if(b<=a)continue
-     const p=mix(path[j-1],path[j],a/d),q=mix(path[j-1],path[j],b/d)
-     // Posts follow distance along the authored path, including through a turn.
-     const count=Math.ceil((b-a)*2)
-     for(let k=0;k<count;k++){
-       const foot=mix(p,q,k/count)
-       if(since++%7===0)yield {p:foot,q:up(foot,h),base,post:true}
+     const start=mix(path[j-1],path[j],a/d),end=mix(path[j-1],path[j],b/d)
+     for(const [lo,hi] of spans(start,end,doors)){
+       const p=mix(start,end,lo),q=mix(start,end,hi)
+       if(lo>0)since=0
+       // Posts follow distance along the authored path, including through a turn.
+       const count=Math.ceil((b-a)*(hi-lo)*2)
+       for(let k=0;k<count;k++){
+         const foot=mix(p,q,k/count)
+         if(since++%7===0)yield {p:foot,q:up(foot,h),base,post:true}
+       }
+       if(hi<1||Math.abs(at-d+b-nodes[i])<.001||guide&&j===(loop?source.length-2:source.length-1)&&b===d)
+         yield {p:q,q:up(q,h),base,post:true}
+       if(!host.stairs&&!cut){
+         if(!guide||j===1&&a===0)yield* join(objects,fixtures,f,p,-1,base)
+         if(!guide||j===source.length-1&&b===d)yield* join(objects,fixtures,f,q,1,base)
+       }
+       for(const lift of [h,h*.42])yield {p:up(p,lift),q:up(q,lift),base}
      }
-     if(Math.abs(at-d+b-nodes[i])<.001||guide&&j===(loop?source.length-2:source.length-1)&&b===d)
-       yield {p:q,q:up(q,h),base,post:true}
-     if(!host.stairs&&!cut){
-       if(!guide||j===1&&a===0)yield* join(objects,fixtures,f,p,-1,base)
-       if(!guide||j===source.length-1&&b===d)yield* join(objects,fixtures,f,q,1,base)
-     }
-     for(const lift of [h,h*.42])yield {p:up(p,lift),q:up(q,lift),base}
    }
  }
 }

@@ -18,8 +18,13 @@ export function miniaturePath(value){
  return !path||typeof path!=='string'||path.endsWith('/')||/^(?:kars-3d-support:)?(?:Knight|Barbarian|Rogue|Mage)(?:\.glb)?$/i.test(path)||/^\/?modules\/kars-3d-support\/minis\/(?:Knight|Barbarian|Rogue|Mage)\.glb$/i.test(path)?defaultMini:path
 }
 export function resolveAsset(key){return assets.get(key)??null}
-// Only render descriptors use this. A synthetic token actor can have a
-// different prepared size from its world actor, even at identical width.
+export function miniDiameter(t){const full=(t.diameter||5)*3/5;return t.small?Math.max(full/3,full-1):full}
+// Keep the rules body intact for reach, sight, areas and measurements.
+export function movementBody(shape,token,system){
+ const radius=miniDiameter({diameter:shape.radius*2,small:smallFigure(token,system)})/2
+ return {...shape,radius}
+}
+// Synthetic actors can differ in size from their world actor at identical width.
 export function smallFigure(token,system){
  if(system!=='pf2e')return false
  const actor=token.document?.actor??token.actor

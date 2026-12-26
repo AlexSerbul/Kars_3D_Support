@@ -1046,3 +1046,39 @@ import {playElevations} from './rooms.mjs'
  assert.equal(sources[2].fixedLamp,lamps[1])
  console.log('PASS draft shadow slots recover after deleting an over-cap light')
 }
+
+{
+ const {movementBody}=await import('./scene.mjs')
+ const {railRuns}=await import('./rails.js')
+ const shape=cylinder(0),medium=movementBody(shape,{},'pf2e')
+ assert.equal(shape.radius,2.5)
+ assert.equal(medium.radius,1.5)
+ assert.equal(movementBody(shape,{actor:{size:'sm'}},'pf2e').radius,1)
+ const map=landing()
+ const stops=Array.from({length:12},(_,i)=>p(i-5.5,(i+1)/2))
+ const stairs={path:[p(-6),p(6,6)],stops,cuts:[],slab:'deck'}
+ const flight={id:'flight',kind:'Stairs',width:5,y:0,rise:6,stairs}
+ const deck={kind:'Floor',closed:true,id:'deck',y:6,points:[{x:6,y:-2.5},{x:6,y:12},{x:20,y:12},{x:20,y:-2.5}]}
+ const wall={kind:'Wall',points:[{x:-20,y:-2.5},{x:20,y:-2.5}],y:0,rise:14,openings:[]}
+ map.objects.push(deck,flight,wall)
+ const rim={id:'rim',asset:'Railing',scale:1,host:'deck',rail:{side:1,gaps:[],nodes:[0,14.5]}}
+ map.fixtures.push(rim,{...rim,id:'side',host:'flight',rail:{side:1,gaps:[],nodes:[0,12]}})
+ const g=geometry(map),from=p(-13,0,1),to=p(14,6,1)
+ assert.ok(g.plan(from,to,medium.radius)&&g.plan(to,from,medium.radius))
+ assert.equal(g.plan(from,to,medium.radius,5,[{...medium,...p(0,3)}]),null)
+ assert.equal(g.plan(from,to,3),null)
+ assert.ok(g.walk(p(),p(),1.5,5,[{...medium,x:3}]))
+ assert.ok(!g.walk(p(),p(),1.5,5,[{...medium,x:2.9}]))
+ const runs=()=>[...railRuns(map.objects,rim)]
+ assert.ok(runs().length&&runs().every(s=>s.p.z>=2.5&&s.q.z>=2.5))
+ deck.y=12
+ assert.ok(runs().some(s=>s.p.z<0&&s.q.z>0))
+ deck.y=6
+ rim.rail.gaps=[0]
+ assert.equal(runs().length,0)
+ rim.rail.gaps=[]
+ const cut={...deck,id:'cut',kind:'FloorCut',floorOwner:'deck'}
+ map.objects.push(cut);rim.rail.guide='cut'
+ assert.ok(runs().length&&runs().every(s=>s.p.z>=2.5&&s.q.z>=2.5))
+ console.log('PASS base spacing, guarded wall-side stair ascent and descent, rim, cut, separate floor and blockers')
+}

@@ -814,7 +814,7 @@ const authoring={
    else if(!changed.length&&doors===priorDraft.doors){
     const touched=[...removed,...added],ids=new Set(touched.map(f=>f.id))
     const unchanged=key=>JSON.stringify(JSON.parse(key).filter(([id])=>!ids.has(id)))
-    if(touched.length&&touched.every(f=>f.id&&f.mount&&!f.rail)&&
+    if(touched.length&&touched.every(f=>f.id&&(f.mount||f.rail))&&
        (pinKey===priorDraft.pinKey||unchanged(pinKey)===unchanged(priorDraft.pinKey))){
      lightsChanged=touched.some(f=>fixtureLights(f).length)
      fast=v.patchProps(data,removed,added,lightsChanged)
@@ -841,6 +841,7 @@ const authoring={
   v.roof(roof,true)
  },
  ghost:data=>{if(editing)v.ghost(data,map)},
+ warmRails:()=>{if(editing)v.warmRails()},
  moveDraftProps:items=>editing&&v.moveDraftProps(items),
  pickObject:e=>editing?v.pickObject(e):null,
  highlightSelection:ids=>{if(editing)v.highlightSelection(ids)},
