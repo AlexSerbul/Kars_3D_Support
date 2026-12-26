@@ -102,6 +102,19 @@ function soften(data,width,height,sx,sy,t,roads){
 }
 
 
+// Extend the terminal tangent beyond a map seam. This keeps the entire
+// diagonal cross-section at the boundary without changing the saved path.
+export function continued(t,l){
+ if(l.closed||!Array.isArray(l.points)||l.points.length<2)return l
+ const edge=(a,b)=>{
+  if(!a||!b||Math.min(Math.abs(a.x-t.west),Math.abs(a.x-t.west-t.w),Math.abs(a.y-t.south),Math.abs(a.y-t.south-t.h))>.0001)return
+  const x=a.x-b.x,y=a.y-b.y,d=Math.hypot(x,y)
+  if(d>1e-5)return {x:a.x+x*(4*l.radius+4)/d,y:a.y+y*(4*l.radius+4)/d}
+ }
+ const pts=l.points,start=edge(pts[0],pts[1]),end=edge(pts.at(-1),pts.at(-2))
+ if(!start&&!end)return l
+ return {...l,points:[...(start?[start]:[]),...pts,...(end?[end]:[])]}
+}
 export function roadField(t){
  if(!Array.isArray(t.layers)||![t.w,t.h,t.west,t.south].every(Number.isFinite)||t.w<1||t.h<1)return null
  const roads=t.layers.filter(l=>l?.tool==='Road'&&types.includes(l.surface)&&Array.isArray(l.points)&&l.points.length>1&&Number.isFinite(l.radius)&&l.radius>0&&l.radius<=100)
@@ -109,8 +122,8 @@ export function roadField(t){
  const density=Math.min(5,1536/Math.max(t.w,t.h))
  const width=Math.ceil(t.w*density),height=Math.ceil(t.h*density)
  const sx=width/t.w,sy=height/t.h,data=new Uint8Array(width*height*2)
- for(const l of roads){
-  const r=l.radius,fade=Math.max(.38,Math.min(1.25,.24*r)),extent=r+fade
+ for(const road of roads){
+  const l=continued(t,road),r=l.radius,fade=Math.max(.38,Math.min(1.25,.24*r)),extent=r+fade
   const total=l.points.reduce((n,p,i)=>i?n+(Math.hypot(p?.x-l.points[i-1]?.x,p?.y-l.points[i-1]?.y)||0):0,0)
   const taper=Math.min(total*.48,Math.max(1.5,1.25*r))
   let along=0

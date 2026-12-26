@@ -841,6 +841,10 @@ import {playElevations} from './rooms.mjs'
  const objects=[{kind:'Foundation',y:5},{kind:'Foundation',y:5},{kind:'Wall',y:18}]
  const map={objects}
  assert.deepEqual(draftBands(map),[5])
+ map.buildHierarchy={floors:[{id:'upper',y:15},{id:'lower',y:5}]}
+ assert.deepEqual(draftBands(map),[5,15])
+ assert.equal(playElevations(map),null)
+ delete map.buildHierarchy
  objects.push({kind:'Floor',y:25},{kind:'Floor',y:15})
  assert.deepEqual(draftBands(map),[5,15,25])
  assert.equal(playElevations(map),null)
@@ -892,7 +896,18 @@ import {playElevations} from './rooms.mjs'
  const pixel=(x,y,c)=>f.data[2*((y-t.south)*5*f.width+(x-t.west)*5)+c]
  assert.deepEqual([f.width,f.height],[200,100])
  for(let x=-9;x<24;x++)assert.equal(pixel(x,23,0),255)
- assert.ok(pixel(-12,23,0)>0&&pixel(-12,23,0)<pixel(-11,23,0))
+ assert.equal(pixel(-12,23,0),255)
+ for(const [x,y,X,Y] of [[-12,23,5,23],[28,24,10,24],[0,14,0,20],[0,34,0,24],[-12,23,0,31]]){
+  const layer=line('dirt',x,y,X,Y)
+  const before=structuredClone(layer)
+  const a=roadField({...t,layers:[layer]})
+  assert.deepEqual(layer,before)
+  const i=Math.min(199,(x+12)*5),j=Math.min(99,(y-14)*5)
+  assert.equal(a.data[2*(j*200+i)],255)
+  if(Y===31)assert.equal(a.data[2*((j-9)*200+i)],255)
+  layer.points.reverse()
+  assert.deepEqual(roadField({...t,layers:[layer]}),a)
+ }
  assert.ok(pixel(26,23,0)<pixel(25,23,0))
  assert.ok(pixel(12,25,0)>150) // extra wear cuts the inside corner
  const same=roadField({...t,layers:t.layers.map(l=>({...l,surface:'dirt'}))})

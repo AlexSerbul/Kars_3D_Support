@@ -1,3 +1,4 @@
+import {continued} from './roads.mjs'
 import * as T from './three.module.js'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {catalog} from './core-index.mjs'
@@ -38,7 +39,7 @@ function plantingArea(m){
   }
   for(let i=o.closed?0:1;i<pts.length;i++)line(pts[(i+pts.length-1)%pts.length],pts[i],r)
  }
- for(const l of Array.isArray(t.layers)?t.layers:[])if(l?.tool==='Road')path(l,l.radius*1.35+.7)
+ for(const l of Array.isArray(t.layers)?t.layers:[])if(l?.tool==='Road')path(continued(t,l),l.radius*1.35+.7)
  for(const o of m.objects)path(o,o.stairs?(o.width??6)/2+1.5:1.6)
  for(const r of m.rooms??[])if(!r.orphan&&!r.openTop)path({...r,closed:true},1)
  for(const f of m.fixtures){

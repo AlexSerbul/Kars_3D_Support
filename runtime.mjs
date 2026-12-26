@@ -811,8 +811,8 @@ Hooks.on('updateScene',(scene,changes)=>{
 // Compare Build geometry independently of draft history. A wall-only edit
 // keeps every untouched edge, prop, floor, light and roof in place.
 let priorDraft
-function draftKey({objects,doors,rooms,fixtures,terrain,underground,undergroundFloors,origin}){
- return JSON.stringify([objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
+function draftKey({buildHierarchy,objects,doors,rooms,fixtures,terrain,underground,undergroundFloors,origin}){
+ return JSON.stringify([buildHierarchy?.pins,buildHierarchy?.floors?.map(f=>[f.id,f.y]),objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
  meadow:1,surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,

@@ -399,7 +399,7 @@ function roofParts(objects){
   const touched=new Set(parts.filter(other=>box.intersectsBox(other.geometry.boundingBox)).map(other=>other.userData.group))
   const group=[...touched][0]??m.uuid
   for(const other of parts)if(touched.has(other.userData.group))other.userData.group=group
-  Object.assign(m.userData,{editorId:o.id,footprint:o.points,base:o.y,group})
+  Object.assign(m.userData,{editorId:o.id,footprint:o.points,base:pinned.get(o.id)??o.y,group})
   parts.push(m);levels[2].add(m)
  }
  hasRoof=parts.length>0
@@ -820,7 +820,7 @@ export function patchWalls(data,changed){
  selection.changed()
  dropMeshes(removed)
  for(const {o,next,dirty} of plans){
-  draftWalls.set(o.id,next);level=storeyGroup(o.y)
+  draftWalls.set(o.id,next);level=storeyGroup(o.y,o.id)
   wall(o,true,data,next,dirty)
  }
  flush()
@@ -1188,7 +1188,9 @@ let home,focus,ground
 let upperY=Infinity,bands=[],storeyLimit=Infinity
 // Index 2 stays reserved for roofs. Each higher storey gets its own
 // batch so a flight preview can expose just the floors below the aim.
-function storeyGroup(y){
+let pinned=new Map()
+function storeyGroup(y,id){
+ y=pinned.get(id)??y
  const i=bands.findLastIndex(base=>base<=y+.0005)
  return i<0?0:i===0?1:i+2
 }
@@ -1255,7 +1257,7 @@ export function refreshDraft(map,retain=true,editing=false){
 function assemble(a,qa){
  const contacts=wallContacts(a.objects)
  if(!previewGroup)wallEnds=contacts
- for(let o of a.objects){level=storeyGroup(o.y)
+ for(let o of a.objects){level=storeyGroup(o.y,o.id)
  if(['Floor','Foundation'].includes(o.kind)){
   groundBatch=true
   slab(o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points))
@@ -1280,7 +1282,7 @@ function assemble(a,qa){
    if(f.rail){
      if(draftWalls)buildHost=f.id
      for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
-       level=storeyGroup(base)
+       level=storeyGroup(base,f.id)
        const u=new V(p.x,p.y,-p.z),v=new V(q.x,q.y,-q.z)
        const mid=u.clone().lerp(v,.5),length=u.distanceTo(v)
        if(length<.001)continue
@@ -1294,7 +1296,7 @@ function assemble(a,qa){
      buildHost=null
    }else if(f.mount){
      const base=legacyName(f)==='Torch'?supports.get(f.host)?.y:f.mount.center.y
-     level=storeyGroup(base)
+     level=storeyGroup(base,f.id)
      let best=Infinity
      for(const {p,q,L,pair} of wallRuns.get(f.host)?.filter(Boolean)??[]){
       const u=(q.x-p.x)/L,v=(q.y-p.y)/L
@@ -1309,6 +1311,12 @@ function assemble(a,qa){
  }
 }
 export function build(a,qa,retainCamera=false){
+ pinned=new Map()
+ if(draftWalls&&a.buildHierarchy?.pins?.length){
+  const floors=new Map(a.buildHierarchy.floors.map(f=>[f.id,f.y]))
+  for(const [id,key] of a.buildHierarchy.pins)if(Number.isFinite(floors.get(key)))pinned.set(id,floors.get(key))
+  for(const wall of a.objects)if(pinned.has(wall.id))for(const op of wall.openings??[])pinned.set(op.id,pinned.get(wall.id))
+ }
  openingPaint=paints(a)
  zoneCount=zone=0
  geometryChanged()
@@ -1849,7 +1857,7 @@ export function doors(states){
       leaf.geometry.addEventListener('dispose',()=>band.geometry.dispose())
       leaf.add(band)
       leaf.traverse(applyReveal)
-      levels[storeyGroup(a.y)].add(leaf)
+      levels[storeyGroup(a.y,state.opening)].add(leaf)
       if(leaf.parent.userData.cutaway)cutaway(leaf,true)
       sides=openingSides.get(state.opening);trackPartition(leaf);sides=null
       leaf.visible=!covered(leaf.userData.sides,wallStatus)

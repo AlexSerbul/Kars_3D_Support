@@ -21,10 +21,11 @@ function deckElevations(map,native=[]){
  return [...ys].sort((a,b)=>a-b)
 }
 // Match Build's physical floor selector, including raised foundations.
-// Manual hierarchy groups never change the world-space cut planes.
+// Manual elevations only participate in Build, never in Play or fog.
 export function draftBands(map){
- if(map.undergroundFloors?.length)return map.undergroundFloors.slice(1).map(f=>f.y)
- return deckElevations(map).slice(1)
+ const levels=map.undergroundFloors?.length?map.undergroundFloors.map(f=>f.y):deckElevations(map)
+ const manual=(map.buildHierarchy?.floors??[]).map(f=>f.y).filter(Number.isFinite)
+ return [...new Set([...levels,...manual])].sort((a,b)=>a-b).slice(1)
 }
 export function playElevations(map,native=[]){
  return map.undergroundFloors?.length?deckElevations(map,native):null
