@@ -1,3 +1,4 @@
+import {manualTurn} from './facing.mjs'
 import {miniaturePreview} from './preview.mjs'
 import {rules} from './rules.mjs'
 import {id,smallFigure} from './scene.mjs'
@@ -154,7 +155,7 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed,c
   else{
    const t=pick(e)
    if(!t||!game.user.isGM)return
-   t.document.update({rotation:(t.document.rotation+Math.sign(e.deltaY)*15+360)%360})
+   void manualTurn(t.document,v.pawns.get(t.id)?.userData.facingYaw,Math.sign(e.deltaY)).catch(e=>console.warn('Could not rotate miniature',e))
   }
   e.preventDefault();e.stopImmediatePropagation()
  },{capture:true,passive:false})

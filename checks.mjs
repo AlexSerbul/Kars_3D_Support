@@ -905,3 +905,26 @@ import {playElevations} from './rooms.mjs'
  mat.dispose();assert.equal(n,1)
  console.log('PASS mixed road junctions, coverage order, feather, legacy terrain and texture disposal')
 }
+
+{
+ const {manualTurn}=await import('./facing.mjs')
+ const id='kars-3d-support',writes=[]
+ const doc={rotation:30,_source:{x:5,y:10,rotation:30},flags:{[id]:{}},async update(change){
+  await Promise.resolve()
+  writes.push(change.rotation)
+  this._source.rotation=this.rotation=change.rotation
+  if(change.flags)this.flags=change.flags
+ }}
+ doc.flags[id].facing={...doc._source,yaw:Math.PI/2}
+ await manualTurn(doc,undefined,1)
+ assert.equal(doc.flags[id].facing,null)
+ await Promise.all([-1,-1,-1].map(d=>manualTurn(doc,undefined,d)))
+ assert.deepEqual(writes,[285,270,240])
+ doc.flags[id].facing={...doc._source,attack:true,yaw:135*Math.PI/180}
+ await manualTurn(doc,undefined,1)
+ assert.equal(doc.rotation,240)
+ assert.equal(doc.flags[id].facing,null)
+ await manualTurn(doc,15.25*Math.PI/180,1)
+ assert.equal(doc.rotation,359.75)
+ console.log('PASS manual turns from visible and saved movement, attack, same native angle, queued clicks and wrap')
+}

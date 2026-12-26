@@ -55,3 +55,27 @@ export function saveAttack(doc,yaw){
  if(old&&Math.abs(old.yaw-yaw)<1e-7)return
  void doc.setFlag(id,'facing',{x,y,rotation,yaw,attack:true}).catch(e=>console.warn('Could not save miniature facing',e))
 }
+// Wheel events can arrive faster than a document round trip. Keep one write
+// in flight per token and accumulate the remaining clicks against its goal.
+const turns=new WeakMap()
+export async function manualTurn(doc,visibleYaw,direction){
+ if(!direction)return
+ const pending=turns.get(doc)
+ const yaw=Number.isFinite(visibleYaw)?visibleYaw:savedHeading(doc)?.yaw
+ const start=pending?.goal??(Number.isFinite(yaw)?-yaw*180/Math.PI:doc.rotation)
+ const goal=((Math.round((start+direction*15)*1e6)%360000000+360000000)%360000000)/1e6
+ if(pending){pending.goal=goal;return}
+ const turn={goal}
+ turns.set(doc,turn)
+ try{
+  const {x,y}=doc._source
+  while(true){
+   const rotation=turn.goal,change={rotation}
+   // The new angle can equal the old native rotation. Clear the movement
+   // override even when Foundry strips that unchanged field from the diff.
+   if(doc.flags?.[id]?.facing)change.flags={[id]:{facing:null}}
+   await doc.update(change,{animate:false})
+   if(turn.goal===rotation||doc._source.x!==x||doc._source.y!==y)break
+  }
+ }finally{turns.delete(doc)}
+}

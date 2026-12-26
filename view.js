@@ -1583,7 +1583,12 @@ export function sync(list,selected){
    dirtyShadows(p.userData.ready,true)
  }
  const nativeYaw=-T.MathUtils.degToRad(t.rotation||0)
- if(p.userData.nativeYaw!==nativeYaw||t.team===3){
+ const resetYaw=p.userData.nativeYaw!==nativeYaw||(p.userData.savedYaw!=null&&!t.heading)
+ if(resetYaw&&p.userData.ready){
+  applyYaw(p,nativeYaw)
+  dirtyShadows(false,true);invalidate()
+ }
+ if(resetYaw||t.team===3){
   rotating.delete(p);p.userData.facingYaw=undefined;p.userData.nativeYaw=nativeYaw
  }
  if(t.team!==3&&t.heading){

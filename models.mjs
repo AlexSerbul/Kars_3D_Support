@@ -129,7 +129,7 @@ export function dress(pawn,t,refresh){
  const show=cfg.showBase!==false
  applyTokenBase(pawn,t)
  pawn.children[2].position.y=t.height*(show?.55:.45)
- const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.offsetX,cfg.offsetY,cfg.offsetZ,cfg.yaw,t.rotation,t.pose==='prone',t.ghost])
+ const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.offsetX,cfg.offsetY,cfg.offsetZ,cfg.yaw,t.pose==='prone',t.ghost])
  if(active.get(pawn)?.signature===signature)return
  release(pawn)
  const entry={signature,cleanup:[]}
@@ -154,7 +154,7 @@ export function dress(pawn,t,refresh){
    offset.position.y=0
   }
   group.userData.offsetYaw=T.MathUtils.degToRad(clamp(cfg.yaw,-360,360,0))
-   group.rotation.y=group.userData.offsetYaw+(pawn.userData.facingYaw??-T.MathUtils.degToRad(t.rotation||0))
+   group.rotation.y=group.userData.offsetYaw+(pawn.userData.facingYaw??pawn.userData.nativeYaw??-T.MathUtils.degToRad(t.rotation||0))
   // A tilted bounding box can put empty corners below the feet. Measure
    // actual vertices once per static asset and pose. Yaw never changes Y.
    const tilt=offset.rotation.x
