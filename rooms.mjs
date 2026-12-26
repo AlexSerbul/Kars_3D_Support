@@ -15,11 +15,19 @@ export function roomState(map,states,p){
 }
 // A saved fog interval can outlive its slab. It remains a privacy
 // boundary, but empty air must not cut off a flying miniature.
-export function playElevations(map,native=[]){
- if(!map.undergroundFloors?.length)return null
+function deckElevations(map,native=[]){
  const ys=new Set([0,...native])
  for(const o of map.objects)if(o.kind==='Floor'||o.kind==='Foundation')ys.add(o.y)
  return [...ys].sort((a,b)=>a-b)
+}
+// Match Build's physical floor selector, including raised foundations.
+// Manual hierarchy groups never change the world-space cut planes.
+export function draftBands(map){
+ if(map.undergroundFloors?.length)return map.undergroundFloors.slice(1).map(f=>f.y)
+ return deckElevations(map).slice(1)
+}
+export function playElevations(map,native=[]){
+ return map.undergroundFloors?.length?deckElevations(map,native):null
 }
 export function floorChanges(floors){
  return (floors??[]).filter((f,i)=>i&&f.underground!==floors[i-1].underground).map(f=>f.y)

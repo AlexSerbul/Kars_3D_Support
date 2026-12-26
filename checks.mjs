@@ -835,3 +835,18 @@ import {playElevations} from './rooms.mjs'
   console.log('PASS world token base, ready, live change, override and fallback')
  }finally{globalThis.game=originalGame;globalThis.Hooks=originalHooks}
 }
+
+{
+ const {draftBands,playElevations}=await import('./rooms.mjs')
+ const objects=[{kind:'Foundation',y:5},{kind:'Foundation',y:5},{kind:'Wall',y:18}]
+ const map={objects}
+ assert.deepEqual(draftBands(map),[5])
+ objects.push({kind:'Floor',y:25},{kind:'Floor',y:15})
+ assert.deepEqual(draftBands(map),[5,15,25])
+ assert.equal(playElevations(map),null)
+ objects.push({kind:'Floor',y:-10})
+ assert.deepEqual(draftBands(map),[0,5,15,25])
+ map.undergroundFloors=[{y:-10},{y:0},{y:13}]
+ assert.deepEqual(draftBands(map),[0,13])
+ console.log('PASS raised foundation Build bands, basement, explicit floors and unchanged Play')
+}

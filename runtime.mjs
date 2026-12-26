@@ -17,7 +17,7 @@ import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {roofClear} from './roofs.js'
 import {opening} from './rails.js'
 import {geometry} from './navigation.mjs'
-import {playElevations,undergroundAt,roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
+import {draftBands,playElevations,undergroundAt,roomAt,portalGraph,zonesAt,concealed as hiddenDoor} from './rooms.mjs'
 let editing=false
 import * as recipe from './scene.mjs'
 import * as spatial from './spatial.mjs'
@@ -808,11 +808,6 @@ Hooks.on('updateScene',(scene,changes)=>{
  if(!sceneOK()){stop()}
  else if(visible||!loaded)start()
 })
-function draftBands(data){
- if(data.undergroundFloors?.length)return data.undergroundFloors.slice(1).map(f=>f.y)
- const floors=[...new Set(data.objects.filter(o=>o.kind==='Floor').map(o=>o.y))].sort((a,b)=>a-b)
- return floors.slice(1)
-}
 // Compare Build geometry independently of draft history. A wall-only edit
 // keeps every untouched edge, prop, floor, light and roof in place.
 let priorDraft
