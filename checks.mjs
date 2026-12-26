@@ -1082,3 +1082,27 @@ import {playElevations} from './rooms.mjs'
  assert.ok(runs().length&&runs().every(s=>s.p.z>=2.5&&s.q.z>=2.5))
  console.log('PASS base spacing, guarded wall-side stair ascent and descent, rim, cut, separate floor and blockers')
 }
+
+{
+ const {chimney}=await import('./chimney.mjs')
+ const T=await import('./three.module.js')
+ const {fireShelter,lampFloors}=await import('./daylight.mjs')
+ const root=new T.Group()
+ root.scale.setScalar(1.3/.3048);root.position.y=5
+ const stack=chimney({asset:'Open hearth',chimney:{height:20}},root,false)
+ for(const y of [15,25,15,Infinity]){
+  assert.equal(stack.cut(y),!Number.isFinite(y))
+  stack.body.geometry.computeBoundingBox()
+  const top=stack.body.geometry.boundingBox.max.y*1.3+5+3.68*1.3
+  assert.ok(Math.abs(top-Math.min(y,5+23.68*1.3))<.001)
+ }
+ stack.cut(8);assert.equal(stack.body.visible,false);stack.dispose()
+ const deck=new T.Mesh(new T.BoxGeometry(6,.5,6))
+ deck.position.y=9.75;Object.assign(deck.userData,{slab:'upper',y:10})
+ const lamps=[[0,3],[0,12],[4,3]].map(([x,y])=>({position:new T.Vector3(x,y,0)}))
+ fireShelter(lamps,[deck],()=>false)
+ assert.equal(lamps[0].high,9.998);assert.equal(lamps[1].low,9.998);assert.ok(lamps[2].high>12)
+ const ordered=lampFloors(lamps.map((s,i)=>({userData:s,castShadow:i===1})))
+ assert.ok(Math.abs(ordered[0]-9.998)<.001&&Math.abs(ordered[3]-9.998)<.001)
+ console.log('PASS scaled chimney cut and restore, solid light boundaries and shadow-first lamp order')
+}

@@ -226,7 +226,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
-import {fireCurve,skyLight,fireLamp,fireShelter} from './daylight.mjs'
+import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
 let demoDarkness=null
@@ -363,6 +363,40 @@ function covers(part,p){
  }
  return hit
 }
+// Only camera-driven changes fade. Explicit floor and roof limits are immediate.
+const fadingRoofs=new Map()
+function roofMask(m,hide,instant){
+ const f=fadingRoofs.get(m)
+ if(!f&&!!m.userData.cutaway===hide)return
+ if(!instant&&!reduced){
+  if(f?.hide===hide)return
+  const opacity=f?.opacity??(hide?1:0)
+  if(m.userData.cutaway)cutaway(m,false)
+  fadingRoofs.set(m,{hide,opacity,time:performance.now()})
+ }else{
+  if(f)finishRoof(m)
+  cutaway(m,hide)
+ }
+}
+function finishRoof(m){
+ for(const mat of [m.material].flat())mat.opacity=mat.userData.fullOpacity??1
+ fadingRoofs.delete(m)
+}
+function fadeRoofs(now){
+ for(const [m,f] of fadingRoofs){
+  const step=Math.max(0,now-f.time)/320
+  f.time=now
+  f.opacity=Math.max(0,Math.min(1,f.opacity+(f.hide?-step:step)))
+  if(f.opacity===(f.hide?0:1)){
+   finishRoof(m)
+   cutaway(m,f.hide)
+   continue
+  }
+  const a=f.opacity*f.opacity*(3-2*f.opacity)
+  for(const mat of [m.material].flat())mat.opacity=mat.userData.fullOpacity*a
+  again=true
+ }
+}
 function ceiling(){
  const p=pawns.get(observed)
  const at=p?.visible?p.position:controls.target
@@ -386,14 +420,19 @@ function ceiling(){
  }
  for(const m of roofs){
   const hidden=!roofEnabled||m.userData.base>=storeyLimit-.0005||!forceRoof&&hide.has(m.userData.group)
-  if(m.userData.cutaway!==hidden)cutaway(m,hidden)
+  roofMask(m,hidden,!!draftWalls||!roofEnabled||forceRoof||m.userData.base>=storeyLimit-.0005||!!document.getElementById("kars-loading"))
  }
 }
 function roofParts(objects){
+ fadingRoofs.clear()
  const parts=[],seams=roofSeams(objects)
  for(const o of objects.filter(o=>o.roof)){
   const m=makeRoof([o],false,seams)
   if(!m)continue
+  if(!draftWalls)for(const mat of [m.material].flat()){
+   mat.userData.fullOpacity=mat.opacity
+   mat.transparent=true;mat.forceSinglePass=true
+  }
   m.geometry.computeBoundingBox()
   const box=m.geometry.boundingBox.clone().expandByScalar(.05)
   const touched=new Set(parts.filter(other=>box.intersectsBox(other.geometry.boundingBox)).map(other=>other.userData.group))
@@ -1132,7 +1171,7 @@ const lamps=new T.Group(),emitters=[]
 const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)
 let ghostBuilding=false
 const props=propLayer({scene,invalidate,tagZone,editing:()=>!!draftWalls,
- eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
+ limit:()=>storeyLimit,eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
  dirty:()=>{selection.changed();populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
 const selection=selectionLayer(scene,cam,()=>levels.flatMap(g=>g.children.filter(m=>m.isMesh&&
@@ -1187,12 +1226,14 @@ function lightFrame(now){
   if(!source)continue
   const lamp=source.fixedLamp??lamps.children[draftWalls?plain++:i]
   lamp.position.copy(source.position);lamp.color.copy(source.color)
+  lamp.userData.low=source.low;lamp.userData.high=source.high
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
   if(source.blaze){
    fireLamp(lamp,source,night,slot.gain)
    if(lamp.castShadow&&lamp.userData.range!==lamp.distance){lamp.userData.range=lamp.distance;cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true}
   }
  }
+ lampFloors(lamps.children)
 }
 function shadowLamp(l){
  l.userData.flame=true;l.castShadow=sun.castShadow;l.shadow.autoUpdate=false;l.shadow.needsUpdate=true;l.shadow.mapSize.set(256,256);l.shadow.camera.near=.18
@@ -1869,7 +1910,7 @@ export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
  if(revealingRooms)again=true
- animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();ceiling();reprojectDoor()
+ animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();ceiling();fadeRoofs(performance.now());reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  if(prepareDrag){prepareDrag=false;preparePreviews(renderer,scene,cam,pawns)}

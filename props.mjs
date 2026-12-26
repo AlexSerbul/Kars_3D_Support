@@ -12,7 +12,7 @@ import {attachFire} from './fire.mjs'
 
 import {woodland} from './copse.mjs'
 import {crownLine} from './tree-size.mjs'
-export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,tagZone}){
+export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,limit=()=>Infinity,tagZone}){
  const grove=woodland({scene,dirty,apply,invalidate,visible})
  const entries=new Set(),targets=[],solids=[]
  let docs=null
@@ -193,7 +193,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
    a.fx.mesh.visible=active
    if(a.stack){
     const plume=a.stack.mesh
-    plume.visible=active
+    plume.visible=a.stack.cut(limit())&&active
     if(active)plume.material.uniforms.time.value=now*.001
    }
    if(active){a.fx.update(now*.001);animate=true}

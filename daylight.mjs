@@ -1,4 +1,16 @@
 import * as T from './three.module.js'
+import {lampCapacity} from './light-pool.mjs'
+// Three sorts shadow casters first and keeps insertion order within each
+// group. The same uniform array backs every built-in lit material.
+const bands=new Float32Array((lampCapacity+2)*2)
+export function lampFloors(lamps){
+ let index=0
+ for(const shadow of [true,false])for(const l of lamps)if(l.castShadow===shadow){
+  bands[index++]=l.userData.low??-1e7
+  bands[index++]=l.userData.high??1e7
+ }
+ return bands
+}
 // Only the Support renderer imports this vendored copy. Encode the bright
 // radius in the negative decay of an opted-in lamp. Normal lights retain
 // Three's stock physical attenuation. No extra per-pixel scene loops.
@@ -9,6 +21,8 @@ export function fireCurve(){
  if(chunks.lights_pars_begin.includes('karsBright'))return
  if(!chunks.lights_pars_begin.includes(old)||!chunks.lights_fragment_begin.includes(point))throw Error('Unexpected lighting shader')
 
+ for(const lib of Object.values(T.ShaderLib))if(lib.uniforms.pointLights)lib.uniforms.karsBands={value:bands}
+ chunks.lights_pars_begin='uniform vec2 karsBands['+(lampCapacity+2)+'];\n'+chunks.lights_pars_begin
  const shadows=chunks.shadowmap_pars_fragment
  const at=shadows.indexOf('float getPointShadow(')
  const insert=shadows.indexOf('vec2 offset',at)
@@ -48,11 +62,13 @@ export function fireCurve(){
  // Keep sampler indices constant for shadowed lights. The remaining lights
  // share one short loop, including on devices with many local emitters.
  const plain=body.slice(0,body.indexOf('#if'))+body.slice(body.indexOf('RE_Direct('))
- function shade(code){
+ function shade(code,index){
   return `
+   float karsY=cameraPosition.y+dot(viewMatrix[1].xyz,geometryPosition);
+   vec2 karsRange=karsBands[ ${index} ];
    vec3 karsDelta=pointLight.position-geometryPosition;
    if((pointLight.distance==0.||dot(karsDelta,karsDelta)<pointLight.distance*pointLight.distance)
-     && any(notEqual(pointLight.color,vec3(0.)))){
+     && karsY>=karsRange.x && karsY<karsRange.y && any(notEqual(pointLight.color,vec3(0.)))){
     ${code}
    }`
  }
@@ -61,7 +77,7 @@ export function fireCurve(){
  for ( int i = 0; i < NUM_POINT_LIGHT_SHADOWS; i ++ ) {
   {
    pointLight = pointLights[ i ];
-   ${shade(body)}
+   ${shade(body,'i')}
   }
  }
  #pragma unroll_loop_end
@@ -69,7 +85,7 @@ export function fireCurve(){
  for(int karsIndex=NUM_POINT_LIGHT_SHADOWS;karsIndex<NUM_POINT_LIGHTS;++karsIndex){
   pointLight=pointLights[karsIndex];
   if(pointLight.distance<0.)break; // End of the packed Build lights.
-  ${shade(plain)}
+  ${shade(plain,'karsIndex')}
  }
  #endif
  `+direct.slice(lastLoop+'#pragma unroll_loop_end'.length)
@@ -86,14 +102,26 @@ export function skyLight(sky,sun,t){
 // Test actual ceiling geometry once at build time. Camera cutaways leave
 // shelter intact, and apertures in the mesh admit daylight.
 export function fireShelter(sources,cover,belowGround){
- if(!sources.some(s=>s.blaze))return
+ if(!sources.length)return
  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0)
  const bounds=cover.map(mesh=>{
   mesh.updateWorldMatrix(true,false)
   return {mesh,box:new T.Box3().setFromObject(mesh)}
  })
- for(const s of sources)if(s.blaze){
+ for(const s of sources){
   const {x,y,z}=s.position
+  s.low=-1e7;s.high=1e7
+  // Use actual solid slabs at the source, including authored cutouts.
+  // Cutaway visibility never removes a physical light boundary.
+  for(const {mesh,box} of bounds){
+   const top=mesh.userData.y
+   if(mesh.userData.slab==null||!Number.isFinite(top)||x<box.min.x||x>box.max.x||z<box.min.z||z>box.max.z)continue
+   ray.set(new T.Vector3(x,box.max.y+1,z),down);ray.far=box.max.y-box.min.y+2
+   if(!ray.intersectObject(mesh,false).length)continue
+   if(top<=y+.001)s.low=Math.max(s.low,top-.002)
+   else s.high=Math.min(s.high,top-.002)
+  }
+  if(!s.blaze)continue
   s.sheltered=belowGround(y)||bounds.some(({mesh,box})=>{
    if(box.max.y<=y||x<box.min.x||x>box.max.x||z<box.min.z||z>box.max.z)return false
    ray.set(new T.Vector3(x,box.max.y+1,z),down)

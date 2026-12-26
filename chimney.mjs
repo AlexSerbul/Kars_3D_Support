@@ -4,7 +4,7 @@ import {rgb} from './relief.mjs'
 
 // A closed course profile and a recessed flue. Work in local feet relative
 // to the mantel, then follow the hearth's GLB transform, including scale.
-export function shaft(height){
+export function shaft(height,limit=height){
  const xyz=[],uv=[],colors=[]
  const neck=Math.min(1.45,height*.37),cap=Math.min(.56,height*.39)
  const courses=[
@@ -15,6 +15,13 @@ export function shaft(height){
   [1.16,.93,height,1.19],[.62,.44,height,.85],
   [.56,.38,height-.08,.27],[.56,.38,height-cap,.055]
  ]
+ if(limit<height){
+  // Cut the original profile at the selected floor. Keep its taper and
+  // close the cut without moving the chimney crown down to this level.
+  const i=courses.findIndex(c=>c[2]>=limit)
+  const a=courses[i-1],b=courses[i],t=(limit-a[2])/(b[2]-a[2])
+  courses.splice(i,Infinity,a.map((v,j)=>v+(b[j]-v)*t))
+ }
  const corners=[[-1,1],[1,1],[1,-1],[-1,-1]]
  function vertex(j,i){
   const [w,d,y,gain]=courses[j],[x,z]=corners[i%4]
@@ -101,7 +108,20 @@ export function chimney(f,root,ghost){
  root.add(body)
  const mesh=ghost?null:plume()
  if(mesh){mesh.position.y=h;body.add(mesh)}
- return {body,mesh,dispose(){
+ let shown=h
+ function cut(y){
+  body.updateWorldMatrix(true,false)
+  const e=body.matrixWorld.elements
+  const end=Math.max(0,Math.min(h,(y-e[13])/e[5]))
+  body.visible=end>0
+  if(end>0&&Math.abs(end-shown)>.00001){
+   body.geometry.dispose()
+   body.geometry=shaft(h,end)
+   shown=end
+  }
+  return end>=h
+ }
+ return {body,mesh,cut,dispose(){
   body.removeFromParent();material.dispose();body.geometry.dispose()
   mesh?.material.dispose();mesh?.geometry.dispose()
  }}

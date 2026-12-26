@@ -1,4 +1,14 @@
-# Kars 3D Support 0.4.37
+# Kars 3D Support 0.4.40
+
+Update 3D Support first, then Scene Editor 0.1.22.
+
+- Choose solid stone stairs or timber treads on supporting beams. Existing flights retain their look until edited.
+- Rails leave stair entrances clear. Movement uses miniature base clearance, including beside a wall. Combat reach and rules distances are unchanged.
+- Hold Shift with WASD to pan twice as fast. Held keys stay with the 3D camera. Solid floors block hover, clicks and drops on tokens underneath.
+- Camera cutaways fade roofs. A floor cut trims the chimney and hides smoke above it. Local lights respect the nearest solid floors above and below their source.
+- Build updates lights and rails without rebuilding unrelated geometry. Returning to Play can reuse linked shaders and has a shorter fade after the complete scene is drawn.
+
+## Earlier updates
 
 Scene Builder now updates only the affected props when moving, deleting or undoing ordinary furniture edits. Meadow grass returns where objects move away and stays hidden under overlapping furniture. Changes to light sources, rails and structures still use a full rebuild. Works with Scene Editor 0.1.20.
 
