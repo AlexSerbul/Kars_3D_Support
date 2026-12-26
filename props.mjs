@@ -13,6 +13,7 @@ import {attachFire} from './fire.mjs'
 import {woodland} from './copse.mjs'
 import {crownLine} from './tree-size.mjs'
 export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,limit=()=>Infinity,tagZone}){
+ let groveKey,forest
  const grove=woodland({scene,dirty,apply,invalidate,visible})
  const entries=new Set(),targets=[],solids=[]
  let docs=null,reusable=null
@@ -28,6 +29,9 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   }
   invalidate()
  }
+ // Keep a bounded set of complete editor tree instances while Play uses
+ // its own batched forest. They never enter Play's pick or shadow lists.
+ const editTrees=new Map()
  const moving=new Set()
  function pose(a,mount){
   const {center:p,heading}=mount
@@ -63,23 +67,46 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   if(changed)dirty()
  }
  function clear(ghost){
-  if(!ghost){moving.clear();reusable=null}
+  if(!ghost){
+   moving.clear();reusable=null
+   for(const a of editTrees.values())discard(a)
+   editTrees.clear()
+  }
   for(const a of entries)if(a.ghost===ghost)discard(a)
-  if(!ghost){targets.length=solids.length=0;docs=null;grove.clear()}
+  if(!ghost){targets.length=solids.length=0;docs=null;grove.clear();groveKey=forest=null}
  }
  // A synchronous rebuild may borrow static instances only within this scene.
  // Snapshot the original value on placement, since a draft can mutate in place.
- // Lights, crown clipping, Play batches and failed loads have their own lifecycle.
+ // Rebind emitters on every assembly. Never borrow a prior lamp or its state.
  function beginReuse(){
   resetMoves()
-  docs=null;grove.clear();reusable=new Map()
+  docs=null;forest=[];reusable=new Map()
+  if(!grove.complete()){grove.clear();groveKey=null}
+  if(editing()){
+   grove.park(true)
+   for(const [id,a] of editTrees)reusable.set(id,a)
+   editTrees.clear()
+  }
   targets.length=solids.length=0
   for(const a of entries)if(!a.ghost){
-   if(a.signature&&(a.pending||a.loaded)&&!reusable.has(a.fixture.id))reusable.set(a.fixture.id,a)
+   if(!editing()&&a.editorTree&&a.loaded&&a.signature&&editTrees.size<128&&!editTrees.has(a.fixture.id)){
+    a.root.removeFromParent();entries.delete(a);editTrees.set(a.fixture.id,a)
+   }else if(a.signature&&(a.pending||a.loaded)&&!reusable.has(a.fixture.id))reusable.set(a.fixture.id,a)
    else discard(a)
   }
  }
  function endReuse(){
+  if(!editing()&&forest){
+   // Include render order, floor and reveal id as well as placement data.
+   const key=JSON.stringify(forest.map(([,f,level,zone])=>[f,level,zone]))
+   if(key!==groveKey){
+    grove.clear()
+    for(const row of forest)grove.add(...row)
+    groveKey=key
+   }
+   grove.park(false)
+  }
+  forest=null
   if(reusable)for(const a of reusable.values())discard(a)
   reusable=null
  }
@@ -94,8 +121,10 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   if(group){
    if(group.array[0]!==a.zone){group.array.fill(a.zone);group.needsUpdate=true}
   }else if(a.zone){
-   m.geometry=m.geometry.clone()
-   ;(a.zones??=[]).push(m.geometry)
+   if(m!==a.stack?.body){
+    m.geometry=m.geometry.clone()
+    ;(a.zones??=[]).push(m.geometry)
+   }
    tagZone(m,a.zone)
   }
  }
@@ -122,23 +151,28 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   const spec=catalog.get(coreName(f)),old=legacyName(f)
   if(!spec&&f.asset!=='Light')return false
   if(!ghost&&!editing()&&spec?.category==='forest'&&!sides&&!spec.fire.length&&!f.overrides&&!f.colors&&!f.tint&&!f.roll){
-   grove.add(spec,f,level,zone);return true
+   if(forest)forest.push([spec,f,level,zone])
+   else{groveKey=null;grove.add(spec,f,level,zone)}
+   return true
   }
-  const signature=!ghost&&f.id&&spec&&!spec.tree&&!spec.fire.length&&!f.chimney?JSON.stringify(f):null
+  const lights=ghost?[]:sources(f).map(s=>({...s,level,sides,position:new T.Vector3(s.point.x,s.point.y,-s.point.z),
+   on:true,pigment:s.color,color:new T.Color(s.color),distance:s.range,intensity:s.power}))
+  emitters.push(...lights)
+  const editorTree=!!spec?.tree&&editing()
+  const signature=!ghost&&f.id&&spec&&(!spec.tree||editorTree)?JSON.stringify(f):null
   const prior=signature&&reusable?.get(f.id)
   if(prior&&prior.signature===signature){
    reusable.delete(f.id)
-   Object.assign(prior,{fixture:f,level,sides,zone})
+   if(!entries.has(prior)){entries.add(prior);scene.add(prior.root)}
+   Object.assign(prior,{fixture:f,level,sides,zone,lights})
+   for(const s of lights)prior.fx?.setEnabled(s.i,s.on)
    for(const m of prior.parts)bindPart(prior,m)
    return true
   }
   const {center:p,scale,heading}=f.mount
   const root=new T.Group()
   root.position.set(p.x,p.y,-p.z);root.rotation.y=heading;root.scale.setScalar(scale/(spec ? .3048 : 1))
-  const lights=ghost?[]:sources(f).map(s=>({...s,level,sides,position:new T.Vector3(s.point.x,s.point.y,-s.point.z),
-   on:true,pigment:s.color,color:new T.Color(s.color),distance:s.range,intensity:s.power}))
-  emitters.push(...lights)
-  const a={root,level,sides,lights,ghost,fixture:f,signature,zone,parts:[]}
+  const a={root,level,sides,lights,ghost,fixture:f,signature,zone,editorTree,parts:[]}
   scene.add(root);entries.add(a)
   if(!spec)return true
   a.pending=true
@@ -184,7 +218,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
      a.parts.push(m);bindPart(a,m);apply(m)
     }
    })
-   for(const s of lights)a.fx?.setEnabled(s.i,s.on)
+   for(const s of a.lights)a.fx?.setEnabled(s.i,s.on)
    root.updateMatrixWorld(true);a.loaded=!!model;if(!ghost)dirty();invalidate()
   }).catch(e=>console.warn('Core prop failed',e)).finally(()=>{
    a.pending=false
@@ -226,16 +260,22 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
    a.fx.mesh.visible=active
    if(a.stack){
     const plume=a.stack.mesh
+    const old=a.stack.body.geometry
     plume.visible=a.stack.cut(limit())&&active
+    if(old!==a.stack.body.geometry)tagZone(a.stack.body,a.zone)
     if(active)plume.material.uniforms.time.value=now*.001
    }
    if(active){a.fx.update(now*.001);animate=true}
   }
   return animate
  }
- function ready(){
-  for(const a of entries)if(!a.ghost&&a.pending)return false
-  return grove.ready()
+ function ready(count){
+  for(const a of entries)if(!a.ghost){
+   if(count){count.total++;if(a.pending)count.pending++}
+   else if(a.pending)return false
+  }
+  return grove.ready(count)
  }
- return {sync,clear,beginReuse,endReuse,remove,add,move,resetMoves,frame,ready,woodland:grove.occluders,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
+ function exposeUpper(visit){for(const a of entries)if(a.level&&a.level!==2&&!a.ghost)visit(a.root)}
+ return {exposeUpper,sync,clear,beginReuse,endReuse,remove,add,move,resetMoves,frame,ready,woodland:grove.occluders,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
 }

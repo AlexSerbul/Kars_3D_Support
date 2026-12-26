@@ -302,13 +302,21 @@ export function geometry(map){
  }
  function landings(stops,r=2.5,h=5){
   const at=(p,q,y)=>{
-   const point=extra=>mix({...p,y},{...q,y},-(r+.55+extra)/flat(p,q))
+   const point=extra=>{
+    const v=mix({...p,y},{...q,y},-(r+.55+extra)/flat(p,q))
+    // A raised entry meets the sampled ground, not the nominal grid plane.
+    if(entries.has(stops)&&p===stops[0]){
+     const height=terrainHeight(map.terrain,v,faces)
+     if(height!=null&&Math.abs(height-y)<=1.01&&surface(v)===height)v.y=height
+    }
+    return v
+   }
    const nominal=point(0)
    // At a stair mouth the parallel trim may still overlap a nominal
    // landing. Extend along the flight axis until a full-size token fits.
    if(!walk(nominal,nominal,r,h))for(let extra=.25;extra<=r;extra+=.25){
     const next=point(extra)
-    if(Math.abs((surface(next)??Infinity)-y)<eps&&walk(next,next,r,h))return next
+    if(Math.abs((surface(next)??Infinity)-next.y)<eps&&walk(next,next,r,h))return next
    }
    return nominal
   }
@@ -349,10 +357,10 @@ export function geometry(map){
   const denied=new Set(blocked)
   const locked=blocked.length?map.rooms.filter(q=>denied.has(q.group)):[]
   const legal=(u,v)=>!locked.length||!crossesLocked(locked,[u,v],()=>true)
-  if(mode==='fly')return flight().plan(a,b,r,h,others,legal)
   if(others.some(t=>b.y<t.y+t.height&&b.y+h>t.y&&flat(b,t)<r+t.radius-eps))return null
-  // Exploration allies can pass through, but must finish on a free base.
+  // Allies may cross a route but cannot share its destination.
   others=others.filter(t=>!t.passThrough)
+  if(mode==='fly')return flight().plan(a,b,r,h,others,legal)
   // A native correction midway through a tread animation has a real
   // interpolated elevation. Accept only points along the authored path.
   function stairIndex(chain,p){
@@ -430,6 +438,15 @@ export function geometry(map){
   function search(start,end){
    if(!valid(start,start)||!valid(end,end))return null
    if(valid(start,end))return [start,end]
+   // Try a coarse outdoor lattice before spending the shared budget on
+   // one-foot cells. Every segment still passes the full swept walk test.
+   if(flat(start,end)>32&&onTerrain(start)&&onTerrain(end)){
+    const far=searchGrid(start,end,3,650)
+    if(far)return far
+   }
+   return searchGrid(start,end,1,3500)
+  }
+  function searchGrid(start,end,stride,cap){
    const open=[],best=new Map()
    const push=(p,g,parent)=>{const key=p.x+':'+p.z
     if((best.get(key)??Infinity)<=g)return
@@ -440,7 +457,7 @@ export function geometry(map){
     open.splice(i,0,node)
    }
    push(start,0,null)
-   for(let tries=0;open.length&&tries<3500&&work.left-- > 0;tries++){
+   for(let tries=0;open.length&&tries<cap&&work.left-- > 0;tries++){
     const node=open.pop(),p=node.p
     if(node.g>best.get(node.key))continue
     if(valid(p,end)){
@@ -458,7 +475,7 @@ export function geometry(map){
     // Refine only near exposed stair corners. Retain coarse edges there,
     // both to leave the fine grid and to avoid penalising open approaches.
     const tight=corners.some(c=>Math.abs(c.y-p.y)<1.1&&flat(p,c)<r+1.7)
-    for(let step=1;step>=(tight?.25:1);step/=4)
+    for(let step=stride;step>=(stride===1&&tight?.25:stride);step/=4)
     for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){
      const q={x:(Math.round(p.x/step)+x)*step,y:p.y,z:(Math.round(p.z/step)+z)*step}
      if((best.get(q.x+':'+q.z)??Infinity)<=node.g+flat(p,q))continue

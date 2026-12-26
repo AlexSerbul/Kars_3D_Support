@@ -2,13 +2,13 @@ import {terrainHeight} from './terrain.mjs'
 import {movementBody} from './scene.mjs'
 import {isGhost} from './ghost.mjs'
 import {activeEncounter} from './melee.mjs'
-import {backing,sides} from './door-state.mjs'
+import {backing,sides,leavesFor} from './door-state.mjs'
 import {known} from './shroud.mjs'
 import {visionReady,exploredPair,lockedGroups,routeAllowed} from './vision.mjs'
 import {rules} from './rules.mjs'
 import {settleLanding,matchesWaypoint} from './handoff.mjs'
 import {routeLine,routeMaterial} from './route-ink.mjs'
-import {scheduler} from './queries.mjs'
+import {scheduler,leavesOnly} from './queries.mjs'
 import * as T from './three.module.js'
 import {reserved,overlay,badge} from './ink.mjs'
 import {geometry,nearby,approachPoints,contactPath,actions,advisory,length,pointGap} from './navigation.mjs'
@@ -18,10 +18,20 @@ import {pathLength} from './spatial.mjs'
 import {concealed} from './rooms.mjs'
 import {snapshot,publish,id} from './scene.mjs'
 
-// Exploration only. Combat and hidden-contact checks retain solid bases.
-export function alliedTravel(t,o,encounter){
- return !encounter&&(o.document.disposition===1&&t.document.disposition===1||
-  !!o.actor?.hasPlayerOwner&&!!t.actor?.hasPlayerOwner&&o.document.disposition!==-1&&t.document.disposition!==-1)
+// Prefer system alliances. A neutral disposition alone does not define a team.
+export function alliedTravel(t,o){
+ const a=t.actor?.alliance,b=o.actor?.alliance
+ if(a&&b)return a===b
+ const x=t.document.disposition,y=o.document.disposition
+ return x===y&&(x===1||x===-1)||
+  !!o.actor?.hasPlayerOwner&&!!t.actor?.hasPlayerOwner&&x!==-1&&y!==-1
+}
+export function freeStop(p,unit,others){
+ return !others.some(o=>p.y<o.y+o.height-.0005&&p.y+unit.height>o.y+.0005&&
+  Math.hypot(p.x-o.x,p.z-o.z)<unit.radius+o.radius-.0005)
+}
+export function mayRedirect(moving,selected){
+ return !!moving&&moving===selected&&moving.controlled&&moving.isOwner
 }
 export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,levelAt,refresh}){
  const ink=overlay(root,v)
@@ -30,9 +40,8 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
  v.space.add(marks)
  const footprintOf=t=>movementBody(body(t),t,game.system.id)
  function obstacles(t){
-  const combat=activeEncounter()
   return canvas.tokens.placeables.filter(o=>o!==t&&allowed(o)).map(o=>({
-   ...footprintOf(o),passThrough:alliedTravel(t,o,combat)
+   ...footprintOf(o),passThrough:alliedTravel(t,o)
   }))
  }
  const lineMat=routeMaterial()
@@ -261,11 +270,12 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!mode&&dest&&!path)path=nearby(geo,unit,dest,others,lockedGroups(map),known,levelAt)
   const leg={mode:kind,path}
   // A blocker may have moved onto a pinned leg while the pointer was elsewhere.
-  if(!hover&&legs.some(l=>contactPath({...l.path[0],radius:unit.radius,height:unit.height},l.path,others)!==l.path)){
+  if(!hover&&legs.some(l=>contactPath({...l.path[0],radius:unit.radius,height:unit.height},l.path,others.filter(o=>!o.passThrough))!==l.path)){
    cancel();ui.notifications.warn('Route blocked. Choose new waypoints.');return
   }
   const routeLegs=[...legs,leg],flight=mode&&path?flySpeed(t):0
-  const plan=path&&(mode?actions(routeLegs,speed,flight):[leg])
+  let plan=path&&(mode?actions(routeLegs,speed,flight):[leg])
+  if(plan?.some(action=>!freeStop(action.path.at(-1),unit,others)))plan=null
   clear()
   if(mode)destination(dest,unit,!!plan?.length)
   const height=kind==='fly'?' · ↑ '+altitude.toFixed(1)+' ft · Ctrl + wheel':''
@@ -475,6 +485,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     if(activeEncounter()!==combat)break
     if(isGhost(t)||!t.isOwner||!canvas.ready||canvas.scene!==t.document.parent||game.paused&&!game.user.isGM||
        !game.socket.connected||geo!==initialGeometry||root.hidden||length(body(t),action.path[0])>.15)break
+    if(!freeStop(action.path.at(-1),footprintOf(t),obstacles(t))){ui.notifications.info("Destination occupied.");break}
     const before=budget(t)
     const receipt=before&&{user:game.user.id,key:foundry.utils.randomID(),turn:before.turn}
     if(completed&&(completed.doc!==t.document||before?.turn!==completed.turn||t.document.getFlag(id,'travel')?.key!==completed.key))break
@@ -507,6 +518,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
      if(!routeAllowed(map,[body(t),...points]))return false
      const blockers=canvas.tokens.placeables.filter(o=>o!==t&&o.actor&&o.isVisible&&!o.document.hidden&&!allowed(o)).map(footprintOf)
      const safe=contactPath(footprintOf(t),points,blockers)
+     if(safe.length&&!freeStop(safe.at(-1),footprintOf(t),obstacles(t)))return false
      const stopped=safe!==points
      if(stopped&&!safe.length){ui.notifications.info('Movement blocked at contact.');return false}
      const nativePath=waypoints(safe),doc=t.document
@@ -616,7 +628,8 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!t||t.document.hidden||!d)return false
   return reachableHandle(p??body(t),d)
  }
- function reachableHandle(p,d){
+ function reachableHandle(p,d){return leavesFor(map,d).some(l=>reachableLeaf(p,l))}
+ function reachableLeaf(p,d){
   const a=d.hinge
   if(p.y>=a.y+d.height||p.y+p.height<=a.y)return false
   // A swung leaf and the clear threshold are both usable, from either side.
@@ -644,7 +657,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!leaf||leaf.locked||request.open!==!leaf.open||root.dataset.editing||!user?.active||!doc.object||
     !doc.canUserModify(user,'update')||!doc.actor?.testUserPermission(user,'OWNER'))return
   const p=committed(doc.object)
-  if(concealed(map,leaf,[p],userId)||!adjacent(doc.object,leaf,p))return
+  if(leavesFor(map,leaf).some(l=>l.locked||concealed(map,l,[p],userId))||!adjacent(doc.object,leaf,p))return
   door(leaf)
  })
  // Only Play owns these controls. Never forward a pointer through a disabled icon.
@@ -676,13 +689,13 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(!w||![-.7,.7].some(r=>known({x:(a.x+b.x)/2+r*(b.z-a.z)/w,y:a.y+.1,z:(a.z+b.z)/2-r*(b.x-a.x)/w})))return false
   return t?.controlled&&t.isOwner&&allowed(t)&&!t.document.hidden&&t.document.parent===canvas.scene&&
    canvas.tokens.get(t.id)===t&&t.document.canUserModify(user,'update')&&t.actor?.testUserPermission(user,'OWNER')&&
-   !concealed(map,d,[body(t)],user.id)
+   leavesFor(map,d).every(l=>!concealed(map,l,[body(t)],user.id))
  }
  function location(){
   if(!ticket)return
   const {d,scene,user,token,revision}=ticket
   if(scene!==canvas.scene||game.user!==user||revision!==map.revision||selected()!==token||!eligible(d,token))return dismiss()
-  const point=v.doorAnchor(d)
+  const point=v.doorAnchor(d,leavesFor(map,d))
   if(!point)return dismiss()
   panel.style.left=point[0]+'px';panel.style.top=point[1]+'px'
   return true
@@ -692,7 +705,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   const hit=v.pickFrame?.(e)??v.pickDoor(e)
   if(!hit||v.pick?.(e)){if(ticket)leave();return}
   clearTimeout(leaveTimer)
-  if(ticket?.d.id===hit.id)return
+  if(ticket&&leavesFor(map,ticket.d).some(l=>l.id===hit.id))return
   dismiss()
   const d=map.doors.find(x=>x.id===hit.id),token=selected(),user=game.user
   if(!eligible(d,token))return
@@ -711,7 +724,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   lock.querySelector('i').hidden=!locked
   lock.hidden=pickLock.hidden=!expanded
   panel.hidden=false
-  v.highlightDoor?.(d.id)
+  v.highlightDoor?.(d.id,leavesFor(map,d))
  }
  panel.addEventListener('pointerover',()=>clearTimeout(leaveTimer))
  panel.addEventListener('pointerleave',leave)
@@ -776,11 +789,11 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     canvas.ready&&canvas.scene===scene&&canvas.tokens.get(t.id)===t&&map.revision===rev&&
     doc.canUserModify(user,'update')&&t.actor?.testUserPermission(user,'OWNER')&&
     gm===game.users.activeGM?.id&&!game.paused&&game.socket.connected&&!root.hidden&&!root.dataset.editing&&
-    !d.locked&&!concealed(map,d,[body(t)],user.id)
+    leavesFor(map,d).every(l=>!l.locked&&!concealed(map,l,[body(t)],user.id))
   }
   if(!permitted())return false
   const unit=body(t)
-  if(blocksClose(unit,d)){
+  if(leavesFor(map,d).some(l=>blocksClose(unit,l))){
    ui.notifications.info('Step clear of the doorway before closing it.');return false
   }
   async function arrive(){
@@ -800,10 +813,11 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    ui.notifications.info('Move within reach of the door first.');return false
   }
   const base=footprintOf(t)
-  const stops=approachPoints(base,d)
-  if(d.open&&d.swung)stops.push(...approachPoints(base,{...d,closed:d.swung}))
+  const stops=leavesFor(map,d).flatMap(l=>[
+   ...approachPoints(base,l),...l.open&&l.swung?approachPoints(base,{...l,closed:l.swung}):[]
+  ]).sort((a,b)=>length(base,a)-length(base,b))
   for(const end of stops){
-   if(blocksClose({...unit,...end},d)||!known(end)||!geo.walk(end,end,base.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
+   if(leavesFor(map,d).some(l=>blocksClose({...unit,...end},l))||!known(end)||!geo.walk(end,end,base.radius,unit.height)||!reachableHandle({...unit,...end},d))continue
    const path=pathTo(t,end)
    if(!path)continue
    if(job)return redirect(job,end,false,arrive)&&job.fixing
@@ -821,7 +835,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(!game.users.activeGM){
     const wall=offlineWall(d)
     if(!wall||!adjacent(t,d,committed(t)))return false
-    if(d.open&&canvas.tokens.placeables.some(o=>o.actor&&!isGhost(o)&&blocksClose(committed(o),d))){
+    if(d.open&&canvas.tokens.placeables.some(o=>o.actor&&!isGhost(o)&&leavesFor(map,d).some(l=>blocksClose(committed(o),l)))){
      ui.notifications.info('The doorway is obstructed.');return false
     }
     await wall.update({ds:d.open?0:1})
@@ -832,17 +846,19 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   }
   const next=structuredClone(map),leaf=next.doors.find(x=>x.id===d.id)
   if(leaf.open)for(const t of canvas.tokens.placeables.filter(t=>t.actor&&!isGhost(t))){
-   if(blocksClose(committed(t),leaf)){
+   if(leavesFor(next,leaf).some(l=>blocksClose(committed(t),l))){
     ui.notifications.warn('Door blocked by a miniature');return false
    }
   }
-  leaf.open=!leaf.open
+  const open=!leaf.open
+  for(const l of leavesFor(next,leaf))l.open=open
   try{await publish(canvas.scene,next,map.revision);return true}catch(e){ui.notifications.warn(e.message);return false}
  }
  function click(e,t){
   if(busy){
    if(journey&&!t&&(e.button===0||e.button===2)&&(v.pickDoor(e)??v.pickFrame?.(e)))return true
    if(journey&&e.button===2&&!t&&!activeEncounter()&&!transferring){
+    if(!mayRedirect(journey.token,selected())){ui.notifications.info("Wait for the moving miniature to finish.");return true}
     const end=groundTarget(journey.token,e)
     if(end)redirect(journey,end)
     else ui.notifications.info('No reachable destination.')
@@ -870,7 +886,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   if(journey?.token.id===tokenId){journey=null;clear();dismiss()}
   if(actor?.id===tokenId){clear();cancel()}
  }
- return {dropToken,transfer:()=>transferring,dispose:()=>{reaction.reset();for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);map=data;if(dynamic&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
+ return {dropToken,transfer:()=>transferring,dispose:(retain=false)=>{reaction.reset();for(const key of remoteStops.keys())removeRemote(key);if(journey){journey=null;busy=false;clear()}dismiss();previewCache=null;if(retain)routes.pause();else routes.reset()},routeStats:()=>({...routes.stats}),geometry:()=>geo,clear:(a,b,sight)=>geo.clear(a,b,sight),update,click,move,active,cancel,choose,load(data,dynamic){for(const id of shared.keys())forget(id);cancel(true);const reuse=dynamic||leavesOnly(map,data);map=data;if(reuse&&geo){geo.doors(map.doors);geo={...geo}}else geo=geometry(data)
    // Retain the presentation, never a press from a prior scene revision.
    if(ticket){
     const d=map.doors.find(x=>x.id===ticket.d.id)

@@ -115,3 +115,19 @@ export function crossesLocked(rooms,points,locked){
  }
  return false
 }
+
+// A floor cutaway is local to its building. Caller already filtered tokens
+// by native visibility, detection and room exploration.
+export function openSky(map,p,limit){
+ if(limit<=0||undergroundAt(map,p.y)||roomAt(map,p)!=null)return false
+ for(const o of map.objects){
+  if(!['Floor','Foundation','Roof','Gable'].includes(o.kind)||!o.points?.length||o.y<limit-.001)continue
+  let inside=false
+  for(let i=0,j=o.points.length-1;i<o.points.length;j=i++){
+   const a=o.points[i],b=o.points[j]
+   if((a.y>p.z)!==(b.y>p.z)&&p.x<(b.x-a.x)*(p.z-a.y)/(b.y-a.y)+a.x)inside=!inside
+  }
+  if(inside)return false
+ }
+ return true
+}

@@ -1,3 +1,4 @@
+import {sceneProgress} from './loading.mjs'
 import {installBaseShape} from './base-choice.mjs'
 import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
 import {sources as fixtureLights,lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
@@ -467,6 +468,7 @@ function announcePlay(){
 function uncover(completed=false){
  if(!curtain)return
  v?.cancelPaint()
+ if(completed)curtain.progress?.finish();else curtain.progress?.cancel()
  curtain.resolve?.(completed)
  clearTimeout(curtain.timer)
  curtain.fade?.cancel()
@@ -504,7 +506,7 @@ function protect(scene,quick=false){
   },{passive:false})
  }
  document.body.append(element)
- curtain={scene,element,quick,timer:setTimeout(recovery,20000)}
+ curtain={scene,element,quick,progress:quick?null:sceneProgress(),timer:setTimeout(recovery,20000)}
 }
 function releaseAfterPaint(){
  if(!curtain||curtain.scene!==canvas.scene)return
@@ -514,6 +516,7 @@ function releaseAfterPaint(){
  }
  if(!editing&&!visionReady())return
  const ticket=curtain,serial=epoch
+ ticket.progress?.watch(v.populationProgress)
  v.afterPaint(()=>{
   if(curtain!==ticket||ticket.fade||epoch!==serial||canvas.scene!==ticket.scene||
      !canvas.ready||!visible||root.hidden||!editing&&!visionReady()||v.surface.getContext('webgl2').isContextLost())return
@@ -521,6 +524,7 @@ function releaseAfterPaint(){
   if(!editing&&!ticket.quick)v.releasePrograms()
   clearTimeout(ticket.timer)
   ticket.element.replaceChildren()
+  ticket.progress?.finish()
   if(ticket.quick||matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)
   // The black layer alone animates. A new scene replaces it synchronously.
   const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:1000,easing:'ease-in-out',fill:'forwards'})
@@ -557,9 +561,11 @@ async function start(fromBuilder=false){if(editing)return
     v.teamBases(true)
     hints.clear();walk.load(map,dynamic)
     loaded=key
+    const signalled=new Set()
     if(prior)for(const d of map.doors){
      const old=prior.doors.find(o=>o.id===d.id)
-     if(old&&old.open!==d.open&&!concealed.includes(d.opening))signal('Door',{doorId:d.id,open:d.open})
+     const key=d.double&&d.opening||d.id
+     if(old&&old.open!==d.open&&!concealed.includes(d.opening)&&!signalled.has(key)){signalled.add(key);signal('Door',{doorId:d.id,open:d.open})}
     }
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
@@ -579,18 +585,18 @@ async function start(fromBuilder=false){if(editing)return
 }
 function stop(keepShield=false,returning=false){
  if(!returning)v?.dropParked()
- if(!returning&&(!keepShield||editing))v?.releasePrograms()
+ if(!returning)v?.releasePrograms()
  placementGhost?.clear()
  lightButtons?.clear()
  for(const btn of restores.values())btn.remove()
  restores.clear()
- if(!returning&&v?.diagnostics().propLighting.props){
+ if(!returning&&v&&(editing||v.diagnostics().propLighting.props)){
   v.releaseProps()
   if(loaded)loaded=loaded.split(':')[0]+':draft'
  }
  if(!keepShield){++epoch;uncover()}
  restoreStage();if(editing){v?.ghost(null);v?.roof(true,false)};editing=false;if(root)delete root.dataset.editing;
- v?.releaseFlight();kit?.reset();walk?.dispose();resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
+ v?.releaseFlight();kit?.reset();walk?.dispose(returning);resetVision();v?.exploration(null);area?.reset();hints?.clear();combatSpace?.update([]);v?.releaseCamera();v?.turn(null);observations.clear();visible=false;hover=pinned=null;alt=false;walk?.cancel()
  if(root)root.hidden=true
  announcePlay()
 }

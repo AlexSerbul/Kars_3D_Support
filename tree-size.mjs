@@ -9,6 +9,6 @@ export function treeHeight(meta,scale){
 export function crownLine(meta,scale,ground){
  if(!meta)return -Infinity
  const height=treeHeight(meta,scale)
- // Pre-existing oversized items keep their transforms. Treat them like the tallest class.
- return height>40?ground+.5*height:-Infinity
+ // Both batched and editable trees use their own world-space midpoint.
+ return ground+.5*height
 }

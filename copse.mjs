@@ -34,7 +34,22 @@ function coverage(part){
 
 export function woodland({scene,dirty,apply,invalidate,visible}){
  const cells=new Map()
- let lastEye=null
+ let lastEye=null,parked=false
+ // A complete Play grove may wait off-scene while Build uses editable props.
+ function park(value){
+  if(parked===value)return
+  parked=value;lastEye=null
+  for(const c of cells.values())for(const m of c.parts){
+   for(const part of [m,m.userData.preDepth])if(part){
+    if(value)part.removeFromParent()
+    else scene.add(part)
+   }
+  }
+ }
+ function complete(){
+  for(const c of cells.values())if(c.pending||!c.parts.length)return false
+  return true
+ }
  function add(spec,f,level,zone=0){
   const {center:p,scale,heading}=f.mount
   const key=[spec.id,level].join('|')
@@ -112,6 +127,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   cell.rows.push({matrix,zone,limit:crownLine(spec.tree,scale,p.y)})
  }
  function frame(eye){
+  if(parked)return
   let changed=false
   for(const c of cells.values()){
    const show=visible(c)
@@ -120,7 +136,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     let n=0
     while(n<c.limits.length&&c.limits[n]<=eye)n++
     if(n!==c.count){
-     c.count=n
+     changed=true;c.count=n
     }
    }
    for(const m of c.parts)m.visible=show
@@ -132,7 +148,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
  const before=scene.onBeforeRender
  scene.onBeforeRender=function(renderer,world,camera,...args){
   before.call(this,renderer,world,camera,...args)
-  if(!cells.size)return
+  if(parked||!cells.size)return
   pv.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
   clip.setFromProjectionMatrix(pv)
   for(const cell of cells.values()){
@@ -175,6 +191,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
  // boxes touching the miniature's crop, using original (unsorted by camera)
  // matrices. Never draw the whole forest again or include a depth twin.
  function* occluders(frustum){
+  if(parked)return
   for(const c of cells.values())if(c.show)for(const m of c.parts){
    if(!m.visible)continue
    const a=m.userData.clip
@@ -211,9 +228,10 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
    if(proxy){proxy.geometry.dispose();proxy.dispose()}
    m.removeFromParent();m.dispose();m.material.dispose();m.geometry.dispose()
   }
-  cells.clear();lastEye=null
+  cells.clear();lastEye=null;parked=false
  }
  function stats(){
+  if(parked)return {instances:0,cut:0,batches:0}
   let instances=0,cut=0,batches=0
   for(const c of cells.values()){
    instances+=c.limits?.length??c.rows.length
@@ -222,9 +240,13 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   }
   return {instances,cut,batches}
  }
- function ready(){
-  for(const c of cells.values())if(c.pending)return false
+ function ready(count){
+  if(parked)return true
+  for(const c of cells.values()){
+   if(count){count.total++;if(c.pending)count.pending++}
+   else if(c.pending)return false
+  }
   return true
  }
- return {add,clear,frame,stats,ready,occluders}
+ return {add,clear,frame,stats,ready,occluders,park,complete}
 }

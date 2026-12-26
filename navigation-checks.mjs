@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {geometry,nearby} from './navigation.mjs'
-import {alliedTravel} from './walk.mjs'
+import {alliedTravel,freeStop,mayRedirect} from './walk.mjs'
 import {catalog} from './core-index.mjs'
 import {terrainHeight} from './terrain.mjs'
 const p=(x,y=0,z=0)=>({x,y,z})
@@ -12,7 +12,14 @@ const token=(disposition,hasPlayerOwner=true)=>({document:{disposition},actor:{h
 assert.ok(alliedTravel(token(1),token(1),null))
 assert.ok(alliedTravel(token(0),token(0),null))
 assert.ok(!alliedTravel(token(1),token(-1),null))
-assert.ok(!alliedTravel(token(1),token(1),{}))
+assert.ok(alliedTravel(token(1),token(1),{}))
+assert.ok(alliedTravel(token(-1,false),token(-1,false)))
+assert.ok(!alliedTravel(token(0,false),token(0,false)))
+const mover={controlled:true,isOwner:true}
+assert.ok(mayRedirect(mover,mover))
+assert.ok(!mayRedirect(mover,{...mover})&&!mayRedirect(mover,null))
+mover.controlled=false
+assert.ok(!mayRedirect(mover,mover))
 const corridor={...ground,terrain:{west:-10,south:-1,w:20,h:2}}
 const ally={...body(p(0)),passThrough:true},foe={...ally,passThrough:false}
 const hall=geometry(corridor),start=body(p(-6)),end=p(6)
@@ -31,7 +38,10 @@ for(const other of [ally,foe]){
  assert.deepEqual(result.path,hall.plan(...route))
 }
 delete globalThis.self
-console.log('PASS teammates in exploration, occupied destination, hostile and encounter blocks, worker parity')
+assert.ok(!freeStop(p(0),start,[ally])&&freeStop(p(3),start,[ally]))
+assert.ok(hall.plan(start,end,1.5,5,[ally],'fly'))
+assert.equal(hall.plan(start,p(0),1.5,5,[ally],'fly'),null)
+console.log('PASS teammate transit, occupied stops, opponents, redirect selection and worker parity')
 
 let total=0
 for(const [asset,spec] of catalog){
@@ -72,13 +82,23 @@ if(process.argv[2]){
   assert.ok(!g.walk({...stops[1],x:stops[1].x-8,y:f.y},{...stops[1],x:stops[1].x+8,y:f.y},1.5,5))
   for(const [u,v] of [[a,b],[b,a]])assert.ok(g.plan(u,v,1.5,5)?.length>=stops.length)
  }
- for(const [a,b] of [[ezren,upper],[valeros,grade],[valeros,upper]]){
+ for(const [a,b] of [[ezren,grade],[ezren,upper],[valeros,grade],[valeros,upper]]){
   for(const [u,v] of [[a,b],[b,a]]){
    const route=g.plan(u,v,1.5,5,units.filter(t=>t!==a))
    assert.ok(route)
    assert.equal(route.at(-1),v)
    if(a===valeros&&b===upper)for(const f of flights)assert.ok(route.includes(f.stairs.stops[3]))
   }
+ }
+ const {openSky}=await import('./rooms.mjs')
+ assert.ok(openSky(scene,p(-43,22,-12),15))
+ assert.ok(!openSky(scene,p(4,16,12),15))
+ assert.ok(g.clear(p(-43,6,-12),p(-43,22,-12),true))
+ assert.ok(!g.clear(p(4,9,12),p(4,17,12),true))
+ const corner=p(19,3.3,43),inside=p(-20,5,-3)
+ for(const [a,b] of [[corner,inside],[inside,corner]]){
+  const route=g.plan(a,b,1.5,5,units)
+  assert.ok(route?.includes(flights.find(f=>f.y===0).stairs.stops[2]))
  }
  console.log('PASS Tavern actors, furniture squeeze, slope and linked flights in both directions')
 }

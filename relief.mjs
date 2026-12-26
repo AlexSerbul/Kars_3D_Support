@@ -58,8 +58,11 @@ async function load(set,names){
  })
  set.base.value=array(base,true);set.detail.value=array(detail,false)
 }
-export function readySurfaces(){
- for(const set of sets.values())if(set.users&&set.pending)return false
+export function readySurfaces(count){
+ for(const set of sets.values())if(set.users){
+   if(count){count.total++;if(set.pending)count.pending++}
+   else if(set.pending)return false
+  }
  return true
 }
 // Map shingle rows along the eaves and up each roof plane. Panel cuts use

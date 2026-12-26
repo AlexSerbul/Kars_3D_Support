@@ -154,7 +154,10 @@ export function scheduler(invalidate,makeWorker=()=>new Worker(new URL('./spatia
  function reset(){
   worker?.terminate();worker=scene=running=queued=done=local=null;serial++;stats.worker=false
  }
- return {stats,reset,request(map,clear,key,input){
+ // Cancel transient requests without throwing away the worker's static
+ // geometry during a same-scene GM edit. Serial checks drop late replies.
+ function pause(){serial++;running=queued=done=null}
+ return {stats,reset,pause,request(map,clear,key,input){
   if(map!==scene){
    const patch=leavesOnly(scene,map)
    running=queued=done=null;serial++;scene=map;local=queries(map,clear)

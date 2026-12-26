@@ -1129,3 +1129,59 @@ import {playElevations} from './rooms.mjs'
  }finally{globalThis.fetch=before}
  console.log('PASS temporary failure retry, size ceiling and missing asset handling')
 }
+
+{
+ const {sceneProgress}=await import('./loading.mjs')
+ const values=[],removed=[]
+ const bar={update:({pct})=>values.push(pct)}
+ const notifications={info:(label,options)=>{assert.equal(options.progress,true);return bar},remove:b=>removed.push(b)}
+ const load=sceneProgress(notifications)
+ load.watch(()=>({total:4,pending:2}))
+ load.finish();load.cancel()
+ assert.deepEqual(values,[0,.49,1])
+ const stopped=sceneProgress(notifications)
+ stopped.cancel();stopped.finish()
+ assert.deepEqual(removed,[bar])
+ sceneProgress({}).finish()
+ console.log('PASS native progress, cancellation and missing notification UI')
+}
+{
+ const {leavesFor,applyDoors}=await import('./door-state.mjs')
+ const pair=[0,1].map(i=>({double:true,id:'leaf'+i,opening:'front',open:!!i}))
+ const single={id:'back',open:false}
+ const scene={doors:[...pair,single]}
+ assert.deepEqual(leavesFor(scene,pair[1]),pair)
+ applyDoors({},scene)
+ assert.deepEqual(scene.doors.map(d=>d.open),[true,true,false])
+ assert.deepEqual(leavesFor(scene,single),[single])
+ console.log('PASS old half-open double doors, independent single doors')
+}
+
+{
+ const {crownLine}=await import('./tree-size.mjs')
+ assert.equal(crownLine({baseFeet:18},1,4),13)
+ assert.equal(crownLine({baseFeet:28},2,-3),25)
+ assert.equal(crownLine(null,1,10),-Infinity)
+ console.log('PASS tree canopy height relative to scale and terrain')
+}
+
+{
+ const {prepare,applyDoors,backing}=await import('./door-state.mjs')
+ const room=(id,z)=>({id,group:id,y:0,top:9,points:[{x:-6,y:z},{x:6,y:z},{x:6,y:z+8},{x:-6,y:z+8}]})
+ const map={revision:3,rooms:[room('a',-8),room('b',0)],portals:[{opening:'pair',from:'a',to:'b'}],
+  doors:[-4,4].map(x=>({id:String(x),double:true,opening:'pair',open:false,height:8,
+   hinge:{x,y:0,z:0},closed:{x:0,y:0,z:0},swung:{x,y:0,z:4}}))}
+ const walls=[]
+ const scene={id:'sample',getFlag:()=>map,walls,createEmbeddedDocuments:async(type,items)=>walls.push(...items)}
+ prepare(scene,()=>true,()=>{throw Error('unexpected write')})
+ await Promise.resolve()
+ assert.equal(walls.length,1)
+ walls.size=1
+ assert.equal(backing(scene,map.doors[1]),walls[0])
+ walls[0].ds=1
+ assert.deepEqual(applyDoors(scene,structuredClone(map)).doors.map(d=>d.open),[true,true])
+ map.doors[1].locked=true
+ assert.equal(backing(scene,map.doors[0]),undefined)
+ assert.deepEqual(applyDoors(scene,structuredClone(map)).doors.map(d=>d.open),[false,false])
+ console.log('PASS one native backing wall and lock protection across both leaves')
+}

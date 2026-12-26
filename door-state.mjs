@@ -1,7 +1,20 @@
 import {roomAt} from './rooms.mjs'
 const namespace='kars-3d-support'
 const marker='playDoor'
+// A double opening has two physical leaves, one interaction and one
+// authoritative state. Never pair unrelated doors by proximity.
+export function leavesFor(map,d){
+ if(!d?.double||!d.opening)return [d]
+ const pair=map.doors.filter(x=>x.double&&x.opening===d.opening)
+ return pair.length===2?pair:[d]
+}
 export function sides(map,d){
+ const group=leavesFor(map,d)
+ if(group.length===1)return leafSides(map,d)
+ const pair=leafSides(map,group[0]),other=leafSides(map,group[1])
+ if(pair&&other&&pair.every(g=>other.includes(g)))return pair
+}
+function leafSides(map,d){
  if(!d?.opening||d.secret||d.locked||!map.rooms?.length)return
  const portals=map.portals?.filter(p=>p.opening===d.opening&&!p.disabled&&!p.orphan)
  if(portals?.length!==1||portals[0].window)return
@@ -34,16 +47,19 @@ function matches(wall,tag){
   wall.c.every(n=>n<0)
 }
 export function backing(scene,d){
- const map=scene.getFlag(namespace,'scene'),leaf=map?.doors.find(l=>l.id===d.id),pair=leaf&&sides(map,leaf)
+ const map=scene.getFlag(namespace,'scene'),hit=map?.doors.find(l=>l.id===d.id)
+ const leaf=hit&&leavesFor(map,hit)[0],pair=leaf&&sides(map,leaf)
  if(!pair)return
  const walls=scene.walls.filter(w=>tagged(w)?.leaf===leaf.id)
  if(walls.length===1&&matches(walls[0],stamp(scene,map,leaf,pair)))return walls[0]
 }
 export function applyDoors(scene,map){
- if(!scene.walls?.size)return map
- for(const d of map.doors){
-  const wall=backing(scene,d)
-  if(wall)d.open=wall.ds===1
+ for(const d of map.doors??[]){
+  const group=leavesFor(map,d)
+  if(group[0]!==d)continue
+  const wall=scene.walls?.size&&backing(scene,d)
+  const open=wall?wall.ds===1:group.some(x=>x.open)
+  for(const leaf of group)leaf.open=open
  }
  return map
 }
@@ -71,6 +87,7 @@ export function prepare(scene,active,publish){
    }
    const old=new Set(scene.walls.filter(tagged)),create=[],update=[]
    for(const [i,d] of map.doors.entries()){
+    if(leavesFor(map,d)[0]!==d)continue
     const pair=sides(map,d)
     if(!pair)continue
     const existing=[...old].find(w=>tagged(w).leaf===d.id)

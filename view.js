@@ -14,6 +14,7 @@ import {roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
+import {openSky} from "./rooms.mjs"
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {ceilingLids} from './navigation.mjs'
 import {meadowMesh} from './meadow.mjs'
@@ -90,6 +91,12 @@ function easeDetail(down){
 // Only the loading curtain pays for readiness checks. Normal animation,
 // pointer previews and cached assets of detached objects are not barriers.
 let painted,completion,populationVersion=0,localSwap=false
+export function populationProgress(){
+ const count={total:0,pending:0}
+ props.ready(count);readySurfaces(count)
+ for(const p of pawns.values()){count.total++;if(dressing(p))count.pending++}
+ return count
+}
 export function populated(){
  if(!props.ready()||!readySurfaces())return false
  for(const p of pawns.values())if(dressing(p))return false
@@ -516,7 +523,7 @@ function inside(map,x,y,z){
 function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
  if(finish)type=finish.timber?'timber':'panel'
  const railBatch=!!buildHost&&type==='timber'&&!previewGroup&&!ghostBuilding
- const k=railBatch?'rail_'+level:edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
+ const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch
  if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,railBatch,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
@@ -533,7 +540,10 @@ function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
 }
 function flush(){
  for(let {level,type,color,groundBatch,transforms,edge,railBatch} of batches.values()){
- const mat=railBatch?sectionMaterial('draftRail',{color,roughness:.87}):type==='quad'?glows[color]:edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
+ // A one-colour section can share Play's exact shader, without an
+ // instance colour attribute. Mixed sections retain all their tints.
+ const solidTint=edge&&transforms.every(m=>m.tint===color)
+ const mat=railBatch?sectionMaterial('draftRail',{color,roughness:.87}):type==='quad'?glows[color]:solidTint?sectionMaterial(type+'-uniform-'+color,{color,roughness:.87}):edge?sectionMaterial(type,{roughness:.87}):new T.MeshStandardMaterial({color,roughness:.87})
  if(type==='glass'){mat.userData.glazing=true;mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  const flat=type.startsWith('soil')
@@ -552,7 +562,7 @@ function flush(){
  }
  if(edge){
   trackEdge(b,edge)
-  transforms.forEach((m,i)=>b.setColorAt(i,new T.Color(m.tint)))
+  if(!solidTint)transforms.forEach((m,i)=>b.setColorAt(i,new T.Color(m.tint)))
  }
  if(transforms.some(m=>m.sides)){b.userData.parts=transforms;partitions.push(b)}
  if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
@@ -690,7 +700,7 @@ function crown(width,height,arch,u){
 let draftWalls,edge
 // Shared Build-only material programs survive replacing the last arch,
 // window or wall instance in the current preview.
-const sectionMaterials=new Map()
+let sectionMaterials=new Map()
 function sectionMaterial(key,opts){
  if(!sectionMaterials.has(key))sectionMaterials.set(key,new T.MeshStandardMaterial(opts))
  return sectionMaterials.get(key)
@@ -843,6 +853,7 @@ function dropMeshes(items){
  }
 }
 export function patchWalls(data,changed){
+ if(changed.length)shellKey=null
  if(!draftWalls)return false
  const plans=[]
  for(const o of changed){
@@ -1177,7 +1188,7 @@ const lamps=new T.Group(),emitters=[]
 const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)
 let ghostBuilding=false
 const props=propLayer({scene,invalidate,tagZone,editing:()=>!!draftWalls,
- limit:()=>storeyLimit,eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
+ limit:()=>storeyLimit,eye:()=>cam.position.y,
  dirty:()=>{selection.changed();populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
 const selection=selectionLayer(scene,cam,()=>levels.flatMap(g=>g.children.filter(m=>m.isMesh&&
@@ -1276,6 +1287,7 @@ function prop(f,map){
  props.add(f,level,sides,ghostBuilding,emitters,zone)
 }
 let home,focus,ground
+let playMap,prepareUpper=false
 let upperY=Infinity,bands=[],storeyLimit=Infinity
 // Index 2 stays reserved for roofs. Each higher storey gets its own
 // batch so a flight preview can expose just the floors below the aim.
@@ -1304,25 +1316,80 @@ export function setLimit(limit){
  invalidate()
 }
 let landscapeGrid,landKey,meadowKey
+// Only one opposite-mode assembly may be parked. Draw groups contain
+// different picking data in Build and visibility data in Play. Never mix them.
+let parkedShell,shellKey,structureZones=0
+function structureKey(map,editing){
+ const {terrain,fixtures,revision,doors,...rest}=map
+ if(!map.native)return null
+ return JSON.stringify([editing,rest,fixtures.filter(f=>f.rail),doors?.map(({open,...d})=>d)])
+}
+function releaseShell(){
+ if(!parkedShell)return
+ const shell=parkedShell
+ parkedShell=null
+ for(const mat of shell.sectionMaterials.values())retireArchitecture(mat)
+ for(const [,mesh] of shell.nodes){
+  if(mesh.isInstancedMesh)mesh.dispose()
+  else mesh.geometry.dispose()
+  for(const mat of [mesh.material].flat())if(!Object.values(glows).includes(mat))retireArchitecture(mat)
+ }
+}
+function swapShell(next,editing){
+ if(!sharedScene||!next||!!draftWalls===editing)return
+ const restore=parkedShell?.key===next?parkedShell:null
+ if(!restore)releaseShell()
+ const movingDoors=new Set(leaves.values())
+ const nodes=[]
+ if(shellKey){
+  for(const [index,g] of levels.entries()){
+   cutaway(g,false)
+   for(const m of [...g.children]){
+    if(m.userData.terrain||m.userData.meadow||movingDoors.has(m))continue
+    if(m.userData.roofFaces){finishRoof(m);m.userData.cutaway=false}
+    nodes.push([index,m]);g.remove(m)
+   }
+  }
+ }
+ parkedShell=shellKey?{key:shellKey,nodes,sectionMaterials,faceSerial,draftWalls,wallRuns,wallEnds,openingSides,
+   partitions:partitions.filter(m=>!movingDoors.has(m)),treads,structureZones,
+   slabs:surfaces.filter(m=>m.userData.slab)}:null
+ if(parkedShell){
+  sectionMaterials=new Map();treads=[];wallRuns=new Map();openingSides=new Map();partitions=[]
+ }
+ return restore
+}
+function restoreShell(shell,a){
+ ;({sectionMaterials,faceSerial,draftWalls,wallRuns,wallEnds,openingSides,partitions,treads,structureZones}=shell)
+ for(const [index,m] of shell.nodes)levels[index].add(m)
+ surfaces.push(...shell.slabs)
+ hasRoof=levels[2].children.length>0
+ zoneCount=structureZones
+ updatePartitions(null)
+ assembleFixtures(a,a.fixtures.filter(f=>!f.rail))
+}
 export function refreshDraft(map,retain=true,editing=false){
   populationVersion++
   if(!retain)releasePrograms()
+  ghost(null)
+  const next=structureKey(map,editing)
+  const shell=swapShell(next,editing)
+  shellKey=null
   for(const m of sectionMaterials.values())retireArchitecture(m)
   sectionMaterials.clear()
   faceHover.value=0;faceSerial=0
   if(!editing)selection.select([])
   selection.changed()
   draftWalls=editing?new Map():null
-  ghost(null)
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled,priorLimit=storeyLimit
   // A same-scene GM mode change reuses the live terrain, road texture
   // and meadow buffers. Never reuse mode-specific picking/visibility data.
   const nextLand=map.terrain?.samples?JSON.stringify(map.terrain):null
   const nextMeadow=map.terrain?.meadowSeed!=null?JSON.stringify([map.objects,map.rooms,map.fixtures]):null
-  const reuse={decks:new Map()}
+  const reuse={decks:new Map(),shell}
   // A deck's holes are part of its geometry even when the slab itself
   // hasn't changed. Only reuse a complete match, never just the id.
-  const decks=retain?new Map(map.objects.filter(o=>['Floor','Foundation'].includes(o.kind)&&deckIndex(o)>=0)
+  const decks=retain&&!shell?new Map(map.objects.filter(o=>['Floor','Foundation'].includes(o.kind)&&deckIndex(o)>=0)
     .map(o=>[o.id,JSON.stringify(deckParts(map,o))])):new Map()
   for(const group of levels){
     cutaway(group,false)
@@ -1364,6 +1431,7 @@ export function refreshDraft(map,retain=true,editing=false){
   }
   landKey=nextLand;meadowKey=nextMeadow
   build(map,false,retain,reuse)
+  shellKey=next
   if(retain&&map.undergroundFloors?.length&&(priorLimit===Infinity||bands.includes(priorLimit)))setLimit(priorLimit)
   else floor(retain&&up)
   if(hasRoof)roof(!retain||showRoof)
@@ -1439,6 +1507,7 @@ function assemble(a,qa,decks){
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
  buildHost=null;zone=0
  }
+ if(!previewGroup)structureZones=zoneCount
  assembleFixtures(a,a.fixtures)
 }
 export function patchProps(a,removed,added,lightsChanged){
@@ -1458,7 +1527,7 @@ export function patchProps(a,removed,added,lightsChanged){
  const offset=emitters.length
  const railsChanged=removed.some(f=>f.rail)||added.some(f=>f.rail)
  assembleFixtures(a,railsChanged?added.filter(f=>!f.rail):added)
- if(railsChanged)patchRails(a)
+ if(railsChanged){shellKey=null;patchRails(a)}
  if(lightsChanged){
   fireShelter(emitters.slice(offset),[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
   const order=new Map(a.fixtures.map((f,i)=>[f.id,i]))
@@ -1478,7 +1547,7 @@ const leases=new Map(),retired=new WeakSet()
 let sharedScene=false
 export function holdPrograms(){sharedScene=true}
 export function releasePrograms(){
- sharedScene=false
+ sharedScene=false;releaseShell()
  for(const mat of leases.values())mat.dispose()
  leases.clear()
 }
@@ -1580,6 +1649,7 @@ export function indexTerrain(mesh){
  }
 }
 export function build(a,qa,retainCamera=false,reuse={}){
+ playMap=a;prepareUpper=!draftWalls&&!reuse.shell
  pinned=new Map()
  if(draftWalls&&a.buildHierarchy?.pins?.length){
   const floors=new Map(a.buildHierarchy.floors.map(f=>[f.id,f.y]))
@@ -1657,9 +1727,9 @@ export function build(a,qa,retainCamera=false,reuse={}){
  }
  if(!a.native){const grid=new T.GridHelper(300,60,0x8aaba2,0xa4b9af);grid.position.set(75,.025,-60);grid.material.transparent=true;grid.material.opacity=.19;scene.add(grid);landscapeGrid=grid}
  }
- if(retainCamera)props.beginReuse()
- else props.clear(false)
- try{assemble(a,qa,reuse.decks)}finally{if(retainCamera)props.endReuse()}
+ if(!retainCamera)props.clear(false)
+ props.beginReuse()
+ try{if(reuse.shell)restoreShell(reuse.shell,a);else assemble(a,qa,reuse.decks)}finally{props.endReuse()}
  // When a GM already uses both hearth shadows, share Build's light
  // layout so entering the editor can use the same linked GPU programs.
  // Empty slots terminate the light loop and add no new shadow maps.
@@ -1674,13 +1744,16 @@ export function build(a,qa,retainCamera=false,reuse={}){
   }
   draftLighting()
  }else playLighting()
- roofParts(a.objects)
+ if(!reuse.shell)roofParts(a.objects)
  fireShelter(emitters,[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
  roof(true)
  flush();for(const group of levels)group.traverse(applyReveal);floor(false);if(!retainCamera)reset()
 }
 export function upstairs(y){return y>=upperY-.0005}
-function updateLevel(p){p.visible=p.position.y<storeyLimit-.0005}
+function updateLevel(p){
+ const q=p.position
+ p.visible=q.y<storeyLimit-.0005||!!playMap&&!draftWalls&&openSky(playMap,{x:q.x,y:q.y,z:-q.z},storeyLimit)
+}
 export function updateFog(){
  refreshFog(scene,setting('fogSoftness',2.5))
  maskFloor(false,storeyLimit);invalidate()
@@ -1958,6 +2031,26 @@ const overlays=new Set(),preDraw=new Set()
 export function beforeDraw(handler){preDraw.add(handler);return ()=>preDraw.delete(handler)}
 export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
 let prepareDrag=false
+// Submit the hidden floor once behind the initial loading curtain. A zero-area
+// scissor keeps it out of the framebuffer while using the real display shaders.
+function primeUpper(){
+ prepareUpper=false
+ const hidden=levels.filter((g,i)=>i!==2&&g.userData.cutaway)
+ if(!hidden.length)return
+ const restore=[],show=m=>{if(!m.visible){restore.push(m);m.visible=true}}
+ const box=renderer.getScissor(new T.Vector4()),test=renderer.getScissorTest()
+ try{
+  for(const group of hidden)cutaway(group,false)
+  for(const p of pawns.values())show(p)
+  props.exposeUpper(show)
+  renderer.setScissorTest(true);renderer.setScissor(0,0,0,0)
+  renderer.render(scene,cam)
+ }finally{
+  renderer.setScissor(box);renderer.setScissorTest(test)
+  for(const m of restore)m.visible=false
+  for(const group of hidden)cutaway(group,true)
+ }
+}
 export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
@@ -1977,6 +2070,7 @@ export function render(){
   else if(pawn.userData.outline)pawn.userData.outline.visible=false
  }
  cachedSun.draw(scene,cam,pawns,leaves,lamps)
+ if(prepareUpper&&painted&&!localSwap&&populated())primeUpper()
  if(draftWalls)selection.paint()
  renderer.render(scene,cam)
  if(targeted)figureEdges(renderer,cam,pawns)
@@ -2042,7 +2136,7 @@ const leaves=new Map()
 // perimeter on the outside edge disappears behind the jamb and lintel.
 const edgeInk=strokeMaterial(3,false),lastEye=new V()
 edgeInk.uniforms.tint.value.setHex(0xffdf95)
-let doorEdge
+const doorEdges=[]
 function contour(leaf){
  const {x:w,y:h}=leaf.scale,d=leaf.userData.state
  const eye=cam.position.clone().sub(leaf.position).applyQuaternion(leaf.quaternion.clone().invert())
@@ -2083,22 +2177,24 @@ function contour(leaf){
  return strokeGeometry(loop)
 }
 function reprojectDoor(){
- if(!doorEdge||lastEye.equals(cam.position))return
- doorEdge.geometry.dispose()
- doorEdge.geometry=contour(doorEdge.parent)
-}
-export function highlightDoor(id){
- const leaf=leaves.get(id)
- if(doorEdge?.parent===leaf)return
- if(doorEdge){
-  original.delete(doorEdge)
-  doorEdge.removeFromParent()
-  doorEdge.geometry.dispose()
-  doorEdge=null
+ if(lastEye.equals(cam.position))return
+ for(const edge of doorEdges){
+  edge.geometry.dispose()
+  edge.geometry=contour(edge.parent)
  }
- if(leaf){
-  doorEdge=stroke(contour(leaf),edgeInk)
+}
+export function highlightDoor(id,group){
+ const targets=(group??[{id}]).map(l=>leaves.get(l.id)).filter(Boolean)
+ if(doorEdges.length===targets.length&&targets.every((l,i)=>doorEdges[i].parent===l))return
+ for(const edge of doorEdges.splice(0)){
+  original.delete(edge)
+  edge.removeFromParent()
+  edge.geometry.dispose()
+ }
+ for(const leaf of targets){
+  const doorEdge=stroke(contour(leaf),edgeInk)
   doorEdge.userData.doorOutline=true
+  doorEdges.push(doorEdge)
   leaf.add(doorEdge)
  }
  invalidate()
@@ -2225,7 +2321,22 @@ export function pickFrame(e){
  }
  if(first&&clearClick(ray,first))return first.object.userData.state
 }
-export function doorAnchor(d){
+export function doorAnchor(d,group=[d]){
+ if(group.length===2){
+  const [a,b]=group.map(l=>l.hinge)
+  for(const h of [.5,.3,.72]){
+   const [clientX,clientY]=project((a.x+b.x)/2,a.y+(d.height??8)*h,(a.z+b.z)/2)
+   if(clientX<0||clientY<0||clientX>=innerWidth||clientY>=innerHeight)continue
+   const hit=pickFrame({clientX,clientY})
+   if(group.some(l=>l.id===hit?.id))return [clientX,clientY]
+  }
+ }
+ for(const leaf of group){
+  const point=leafAnchor(leaf)
+  if(point)return point
+ }
+}
+function leafAnchor(d){
  const a=d.hinge,b=d.closed
  // Prefer a stable anchor on the aperture. If its centre is obscured,
  // offer only a point that the same depth-tested pointer can actually hit.
