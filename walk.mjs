@@ -366,7 +366,11 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(!runnable(job))return
    const t=job.token,d=t.document,at=body(t)
    if(job.target&&!matchesWaypoint(d._source,job.target))return
-   if(t.movementAnimationPromise){
+   if(job.contested){
+    t.stopAnimation({reset:false})
+    await d.update(job.origin,{animate:false,karsRedirect:true})
+    ui.notifications.info('Destination taken by another token.')
+   }else if(t.movementAnimationPromise){
     const q=basis().toBoard(at)
     const center=d.getCenterPoint({x:0,y:0,elevation:0,width:d.width,height:d.height,shape:d.shape})
     const snap={x:Math.round(q.x-center.x),y:Math.round(q.y-center.y),elevation:at.y,level:levelAt(at.y,d)}
@@ -415,7 +419,17 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   return !root.hidden&&!root.dataset.editing&&!activeEncounter()&&t?.document?.parent===canvas.scene&&
    canvas.tokens.get(t.id)===t&&allowed(t)&&!!v.point(t.id)&&p.y<v.floorLimit()&&(game.user.isGM||known(p))
  }
+ // Document positions are the accepted stops, even while meshes are in transit.
+ // Check synchronously in native update order so only the later mover yields.
+ function available(t,p){
+  const others=canvas.tokens.placeables.filter(o=>o!==t&&allowed(o))
+   .map(o=>movementBody(committed(o),o,game.system.id))
+  return freeStop(p,footprintOf(t),others)
+ }
  Hooks.on('updateToken',(doc,changes,options,userId)=>{
+  if(options.karsTravel&&userId===game.user.id&&journey?.token.document===doc&&
+    canvas.scene===doc.parent&&journey.target&&matchesWaypoint(doc._source,journey.target)&&
+    !available(journey.token,committed(journey.token)))journey.contested=true
   if(!options.karsRedirect||userId===game.user.id||root.hidden||canvas.scene!==doc.parent||!allowed(doc.object))return
   const q=doc.getCenterPoint({x:doc._source.x,y:doc._source.y,elevation:doc._source.elevation,width:doc.width,height:doc.height,shape:doc.shape})
   v.redirectPose(doc.id,basis().fromBoard(q.x,q.y,doc._source.elevation))
@@ -534,12 +548,22 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
       acknowledged.add(receipt.key)
       destination={...target,flags:{[id]:{travel:receipt,budget:rules.changeBudget(before,-1,false)}}}
      }
+     if(job){
+      if(!available(t,safe.at(-1))){ui.notifications.info('Destination occupied.');return false}
+      const {x,y,elevation,level}=doc._source
+      job.origin={x,y,elevation,level}
+      job.target=target
+     }
      const save=doc.move(destination,{showRuler:false,autoRotate:false,karsTravel:!!job,animation:{movementSpeed:pace/canvas.grid.distance}})
-     if(job){job.saving=save;job.target=target}
+     if(job)job.saving=save
      let saved
      try{saved=await save}
      finally{
       if(atomic&&doc.getFlag(id,'travel')?.key===receipt.key)completed={doc,...receipt}
+     }
+     if(saved&&job?.contested&&journey===job&&!job.next){
+      redirect(job,null,true)
+      return false
      }
      if(!saved||job&&(journey!==job||job.next)||atomic&&completed?.key!==receipt.key)return false
      if(job)job.saving=null
