@@ -505,7 +505,7 @@ import {playElevations} from './rooms.mjs'
  const {attachWraith}=await import('./wraith.mjs')
  const root=new T.Group()
  const a=attachWraith(root,'first'),b=attachWraith(root,'second')
- assert.equal(a.fx.geometry.instanceCount*2,264)
+ assert.equal(a.fx.geometry.instanceCount*2,384)
  assert.notDeepEqual(a.fx.geometry.attributes.seed.array,b.fx.geometry.attributes.seed.array)
  assert.equal(a.fx.material.depthWrite,false)
  assert.equal(a.fx.castShadow,false)

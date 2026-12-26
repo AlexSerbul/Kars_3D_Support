@@ -1,3 +1,4 @@
+import {preparePreviews} from './preview.mjs'
 import {shadowCache} from './shadow-cache.mjs'
 import {propLayer} from './props.mjs'
 import {figureEdges,clearEdges} from './figure-edge.mjs'
@@ -1507,7 +1508,7 @@ export function sync(list,selected){
   else faceMotion(p,dx,dz)
  }
  p.userData.savedYaw=t.heading?.yaw
- dress(p,small?{...t,height:figureHeight}:t,()=>{populationVersion++;dirtyShadows(false,true);invalidate()})
+ dress(p,small?{...t,height:figureHeight}:t,()=>{prepareDrag=true;populationVersion++;dirtyShadows(false,true);invalidate()})
  p.userData.ready=true
  if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
  updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
@@ -1557,6 +1558,7 @@ export function center(id){if(!pawns.has(id))return;const delta=pawns.get(id).po
 const overlays=new Set(),preDraw=new Set()
 export function beforeDraw(handler){preDraw.add(handler);return ()=>preDraw.delete(handler)}
 export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
+let prepareDrag=false
 export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
@@ -1564,6 +1566,7 @@ export function render(){
  animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();ceiling();reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
+ if(prepareDrag){prepareDrag=false;preparePreviews(renderer,scene,cam,pawns)}
  uploadFog(renderer)
  projectAreas(renderer,scene)
  const restore=prepareBuffer()
