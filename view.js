@@ -7,7 +7,7 @@ import {transit} from './transit.mjs'
 import {roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
-import {dress,release,assetStats} from './models.mjs'
+import {dress,release,dressing,assetStats} from './models.mjs'
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {footprint,ceilingLids} from './navigation.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
@@ -31,8 +31,44 @@ let priorFrame=-Infinity
 let pending=false,last=-Infinity,moving=false,continuous=false,settle,again=false
 let displayFrames=0,restoreTimer,soften,restoreDetail=false
 const quietMs=1000
-let painted
+// Only the loading curtain pays for readiness checks. Normal animation,
+// pointer previews and cached assets of detached objects are not barriers.
+let painted,completion,populationVersion=0
+export function populated(){
+ if(!props.ready())return false
+ for(const p of pawns.values())if(dressing(p))return false
+ return true
+}
+export function cancelPaint(){
+ painted=null
+ if(completion){
+  cancelAnimationFrame(completion.frame)
+  if(completion.sync)gpu.deleteSync(completion.sync)
+  completion=null
+ }
+}
 export function afterPaint(fn){painted=fn;invalidate()}
+function completedFrame(){
+ if(!painted||completion||reveals.size||!populated()||gpu.isContextLost())return
+ const sync=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
+ const check=completion={sync,version:populationVersion}
+ if(sync)gpu.flush()
+ else gpu.finish()
+ function poll(){
+  if(completion!==check)return
+  if(gpu.isContextLost()){cancelPaint();return}
+  if(sync){
+   const status=gpu.clientWaitSync(sync,0,0)
+   if(status===gpu.TIMEOUT_EXPIRED){check.frame=requestAnimationFrame(poll);return}
+   gpu.deleteSync(sync)
+   if(status===gpu.WAIT_FAILED)gpu.finish()
+  }
+  completion=null
+  if(check.version!==populationVersion||!populated()||reveals.size){invalidate();return}
+  const done=painted;painted=null;done?.()
+ }
+ check.frame=requestAnimationFrame(poll)
+}
 export function frames(){return displayFrames}
 let fireFrame=false,onlyFire=false,fence=null
 const gpu=renderer.getContext()
@@ -929,7 +965,7 @@ const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallSta
 let ghostBuilding=false
 const props=propLayer({scene,invalidate,editing:()=>!!draftWalls,
  eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
- dirty:dirtyShadows,apply:applyReveal,visible:visibleProp,
+ dirty:()=>{populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
 export function releaseProps(){
  props.clear(false);props.clear(true)
@@ -1055,6 +1091,7 @@ export function setLimit(limit){
 }
 let landscapeGrid
 export function refreshDraft(map,retain=true,editing=false){
+  populationVersion++
   for(const m of sectionMaterials.values())m.dispose()
   sectionMaterials.clear()
   faceHover.value=0;faceSerial=0
@@ -1220,6 +1257,7 @@ export function updateFog(){
  maskFloor(false,storeyLimit);invalidate()
 }
 export function exploration(source,states){
+ populationVersion++
  scene.background.setHex(hasUnderground(source)?0x10121a:0x12212a)
  updatePartitions(hasUnderground(source)?new Map(states).set(null,0):source?states:null)
  shroud(scene,source,states,setting('fogSoftness',2.5))
@@ -1375,7 +1413,7 @@ export function sync(list,selected){
  for(let [id,p] of pawns)if(!list.has(id)&&!pilot(id)){
   dirtyShadows(false,true);scene.remove(p)
   release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
-  pawns.delete(id)
+  pawns.delete(id);populationVersion++
  }
  for(let [id,t] of list){
  let p=pawns.get(id)
@@ -1388,7 +1426,7 @@ export function sync(list,selected){
  for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
  let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xffeeb0}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
- scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,null)}
+ populationVersion++;scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,null)}
  if(p.userData.team!==t.team||!p.userData.ready){
    p.userData.id=id
    p.userData.team=t.team
@@ -1416,7 +1454,7 @@ export function sync(list,selected){
   else faceMotion(p,dx,dz)
  }
  p.userData.savedYaw=t.heading?.yaw
- dress(p,t,()=>{dirtyShadows(false,true);invalidate()})
+ dress(p,t,()=>{populationVersion++;dirtyShadows(false,true);invalidate()})
  p.userData.ready=true
  if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
  updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
@@ -1468,7 +1506,8 @@ export function beforeDraw(handler){preDraw.add(handler);return ()=>preDraw.dele
 export function onOverlay(draw){overlays.add(draw);return ()=>overlays.delete(draw)}
 export function render(){
  const before=performance.now()
- if(tickRooms(before))again=true
+ const revealingRooms=tickRooms(before)
+ if(revealingRooms)again=true
  animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();ceiling();reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
@@ -1487,7 +1526,6 @@ export function render(){
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
  displayFrames++
- const done=painted;painted=null;done?.()
  // Animate only the newly rendered live canvas. No saved scene pixels,
  // intermediate WebGL sizes or additional draws for the transition.
  if(restore&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -1497,6 +1535,7 @@ export function render(){
  roomFrameDrawn(before,drawn)
  for(const [pawn,start] of reveals)if(start==null)reveals.set(pawn,drawn)
  for(const draw of overlays)draw()
+ if(painted&&!revealingRooms)completedFrame()
  return renderer.info.render
 }
 

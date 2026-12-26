@@ -5,20 +5,33 @@ const clamp=(x,lo,hi,def)=>Number.isFinite(x)?Math.min(hi,Math.max(lo,x)):def
 const local=key=>typeof key==='string'&&/^(?:modules|worlds|assets)\/(?:[\p{L}\p{N} _().-]|%20)+(?:\/(?:[\p{L}\p{N} _().-]|%20)+)*$/u.test(key)&&!key.split('/').some(p=>p==='.'||p==='..')
 const file=key=>resolveAsset(key)??(local(key)&&/\.glb$/i.test(key)?key:null)
 const maps=new Map()
+// Include imports, parsing and image decode in the existing network budget.
+// Late decode completion never attaches to a fallback already on screen.
+async function bounded(work){
+ const signal=AbortSignal.timeout(15000)
+ let abort
+ const failed=new Promise((_,reject)=>{
+  abort=()=>reject(signal.reason)
+  signal.addEventListener('abort',abort,{once:true})
+ })
+ try{return await Promise.race([work(signal),failed])}
+ finally{signal.removeEventListener('abort',abort)}
+}
 function override(path){
  if(!local(path)||!/[.](png|jpe?g|webp)$/i.test(path))return null
- if(!maps.has(path))maps.set(path,(async()=>{
+ if(!maps.has(path))maps.set(path,bounded(async signal=>{
   const url=globalThis.foundry?.utils?.getRoute?.(path)??path
-  const r=await fetch(url,{mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(15000)})
+  const r=await fetch(url,{mode:'same-origin',redirect:'error',signal})
   if(!r.ok||Number(r.headers.get('Content-Length'))>16777216)throw Error('Texture unavailable')
   const image=await r.blob()
   if(image.size>16777216||!/^image\/(png|jpeg|webp)$/i.test(image.type))throw Error('Unsupported texture')
   const data=await createImageBitmap(image,{colorSpaceConversion:'none',premultiplyAlpha:'none'})
+  if(signal.aborted){data.close();return null}
   if(Math.max(data.width,data.height)>4096){data.close();throw Error('Oversize texture')}
   const tex=new T.Texture(data)
   tex.flipY=false;tex.colorSpace=T.SRGBColorSpace;tex.needsUpdate=true
   return tex
- })().catch(()=>{maps.delete(path);return null}))
+ }).catch(()=>{maps.delete(path);return null}))
  return maps.get(path)
 }
 export function assetStats(){
@@ -32,15 +45,16 @@ export function inspectGLB(buffer){
  if(json.buffers?.length!==1||json.buffers[0].uri!=null||json.images?.some(i=>i.uri!=null||!['image/png','image/jpeg','image/webp'].includes(i.mimeType)))throw Error('Only embedded GLB resources supported')
  return json
 }
-async function load(url,entry){
+async function load(url,entry,signal){
  const [{GLTFLoader},{clone}]=await Promise.all([import('./GLTFLoader.js'),import('./SkeletonUtils.js')])
- const response=await fetch(globalThis.foundry?.utils?.getRoute?.(url)??url,{mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(15000)})
+ const response=await fetch(globalThis.foundry?.utils?.getRoute?.(url)??url,{mode:'same-origin',redirect:'error',signal})
  if(!response.ok||Number(response.headers.get('Content-Length'))>33554432)throw Error('Model unavailable')
  const buffer=await response.arrayBuffer()
  inspectGLB(buffer)
  const manager=new T.LoadingManager()
  manager.setURLModifier(uri=>{if(!uri.startsWith('blob:'))throw Error('Embedded resources only');return uri})
  const {scene}=await new GLTFLoader(manager).parseAsync(buffer,'')
+ signal.throwIfAborted()
  const bounds=new T.Box3().setFromObject(scene)
  if(bounds.isEmpty()||!(bounds.max.y>bounds.min.y))throw Error('Empty model')
  entry.ready=true;entry.size=buffer.byteLength
@@ -50,7 +64,7 @@ function get(url){
  if(!cache.has(url)){
   const entry={size:0}
   cache.set(url,entry)
-  entry.promise=load(url,entry).catch(()=>{entry.failed=true;return null})
+  entry.promise=bounded(signal=>load(url,entry,signal)).catch(()=>{entry.failed=true;return null})
  }
  return cache.get(url).promise
 }
@@ -72,6 +86,9 @@ function materialTexture(texture,source,entry){
  entry.cleanup.push(()=>{if(!--variant.uses){variant.map.dispose();bySource.delete(source)}})
  return variant.map
 }
+// Requests belong to the instance currently attached to the pawn. An old
+// appearance, hidden token or previous scene cannot hold the curtain.
+export function dressing(pawn){return active.get(pawn)?.pending===true}
 export function release(pawn){
  const old=active.get(pawn)
  old?.group?.removeFromParent()
@@ -95,10 +112,11 @@ export function dress(pawn,t,refresh){
   m.material.transparent=!!t.ghost;m.material.opacity=t.ghost ? .36 : 1;m.castShadow=!t.ghost
  }
  if(!url||!/[.]glb$/i.test(url))return
+ entry.pending=true
  pawn.children[2].visible=false
  Promise.all([get(url),url===defaultMini?null:override(cfg.texture)]).then(([asset,texture])=>{
   if(active.get(pawn)!==entry)return
-  if(!asset){pawn.children[2].visible=true;refresh();return}
+  if(!asset){pawn.children[2].visible=true;return}
   const {scene,bounds,clone}=asset
   const group=new T.Group(),model=clone(scene),offset=new T.Group()
   const scale=t.height*.9*clamp(cfg.scale,.1,4,1)/(bounds.max.y-bounds.min.y)
@@ -132,8 +150,11 @@ export function dress(pawn,t,refresh){
    }
   })
   pawn.children[2].visible=false
-  group.userData.figure=true;entry.group=group;pawn.add(group);refresh()
- }).catch(()=>{if(active.get(pawn)===entry){pawn.children[2].visible=true;refresh()}})
+  group.userData.figure=true;entry.group=group;pawn.add(group)
+ }).catch(()=>{if(active.get(pawn)===entry)pawn.children[2].visible=true}).finally(()=>{
+  entry.pending=false
+  if(active.get(pawn)===entry)refresh()
+ })
 }
 export async function configure(t){
  if(!t||!game.user.isGM)return ui.notifications.warn('Select one miniature as GM.')

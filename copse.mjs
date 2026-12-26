@@ -13,7 +13,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   const key=[spec.id,level].join('|')
   let cell=cells.get(key)
   if(!cell){
-   cell={level,sides:null,rows:[],upper:[],parts:[],count:0}
+   cell={pending:true,level,sides:null,rows:[],upper:[],parts:[],count:0}
    cells.set(key,cell)
    propModel(spec).then(model=>{
     if(cells.get(key)!==cell)return
@@ -68,7 +68,10 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     })
     cell.count=rows.length;if(cell.leader)cell.leader.value=cell.count;cell.rows=null;lastEye=null
     dirty();invalidate()
-   }).catch(e=>console.warn('Forest model failed',e))
+   }).catch(e=>console.warn('Forest model failed',e)).finally(()=>{
+    cell.pending=false
+    if(cells.get(key)===cell)invalidate()
+   })
   }
   const matrix=new T.Matrix4().makeRotationY(heading).scale(new T.Vector3().setScalar(scale/.3048))
   matrix.setPosition(p.x,p.y,-p.z)
@@ -141,5 +144,9 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   }
   return {instances,cut,batches}
  }
- return {add,clear,frame,stats}
+ function ready(){
+  for(const c of cells.values())if(c.pending)return false
+  return true
+ }
+ return {add,clear,frame,stats,ready}
 }

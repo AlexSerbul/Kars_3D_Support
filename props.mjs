@@ -50,6 +50,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
    if(f.asset==='Torch'&&!ghost)a.fx=attachFire(T,root,{fire:[{position:[0,1.37,-.58],height:1.12,kind:'blaze'}]})
    return true
   }
+  a.pending=true
   propModel(spec).then(model=>{
    if(!entries.has(a))return
    if(!model)throw Error('Missing core prop '+spec.id)
@@ -72,7 +73,10 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
    })
    for(const s of lights)a.fx?.setEnabled(s.i,s.on)
    root.updateMatrixWorld(true);dirty();invalidate()
-  }).catch(e=>console.warn('Core prop failed',e))
+  }).catch(e=>console.warn('Core prop failed',e)).finally(()=>{
+   a.pending=false
+   if(entries.has(a))invalidate()
+  })
   return true
  }
  function frame(now){
@@ -90,5 +94,9 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   }
   return animate
  }
- return {sync,clear,add,frame,*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost)yield a.fx},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
+ function ready(){
+  for(const a of entries)if(!a.ghost&&a.pending)return false
+  return grove.ready()
+ }
+ return {sync,clear,add,frame,ready,*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost)yield a.fx},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
 }

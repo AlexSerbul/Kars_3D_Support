@@ -1,3 +1,4 @@
+import {modelFolder} from './wildcard.mjs'
 import {id,miniaturePath,resolveAsset} from './scene.mjs'
 
 export function installAppearance(playing){
@@ -17,7 +18,7 @@ export function installAppearance(playing){
   const flags=app.token.flags?.[id]?.miniature??{}
   const prefix='flags.'+id+'.miniature.'
   for(const [key,label,extensions,hint] of [
-   ['asset','Select Model',['.glb'],'Static GLB. Leave blank for the untextured humanoid. Select a GLB from modules/kars-3d-support/minis or another local asset folder.'],
+   ['asset','Select Model',['.glb'],prototype?'Choose a GLB or use Select Model Folder. Each new actor drop picks one GLB directly in that folder. Repeats are possible. Empty or unavailable folders use Humanoid.':'Static GLB. Leave blank for the untextured humanoid. Select a GLB from modules/kars-3d-support/minis or another local asset folder.'],
    ['texture','Select Texture',['.png','.jpg','.jpeg','.webp'],'Optional base color for a custom model. Clear to use its original appearance.']
   ]){
    const row=document.createElement('div')
@@ -34,6 +35,22 @@ export function installAppearance(playing){
     const picker=new foundry.applications.apps.FilePicker.implementation({type:key==='asset'?'any':'image',current:key==='asset'?miniaturePath(input.value):(resolveAsset(input.value)??input.value),callback:change})
     picker.extensions=extensions
     picker.render(true)
+   }
+   if(prototype&&key==='asset'){
+    const folder=document.createElement('button')
+    folder.type='button';folder.className='icon fa-solid fa-folder-tree'
+    folder.title='Select Model Folder';folder.setAttribute('aria-label',folder.title)
+    folder.disabled=browse.disabled
+    folder.onclick=()=>{
+     const current=modelFolder(input.value)??miniaturePath(input.value).split('/').slice(0,-1).join('/')
+     const picker=new foundry.applications.apps.FilePicker.implementation({type:'folder',current,callback:path=>{
+      const value=path.replace(/\/+$/,'')+'/'
+      if(!modelFolder(value))return ui.notifications.warn('Choose a folder under modules, worlds or assets.')
+      change(value)
+     }})
+     picker.render(true)
+    }
+    clear.before(folder)
    }
    clear.title='Clear '+key;clear.setAttribute('aria-label',clear.title);clear.onclick=()=>change('')
    panel.append(row)

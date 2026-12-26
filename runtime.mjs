@@ -1,6 +1,7 @@
 import {lightControls,syncLights,documents as propLights,linked as linkedLight} from './prop-light.mjs'
 import {installFacing,savedHeading,saveAttack} from './facing.mjs'
 let lightButtons
+import {placeFolder,modelFolder} from './wildcard.mjs'
 import {installAppearance} from './appearance.mjs'
 import {supportsArea} from './area-spec.mjs'
 import {prepare,tagged} from './door-state.mjs'
@@ -380,6 +381,9 @@ async function mount(){
   Object.assign(data,basis().toBoard(dest))
   try{
    if(Hooks.call('dropCanvasData',canvas,data,e)===false)return
+   const scene=canvas.scene,serial=epoch
+   if(await placeFolder(e,data,()=>epoch===serial&&inPlay()&&canvas.scene===scene))return
+   if(epoch!==serial||canvas.scene!==scene)return
    // Delegate creation, ownership, compendium import, token dimensions,
    // synthetic actors, hidden state and centering to Foundry 14.
    await canvas.tokens._onDropActorData(e,data)
@@ -462,8 +466,10 @@ function announcePlay(){
  const now=inPlay()
  if(wasPlaying!==now){wasPlaying=now;Hooks.callAll('kars3dPlay',now);ui.controls?.render({reset:true})}
 }
-function uncover(){
+function uncover(completed=false){
  if(!curtain)return
+ v?.cancelPaint()
+ curtain.resolve?.(completed)
  clearTimeout(curtain.timer)
  curtain.fade?.cancel()
  if(root)root.inert=false
@@ -500,19 +506,25 @@ function protect(scene){
  curtain={scene,element,timer:setTimeout(recovery,20000)}
 }
 function releaseAfterPaint(){
- if(!curtain||curtain.warming||curtain.fade||curtain.scene!==canvas.scene||!editing&&!visionReady())return
+ if(!curtain||curtain.scene!==canvas.scene)return
+ if(curtain.fade){
+  if(editing||v.populated())return
+  protect(canvas.scene)
+ }
+ if(!editing&&!visionReady())return
  const ticket=curtain,serial=epoch
  v.afterPaint(()=>{
   if(curtain!==ticket||ticket.fade||epoch!==serial||canvas.scene!==ticket.scene||
      !canvas.ready||!visible||root.hidden||!editing&&!visionReady()||v.surface.getContext('webgl2').isContextLost())return
+  if(!editing&&queued)return // queued sync will re-arm on current permissions
   clearTimeout(ticket.timer)
   ticket.element.replaceChildren()
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover()
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)
   // The black layer alone animates. A new scene replaces it synchronously.
   const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:1000,easing:'ease-in-out',fill:'forwards'})
   fade.onfinish=()=>{
    if(curtain!==ticket||ticket.fade!==fade)return
-   if(epoch===serial&&canvas.scene===ticket.scene&&canvas.ready&&visible&&!root.hidden)uncover()
+   if(epoch===serial&&canvas.scene===ticket.scene&&canvas.ready&&visible&&!root.hidden)uncover(true)
    else{protect(canvas.scene);recovery()}
   }
  })
@@ -554,13 +566,9 @@ async function start(){if(editing)return
   visible=true;root.hidden=false;coverStage();queueMicrotask(announcePlay)
   refreshLights()
   prepareDoors()
-  const cold=!wasLoaded&&curtain&&!curtain.fade?curtain:null
-  if(cold)cold.warming=true
+  // The completed scene draw compiles the final materials. An independent
+  // compileAsync poll can outlive the scene and access disposed programs.
   sync()
-  if(cold)v.warmScene().catch(e=>console.warn('Kars scene precompile',e)).finally(()=>{
-   cold.warming=false
-   if(curtain===cold&&serial===epoch&&visible){releaseAfterPaint();v.invalidate()}
-  })
   if(!wasLoaded){
     const own=canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner&&(!rules||rules.character(t)))
     if(own){if(map.undergroundFloors?.length)v.floorAt(own.document.elevation);else if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
@@ -782,17 +790,22 @@ const authoring={
  async roofFaces(o){return (await import('./roofs.js')).describe(o)},
  async open(scene,data){
   if(!game.user.isGM||!canvas.ready||canvas.scene.id!==scene.id||!canvas.grid.isGridless)throw Error('View a gridless scene as GM first.')
+  const serial=epoch
   await (loading??=mount())
-  if(canvas.scene.id!==scene.id)throw Error('Scene changed')
+  if(canvas.scene!==scene||epoch!==serial||!canvas.ready)return false
   const retain=visible&&loaded?.startsWith(scene.id+':')
-  if(curtain)protect(canvas.scene)
+  protect(canvas.scene)
+  const ready=new Promise(resolve=>{curtain.resolve=resolve})
   stop(true);editing=true;root.dataset.editing="1";loaded=null;visible=true;root.hidden=false
   for(const el of labels.values())el.hidden=true
   coverStage()
   v.sync(new Map(),new Set())
   priorDraft=null
-  authoring.preview(data,retain)
-  releaseAfterPaint()
+  try{
+   authoring.preview(data,retain)
+   releaseAfterPaint()
+  }catch(error){stop(true);recovery();throw error}
+  if(!await ready||!editing||canvas.scene!==scene)return false
  },
  preview(data,retain=true){
   if(!editing)throw Error('No active Build session')
@@ -856,6 +869,16 @@ for(const action of ['create','update','delete'])Hooks.on(action+'Combat',combat
 
 installFacing(inPlay)
 installAppearance(inPlay)
+// Claim only native board drops of owned folder-configured world actors.
+// 3D dispatches the same hook from its own canvas and awaits placement there.
+Hooks.on('dropCanvasData',(board,data,event)=>{
+ if(data.type!=='Actor'||event?.target?.id!=='board'||!data.uuid?.startsWith('Actor.'))return
+ const actor=game.actors.get(data.uuid.slice(6)),scene=board.scene
+ if(!actor?.isOwner||!game.user.can('TOKEN_CREATE')||!modelFolder(actor.prototypeToken.flags?.[recipe.id]?.miniature?.asset))return
+ if(!board.dimensions.rect.contains(data.x,data.y))return
+ placeFolder(event,data,()=>board.ready&&board.scene===scene).catch(()=>ui.notifications.error('Foundry could not place this token.'))
+ return false
+})
 
 function refreshLights(){
  if(!visible||editing||!v||!canvas.ready)return

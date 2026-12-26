@@ -15,7 +15,7 @@ export const defaultMini='modules/kars-3d-support/minis/Humanoid.glb'
 // Exact retired built-in URLs only. User folders can have identically named files.
 export function miniaturePath(value){
  const path=resolveAsset(value)??value
- return !path||/^(?:kars-3d-support:)?(?:Knight|Barbarian|Rogue|Mage)(?:\.glb)?$/i.test(path)||/^\/?modules\/kars-3d-support\/minis\/(?:Knight|Barbarian|Rogue|Mage)\.glb$/i.test(path)?defaultMini:path
+ return !path||typeof path!=='string'||path.endsWith('/')||/^(?:kars-3d-support:)?(?:Knight|Barbarian|Rogue|Mage)(?:\.glb)?$/i.test(path)||/^\/?modules\/kars-3d-support\/minis\/(?:Knight|Barbarian|Rogue|Mage)\.glb$/i.test(path)?defaultMini:path
 }
 export function resolveAsset(key){return assets.get(key)??null}
 const number=n=>Number.isFinite(n)&&Math.abs(n)<100000

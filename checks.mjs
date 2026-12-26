@@ -445,3 +445,27 @@ import {playElevations} from './rooms.mjs'
  fx.dispose()
  console.log('PASS standalone torch particle initialization')
 }
+
+{
+ const {chooseModel,modelFolder}=await import('./wildcard.mjs')
+ const {defaultMini,miniaturePath}=await import('./scene.mjs')
+ const folder='worlds/demo/figures/'
+ const user={can:key=>key==='FILES_BROWSE'}
+ let calls=0
+ const picker={async browse(source,target){
+  calls++
+  assert.equal(source,'data')
+  assert.equal(target,'worlds/demo/figures')
+  return {files:[folder+'model.GLB',folder+'no.png',folder+'nested/other.glb','assets/sibling.glb']}
+ }}
+ assert.equal(modelFolder('worlds/demo/../'),null)
+ assert.equal(modelFolder('worlds/demo/file.glb'),null)
+ assert.equal(miniaturePath(folder),defaultMini)
+ assert.equal(await chooseModel(folder,{can:()=>false},picker),defaultMini)
+ assert.equal(calls,0)
+ assert.equal(await chooseModel(folder,user,picker),folder+'model.GLB')
+ assert.equal(calls,1)
+ assert.equal(await chooseModel(folder,user,{browse:async()=>({files:[]})}),defaultMini)
+ assert.equal(await chooseModel(folder,user,{browse:async()=>{throw Error('missing')}}),defaultMini)
+ console.log('PASS wildcard miniature folder, direct GLB children, permissions and fallback')
+}
