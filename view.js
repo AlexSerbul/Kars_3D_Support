@@ -3,6 +3,7 @@ import {surround as openingTrim,fittings} from './joinery.mjs'
 import {rgb,leaded,readySurfaces,relief,deckIndex,landIndex} from './relief.mjs'
 import {preparePreviews} from './preview.mjs'
 import {shadowCache} from './shadow-cache.mjs'
+import {selectionLayer} from './build-selection.mjs'
 import {propLayer} from './props.mjs'
 import {figureEdges,clearEdges} from './figure-edge.mjs'
 import {uploadFog} from './fog-atlas.mjs'
@@ -396,7 +397,7 @@ function roofParts(objects){
   const touched=new Set(parts.filter(other=>box.intersectsBox(other.geometry.boundingBox)).map(other=>other.userData.group))
   const group=[...touched][0]??m.uuid
   for(const other of parts)if(touched.has(other.userData.group))other.userData.group=group
-  Object.assign(m.userData,{footprint:o.points,base:o.y,group})
+  Object.assign(m.userData,{editorId:o.id,footprint:o.points,base:o.y,group})
   parts.push(m);levels[2].add(m)
  }
  hasRoof=parts.length>0
@@ -412,7 +413,7 @@ function newZone(){return draftWalls||previewGroup?0:++zoneCount}
 function tagZone(mesh,id){
  if(id)mesh.geometry.setAttribute('karsGroup',new T.BufferAttribute(new Float32Array(mesh.geometry.attributes.position.count).fill(id),1))
 }
-let partHost=null,sides=null,wallStatus,wallKey
+let buildHost=null,partHost=null,sides=null,wallStatus,wallKey
 let openingPaint=new Map()
 const paints=a=>new Map(a.objects.flatMap(o=>(o.openings??[]).map(op=>[op.id,op.colors])))
 let partitions=[],openingSides=new Map(),wallRuns=new Map()
@@ -469,6 +470,7 @@ function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
  if(zone)m.zone=zone
  if(edge)m.tint=color
  if(partHost)m.host=partHost
+ if(buildHost)m.buildHost=buildHost
  if(sides)m.sides=sides
  batches.get(k).transforms.push(m)
 }
@@ -496,6 +498,7 @@ function flush(){
  }
  if(transforms.some(m=>m.sides)){b.userData.parts=transforms;partitions.push(b)}
  if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
+ if(transforms.some(m=>m.buildHost))b.userData.editorIds=transforms.map(m=>m.buildHost)
  b.userData.ground=groundBatch
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
  transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
@@ -565,7 +568,7 @@ function slab(o,holes,cuts=[]){
    levels[level].add(mesh)
    if(deck>=0)Object.assign(mesh.material.userData,{deck,deckTop:o.y,paint:o.surfaceColor})
    if(o.kind==='Foundation'&&o.depth>0&&deck>=0)Object.assign(mesh.material.userData,{detail:'plinth',layer:deck})
-   mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
+   mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
  const poly=o.points
@@ -765,6 +768,7 @@ function spansFor(o){
 }
 function trackEdge(mesh,section){
  if(!section)return
+ mesh.userData.editorId=section.id
  mesh.userData.wallSection=section.key
  section.meshes.push(mesh)
 }
@@ -811,6 +815,7 @@ export function patchWalls(data,changed){
   else{removed.push(leaf);leaves.delete(id)}
  }
  if(!plans.length&&!removed.length&&!states.size)return true
+ selection.changed()
  dropMeshes(removed)
  for(const {o,next,dirty} of plans){
   draftWalls.set(o.id,next);level=storeyGroup(o.y)
@@ -1114,9 +1119,14 @@ const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallSta
 let ghostBuilding=false
 const props=propLayer({scene,invalidate,tagZone,editing:()=>!!draftWalls,
  eye:()=>{const a=pawns.get(observed);return a?.visible?a.position.y:0},
- dirty:()=>{populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
+ dirty:()=>{selection.changed();populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
+const selection=selectionLayer(scene,cam,()=>levels.flatMap(g=>g.children.filter(m=>m.isMesh&&
+ (m.userData.editorId||m.userData.editorIds||m.userData.hosts))).concat(props.targets()),invalidate)
+export const pickObject=e=>draftWalls?selection.pick(e):null
+export const highlightSelection=ids=>selection.select(draftWalls?ids:[])
 export function releaseProps(){
+ selection.select([])
  props.clear(false);props.clear(true)
 }
 export const lightPoints=()=>emitters.filter(s=>s.key)
@@ -1187,6 +1197,7 @@ export function floorAt(y){
 }
 export function setLimit(limit){
  if(storeyLimit!==limit)dirtyShadows()
+ if(storeyLimit!==limit)selection.changed()
  storeyLimit=limit
  maskFloor(false,storeyLimit)
  for(let i=0;i<bands.length;i++){
@@ -1202,6 +1213,8 @@ export function refreshDraft(map,retain=true,editing=false){
   for(const m of sectionMaterials.values())m.dispose()
   sectionMaterials.clear()
   faceHover.value=0;faceSerial=0
+  if(!editing)selection.select([])
+  selection.changed()
   draftWalls=editing?new Map():null
   ghost(null)
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled,priorLimit=storeyLimit
@@ -1251,16 +1264,19 @@ function assemble(a,qa){
   if(plan)draftWalls.set(o.id,plan)
   wall(o,qa||a.native,a,plan,null,contacts)
  }
+ if(draftWalls&&o.kind==='Stairs')buildHost=o.id
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
    sides=inside(a,t.x,t.y-.05,t.z)
    emit(o.entry?'entry':'box',o.entry?0x998877:0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
    sides=null
    treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
+ buildHost=null
  }
  const supports=new Map(a.objects.map(o=>[o.id,o]))
  for(let f of a.fixtures){
    if(f.rail){
+     if(draftWalls)buildHost=f.id
      for(const {p,q,base,post} of railRuns(a.objects,f,a.fixtures)){
        level=storeyGroup(base)
        const u=new V(p.x,p.y,-p.z),v=new V(q.x,q.y,-q.z)
@@ -1273,6 +1289,7 @@ function assemble(a,qa){
        box(0x643921,mid.x,mid.y,mid.z,length,.22,post?.22:.2,rotation,{timber:true,paint:[-1,-1,-1,-1]})
        sides=null
      }
+     buildHost=null
    }else if(f.mount){
      const base=legacyName(f)==='Torch'?supports.get(f.host)?.y:f.mount.center.y
      level=storeyGroup(base)
@@ -1650,6 +1667,7 @@ export function render(){
   else if(pawn.userData.outline)pawn.userData.outline.visible=false
  }
  cachedSun.draw(scene,cam,pawns,leaves,lamps)
+ if(draftWalls)selection.paint()
  renderer.render(scene,cam)
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()

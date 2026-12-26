@@ -850,3 +850,35 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(draftBands(map),[0,13])
  console.log('PASS raised foundation Build bands, basement, explicit floors and unchanged Play')
 }
+
+{
+ const T=await import('./three.module.js')
+ const {selectionLayer}=await import('./build-selection.mjs')
+ const scene=new T.Scene(),cam=new T.PerspectiveCamera(50,1,.1,500)
+ const geo=new T.BoxGeometry(),mat=new T.MeshStandardMaterial()
+ const group=new T.Group(),parts=new T.InstancedMesh(geo,mat,2)
+ scene.add(group);group.add(parts)
+ parts.userData.hosts=['left','right']
+ parts.setMatrixAt(0,new T.Matrix4().makeTranslation(0,0,-5))
+ parts.setMatrixAt(1,new T.Matrix4().makeTranslation(2,0,-5))
+ const shared=['a','b','c'].map((id,i)=>{
+  const m=new T.Mesh(geo,mat);m.userData.propHost=id;m.position.set(i,4,-6);group.add(m);return m
+ })
+ scene.updateMatrixWorld(true)
+ const layer=selectionLayer(scene,cam,()=>[parts,...shared],()=>{})
+ layer.select(['left','a','b','c']);layer.paint()
+ const overlay=scene.children.at(-1)
+ assert.equal(overlay.children.length,4)
+ assert.equal(overlay.children[0].count,1)
+ assert.equal(parts.count,2)
+ assert.equal(mat.color.getHex(),0xffffff)
+ const prev=[globalThis.innerWidth,globalThis.innerHeight]
+ globalThis.innerWidth=globalThis.innerHeight=500
+ assert.equal(layer.pick({clientX:250,clientY:250}),'left')
+ group.userData.cutaway=true;layer.paint()
+ assert.ok(overlay.children.every(m=>!m.visible))
+ assert.equal(layer.pick({clientX:250,clientY:250}),null)
+ ;[globalThis.innerWidth,globalThis.innerHeight]=prev
+ layer.select([]);assert.equal(overlay.parent,null)
+ console.log('PASS four highlighted meshes, shared finish, per-instance pick, cutaway and reset')
+}

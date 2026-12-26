@@ -867,6 +867,8 @@ const authoring={
   v.roof(roof,true)
  },
  ghost:data=>{if(editing)v.ghost(data,map)},
+ pickObject:e=>editing?v.pickObject(e):null,
+ highlightSelection:ids=>{if(editing)v.highlightSelection(ids)},
  surface:e=>editing?v.authorSurface(e):null,
  focus:p=>v.focusAt(p),plane:(e,y)=>v.plane(e,y),pick:(e,options)=>v.walkPoint(e,0,options),
  project:p=>v.project(p.x,p.y,p.z),overlay:fn=>v.onOverlay(fn),
