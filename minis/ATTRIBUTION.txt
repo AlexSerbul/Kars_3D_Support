@@ -1,5 +1,0 @@
-KayKit Adventurers by Kay Lousberg (CC0)
-https://kaylousberg.itch.io/kaykit-adventurers
-https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/tree/672074b73ba276876a19e8816ecdc5241817ab47
-
-Static adaptations for Kars. Each GLB is a single fixed pose, with the original embedded base-color texture. Rigs, extra equipment and animations removed. Different models may use different UV layouts. Leave the optional texture field empty for the original appearance.

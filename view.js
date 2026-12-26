@@ -950,9 +950,7 @@ function visibleFlames(){
   const g=mesh.geometry
   if(!g.boundingSphere)g.computeBoundingSphere()
   flameBall.copy(g.boundingSphere)
-  // The billboard expands from its origin in the vertex shader.
-  const style=g.getAttribute('style')
-  for(let i=0;i<style.count;i+=4)flameBall.radius=Math.max(flameBall.radius,g.boundingSphere.radius+2*style.getX(i))
+  flameBall.radius+=mesh.userData.fireReach
   flameBall.applyMatrix4(mesh.matrixWorld)
   if(flameFrustum.intersectsSphere(flameBall))return true
  }
@@ -1440,6 +1438,10 @@ export function point(id){
   const q=mesh.position.clone()
   if(pawn)q.y+=pawn.userData.height*.8
   return project(q.x,q.y,-q.z)
+}
+export function projectLight(x,y,z){
+  const p=new V(x,y,-z).project(cam)
+  return [(p.x+1)*innerWidth/2,(1-p.y)*innerHeight/2,p.z]
 }
 export function project(x,y,z){
   const q=new V(x,y,-z).project(cam)

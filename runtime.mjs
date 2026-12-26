@@ -386,7 +386,7 @@ async function mount(){
    refresh()
   }catch(err){console.error('Kars actor drop',err);ui.notifications.error('Foundry could not place the actor. Check permissions and the compendium entry.')}
  })
- lightButtons=lightControls({root,v,play:()=>inPlay()&&!previewing(),scene:()=>canvas.scene,points:v.lightPoints,project:v.project})
+ lightButtons=lightControls({root,v,play:()=>inPlay()&&!previewing(),scene:()=>canvas.scene,points:v.lightPoints,project:v.projectLight})
  v.onOverlay(()=>{if(!editing&&visible)redraw();lightButtons.draw()})
  v.surface.addEventListener('webglcontextlost',()=>{if(visible){protect(canvas.scene);stop(true);recovery()}})
  // Native placement owns the entire gesture even when core confirms it

@@ -395,3 +395,53 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(playElevations(map),[0])
  console.log('PASS deleted slab retains privacy interval without a phantom flight cutaway')
 }
+
+
+{
+ const {defaultMini,miniaturePath,registerAssets}=await import('./scene.mjs')
+ const {readFile}=await import('node:fs/promises')
+ assert.equal(miniaturePath(''),defaultMini)
+ for(const name of ['Knight','Mage','Rogue','Barbarian']){
+  for(const key of [name,name+'.glb','kars-3d-support:'+name.toLowerCase(),'modules/kars-3d-support/minis/'+name+'.glb'])assert.equal(miniaturePath(key),defaultMini)
+  const custom='worlds/test/'+name+'.glb'
+  assert.equal(miniaturePath(custom),custom)
+ }
+ registerAssets('sample',{knight:'knight.glb'})
+ assert.equal(miniaturePath('sample:knight'),'modules/sample/knight.glb')
+ const glb=await readFile(new URL('./minis/Humanoid.glb',import.meta.url))
+ assert.equal(glb.readUInt32LE(0),0x46546c67)
+ const data=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)))
+ assert.ok(data.meshes.length&&!data.images?.length&&!data.animations?.length&&!data.buffers[0].uri)
+ console.log('PASS static default miniature, retired paths and separate custom assets')
+}
+{
+ const {attachFire}=await import('./fire.mjs')
+ const T=await import('./three.module.js')
+ const root=new T.Group()
+ const fire=[0,1].map(x=>({position:[x,0,0],height:1,kind:'wick'}))
+ const fx=attachFire(T,root,{fire})
+ assert.equal(attachFire(T,root,{fire}),fx)
+ const flags=fx.mesh.geometry.attributes.burning.array
+ assert.ok(flags.length>8)
+ fx.setEnabled(0,false)
+ assert.ok(flags.every((x,i)=>x===Number(i>=flags.length/2)))
+ fx.setEnabled(1,false)
+ assert.equal(fx.mesh.visible,false)
+ fx.setEnabled(0,true)
+ assert.equal(fx.mesh.visible,true)
+ assert.equal(fx.mesh.castShadow,false)
+ fx.dispose()
+ assert.equal(root.children.length,0)
+ console.log('PASS batched flame sources switch independently and dispose')
+}
+
+{
+ const T=await import('./three.module.js')
+ const {attachFire}=await import('./fire.mjs')
+ const root=new T.Group()
+ const fx=attachFire(T,root,{fire:[{kind:'blaze',height:1.12,position:[0,1.37,-.58]}]})
+ fx.update(1)
+ assert.ok(fx.mesh.geometry.attributes.position.count>4)
+ fx.dispose()
+ console.log('PASS standalone torch particle initialization')
+}

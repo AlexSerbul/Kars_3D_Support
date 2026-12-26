@@ -1,4 +1,4 @@
-import {id,resolveAsset} from './scene.mjs'
+import {id,miniaturePath,resolveAsset} from './scene.mjs'
 
 export function installAppearance(playing){
  const mounted=new WeakMap()
@@ -17,8 +17,8 @@ export function installAppearance(playing){
   const flags=app.token.flags?.[id]?.miniature??{}
   const prefix='flags.'+id+'.miniature.'
   for(const [key,label,extensions,hint] of [
-   ['asset','Select Model',['.glb'],'Static GLB. Leave blank for Knight. Select a GLB from modules/kars-3d-support/minis or another local asset folder.'],
-   ['texture','Select Texture',['.png','.jpg','.jpeg','.webp'],'Optional base color. Clear to use the embedded texture.']
+   ['asset','Select Model',['.glb'],'Static GLB. Leave blank for the untextured humanoid. Select a GLB from modules/kars-3d-support/minis or another local asset folder.'],
+   ['texture','Select Texture',['.png','.jpg','.jpeg','.webp'],'Optional base color for a custom model. Clear to use its original appearance.']
   ]){
    const row=document.createElement('div')
    row.className='form-group'
@@ -31,7 +31,7 @@ export function installAppearance(playing){
    browse.title=label;browse.setAttribute('aria-label',label)
    browse.disabled=!game.user.can('FILES_BROWSE')
    browse.onclick=()=>{
-    const picker=new foundry.applications.apps.FilePicker.implementation({type:key==='asset'?'any':'image',current:resolveAsset(input.value)??(input.value||(key==='asset'?'modules/kars-3d-support/minis/Knight.glb':'')),callback:change})
+    const picker=new foundry.applications.apps.FilePicker.implementation({type:key==='asset'?'any':'image',current:key==='asset'?miniaturePath(input.value):(resolveAsset(input.value)??input.value),callback:change})
     picker.extensions=extensions
     picker.render(true)
    }

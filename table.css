@@ -132,7 +132,7 @@
 #kars3d .kars-area-manager input{width:60%;background:#10161c;color:white;padding:4px}
 #kars3d .kars-path.area{max-width:min(620px,75vw)}
 
-#kars3d .kars-native-light{position:absolute;inset:0 auto auto 0;width:28px;height:28px;min-height:0;padding:3px;display:grid;place-items:center;pointer-events:auto;z-index:15;border:1px solid #f1cf8c;background:#161420de;border-radius:5px;cursor:pointer}
+#kars3d .kars-native-light{position:absolute;box-sizing:border-box;margin:0;transition:none;inset:0 auto auto 0;width:28px;height:28px;min-height:0;padding:3px;display:grid;place-items:center;pointer-events:auto;z-index:15;border:1px solid #f1cf8c;background:#161420de;border-radius:5px;cursor:pointer}
 #kars3d .kars-native-light[aria-pressed=false]{border-color:#b6b4bf;background:#1d1927e8}
 #kars3d .kars-native-light img{width:20px;height:20px;border:0}
 #kars3d .kars-native-light:hover{box-shadow:0 0 7px #ffc045}

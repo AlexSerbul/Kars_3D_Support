@@ -1,90 +1,119 @@
-// One batched view-facing sheet draw per lit prop. No render loop, lights, shadows or picks.
+// Each quad is one independently cycling world-space particle. All sources
+// on a prop share one draw. The render loop only updates the clock.
 const attached=new WeakMap()
 let phase=0
 export function attachFire(T,root,entry){
  if(!entry.fire?.length)return null
  if(attached.has(root))return attached.get(root)
- const pos=[],coords=[],settings=[],ix=[]
+ const pos=[],coords=[],seed=[],origin=[],ix=[],ranges=[]
+ const pit=entry.id==='kars-scene-editor:object-burning-firepit'
+ const torch=entry.id==='kars-scene-editor:object-torch-bracket'||!entry.id
+ const hearth=entry.id==='kars-scene-editor:object-open-hearth'
+ let reach=0
  for(const [i,a] of entry.fire.entries()){
-  for(const [x,y] of [[-1,0],[1,0],[1,1],[-1,1]]){
-   pos.push(...a.position);coords.push(x,y);settings.push(a.height,i*2.399,a.kind==='wick'?1:0)
+  const wick=a.kind==='wick',first=pos.length/3
+  const count=wick?19:92,spread=wick ? .054:torch ? .154:pit ? .51:.33
+  reach=Math.max(reach,2*a.height)
+  // Low discrepancy origins over the coals. Each birth also wanders a
+  // little within its fuel pocket. Sparks are a separate, sparser stream.
+  for(let j=0;j<count;j++){
+   const k=pos.length/3,spark=!wick&&j<10
+   const angle=j*2.399963+i*1.7
+   const r=Math.sqrt((j*.75487766+.05)%1)*spread
+   // Four broad fuel pockets, with smaller independent births between them.
+   const pocket=angle*.29+Math.PI*.5*(j%4)
+   const x=.59*Math.cos(angle)*r+.29*Math.cos(pocket)*spread
+   const z=(.59*Math.sin(angle)*r+.29*Math.sin(pocket)*spread)*(hearth ? .53:1)
+   const height=wick ? .92:pit?(.51+.36*Math.max(0,Math.cos(angle))):.94
+   const width=wick ? .101:torch ? .107:.163
+   for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+    pos.push(...a.position)
+    coords.push(u,v)
+    seed.push(a.height,j*.618034+i*2.613,wick?1:0,spark?1:0)
+    origin.push(x,z,height,width)
+   }
+   ix.push(k,k+1,k+2,k,k+2,k+3)
   }
-  const k=4*i;ix.push(k,k+1,k+2,k,k+2,k+3)
+  ranges.push([first,pos.length/3])
  }
  const geometry=new T.BufferGeometry()
- for(const [k,v,n] of [['position',pos,3],['uv',coords,2],['style',settings,3]])geometry.setAttribute(k,new T.Float32BufferAttribute(v,n))
+ for(const [k,v,n] of [['position',pos,3],['uv',coords,2],['style',seed,4],['birth',origin,4]])geometry.setAttribute(k,new T.Float32BufferAttribute(v,n))
  const enabled=new T.Float32BufferAttribute(new Float32Array(pos.length/3).fill(1),1)
  geometry.setAttribute('burning',enabled)
  geometry.setIndex(ix)
- const uniforms={time:{value:0},offset:{value:(phase++*.733)%26},hue:{value:new T.Color('#ff9d22')}}
- const material=new T.ShaderMaterial({transparent:true,depthTest:true,depthWrite:false,toneMapped:false,uniforms,
+ const uniforms={time:{value:0},offset:{value:(phase++*.733)%26},hue:{value:new T.Color('#ffa238')}}
+ const material=new T.ShaderMaterial({transparent:true,premultipliedAlpha:true,depthTest:true,depthWrite:false,toneMapped:false,uniforms,
  vertexShader:`
- attribute vec3 style;attribute float burning;
+ uniform float time,offset;
+ attribute vec4 style,birth;
+ attribute float burning;
  varying vec2 st;
- varying vec2 typePhase;
+ varying vec4 life;
  void main(){
   if(burning<.5){gl_Position=vec4(2.,2.,2.,1.);return;}
-  st=uv; typePhase=style.zy;
-  vec4 q=modelViewMatrix*vec4(position,1.);
+  float seed=style.y+offset,wick=style.z,spark=style.w;
+  float cycle=seed+time*(1.48+.39*sin(seed*32.1)-.52*spark);
+  float age=fract(cycle),id=floor(cycle)*2.13+seed*43.56;
+  float t=time*5.1+offset;
+  vec2 drift=vec2(sin(t+age*4.),cos(1.31*t-age*3.));
+  vec2 gust=vec2(cos(id+age*3.),sin(id*1.4-age*4.));
+  float width=birth.w;
+  vec3 p;
+  p.xz=birth.xy*(1.-.58*age)+width*(age*drift*.68+gust*(.24+age*.62))*mix(1.,.36,wick);
+  p.y=age*(birth.z*(.84+.16*sin(id))+.63*spark)-.016;
+  vec4 eye=modelViewMatrix*vec4(position+p*style.x,1.);
   vec3 up=modelViewMatrix[1].xyz;
+  float h=length(up)*style.x;
   vec2 axis=length(up.xy)>.0001?normalize(up.xy):vec2(0.,1.);
-  float h=style.x*length(up);
-  float w=style.x*.5*(length(modelViewMatrix[0].xyz)+length(modelViewMatrix[2].xyz));
-  q.xy+=vec2(axis.y,-axis.x)*uv.x*w*mix(.64,.44,style.z);
-  q.xy+=axis*(uv.y*1.22-.09)*h*max(.42,length(normalize(up).xy));
-  q.z+=up.z*style.x*(uv.y*1.22-.09);
-  gl_Position=projectionMatrix*q;
+  float twist=.46*sin(id+age*6.)+.13*cos(t);
+  axis=mat2(cos(twist),sin(twist),-sin(twist),cos(twist))*axis;
+  float radius=mix(width*(1.11-.66*age)*(.95+.22*cos(id)),.018,spark);
+  float stretch=1.+length(normalize(up).xy)*(.92+.4*sin(id*.73)+.86*spark);
+  eye.xy+=h*radius*(uv.x*vec2(axis.y,-axis.x)+uv.y*axis*stretch);
+  gl_Position=projectionMatrix*eye;
+  life=vec4(age,id,spark,wick);
+  st=uv;
  }`,
  fragmentShader:`
- uniform float time,offset;
  uniform vec3 hue;
  varying vec2 st;
- varying vec2 typePhase;
- float lick(vec2 p,float t,float w,float h,float bend){
-  float v=p.y/h;
-  float u=p.x-bend*v-.078*v*sin(6.8*v-t)-.052*v*sin(11.*v-1.37*t);
-  float r=w*(.59+.51*sin(3.14*pow(max(v,0.),.63)))*(1.-v*v);
-  float d=max(max(-v-.015,v-1.),abs(u)-r);
-  float edge=max(.009,fwidth(d)*.65);
-  return 1.-smoothstep(-edge,edge,d);
- }
+ varying vec4 life;
  void main(){
-  float wick=typePhase.x;
-  float t=time*5.3+offset+typePhase.y;
-  vec2 p=vec2(st.x,st.y*1.22-.09);
-  float s=sin(t*.89)*.086+.052*sin(t*1.71);
-  float h=.86+s*mix(1.,.54,wick);
-  float w=mix(.365,.245,wick)+.025*sin(1.4*t);
-  float bend=.135*sin(.637*t);
-  float body=lick(p,t,w,h,bend);
-  float l=lick(p+vec2(.315,.0),t+.9,.212,.56+.111*cos(1.25*t),-.13);
-  float r=lick(p-vec2(.30,.0),t+1.4,.209,.62+.136*sin(t),.102);
-  float alpha=max(body,(1.-wick)*max(l,r));
-  float heart=lick(p,t+.7,w*.68,h*.67,bend*.71);
-  float hot=lick(p,t+1.3,w*.37,h*.418,-.047);
-  vec3 outer=hue*vec3(1.,.22,.13);
-  vec3 color=mix(outer,hue,body*(.84-.56*p.y));
-  color=mix(color,mix(hue,vec3(1.,.91,.17),.61),heart);
-  color=mix(color,vec3(1.,.984,.75),hot);
-  float glow=.29*pow(max(0.,1.-length((p-vec2(0.,.32))*vec2(1.04,1.42))),1.68);
-  alpha=max(alpha,glow)*smoothstep(-.035,.054,p.y);
-  if(alpha<.004)discard;
+  float age=life.x,spark=life.z;
+  vec2 p=st;
+  p.x+=.16*(1.-spark)*sin(4.*p.y+life.y+age*5.)*p.y;
+  p.x*=1.+.28*p.y;
+  float r=length(p);
+  float edge=r+.078*sin(6.*p.x-4.*p.y+life.y)*r;
+  // Advect two broad folds through the edge as each wisp cools.
+  float flow=life.y+age*6.;
+  float fold=sin(5.*p.x+3.2*p.y+flow)*cos(4.*p.y-1.41*flow);
+  edge+=fold*(.08+.23*age)*(1.-spark);
+  float alpha=(1.-smoothstep(.23,.95,edge))*smoothstep(0.,.1,age)*(1.-smoothstep(.50,1.,age));
+  alpha*=mix(1.-smoothstep(.73,1.19,age-.28*fold),.75+.25*sin(3.*flow),spark);
+  alpha*=mix(.50+.21*life.w,.98,spark);
+  if(alpha<.003)discard;
+  float heat=1.-age-.35*edge+.10*fold+.063*sin(life.y);
+  vec3 color=mix(hue*vec3(.72,.112,.22),hue,smoothstep(.08,.53,heat));
+  color=mix(color,mix(hue,vec3(1.,.94,.56),.94),smoothstep(.48,.80,heat));
   gl_FragColor=vec4(color,alpha);
   #include <colorspace_fragment>
+  // Mostly alpha compositing with a small emission component at hot cores.
+  gl_FragColor.rgb*=alpha*(1.+.13*smoothstep(.53,.86,heat)+.22*spark);
  }`})
  const mesh=new T.Mesh(geometry,material)
- mesh.name='KARS fire';mesh.userData.karsEffect=true;mesh.raycast=()=>{};mesh.frustumCulled=false
+ mesh.userData.fireReach=reach;mesh.name='KARS fire';mesh.userData.karsEffect=true;mesh.raycast=()=>{};mesh.frustumCulled=false
  root.add(mesh)
  let disposed=false
  const handle={mesh,update(seconds){if(!disposed&&Number.isFinite(seconds))uniforms.time.value=seconds},
  setEnabled(index,on){
   if(disposed||!Number.isInteger(index)||!entry.fire[index])throw new RangeError('Unknown wick')
-  const v=Number(!!on)
-  if(enabled.array[index*4]===v)return
-  enabled.array.fill(v,index*4,index*4+4);enabled.needsUpdate=true
+  const v=Number(!!on),[start,end]=ranges[index]
+  if(enabled.array[start]===v)return
+  enabled.array.fill(v,start,end);enabled.needsUpdate=true
   mesh.visible=enabled.array.includes(1)
  },
- tint(value){uniforms.hue.value.set(value??'#ff9d22')},
+ tint(value){uniforms.hue.value.set(value??'#ffa238')},
  dispose(){if(disposed)return;disposed=true;mesh.removeFromParent();geometry.dispose();material.dispose();attached.delete(root)}}
  attached.set(root,handle)
  return handle

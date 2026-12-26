@@ -82,13 +82,13 @@ export function syncLights(scene,map,toBoard){
  return operation
 }
 export function lightControls({root,play,points,scene,project}){
- const controls=new Map()
+ const controls=new Map(),locations=new Map()
  const allowed=d=>game.user.isGM&&d?.canUserModify(game.user,'update')
  const active=()=>play()&&game.user.isGM&&ui.controls?.control?.name==='lighting'
- function clear(){for(const b of controls.values())b.remove();controls.clear()}
+ function clear(){for(const b of controls.values())b.remove();controls.clear();locations.clear()}
  function draw(){
   if(!active()){if(controls.size)clear();return}
-  const docs=documents(scene()),seen=new Set(),taken=new Set()
+  const docs=documents(scene()),seen=new Set()
   for(const s of points()){
    const d=docs.get(s.key)
    if(!allowed(d))continue
@@ -99,9 +99,25 @@ export function lightControls({root,play,points,scene,project}){
     b.type='button';b.className='kars-native-light';b.dataset.lightId=d.id
     const img=document.createElement('img');img.alt='';b.append(img)
     for(const t of ['pointerdown','pointerup','dblclick','pointermove'])b.addEventListener(t,e=>e.stopPropagation())
+    // Keep clustered wicks at their physical coordinates. Give the closest
+    // button priority within overlapping hit boxes. Keyboard focus stays explicit.
+    const nearest=e=>{
+     let winner=b,best=Infinity
+     for(const [other,p] of locations){
+      if(other.hidden)continue
+      const dx=e.clientX-p.x,dy=e.clientY-p.y,r=dx*dx+dy*dy
+      if(Math.abs(dx)<=14&&Math.abs(dy)<=14&&r<best){winner=other;best=r}
+     }
+     return winner
+    }
+    b.addEventListener('pointermove',e=>{
+     const top=nearest(e)
+     for(const other of controls.values())other.style.zIndex=other===top?'16':''
+    })
     const toggle=async e=>{
      e.stopPropagation();e.preventDefault()
-     if(!active()||!allowed(d)||d.locked||b.dataset.busy||documents(scene()).get(s.key)!==d)return
+     if(e.isTrusted&&(e.detail||e.type==='contextmenu')){const top=nearest(e);if(top!==b){top.click();return}}
+     if(!active()||b.hidden||!allowed(d)||d.locked||b.dataset.busy||documents(scene()).get(s.key)!==d)return
      b.dataset.busy='1'
      try{await d.update({hidden:!d.hidden})}catch(e){ui.notifications.error(e.message)}finally{delete b.dataset.busy;draw()}
     }
@@ -112,25 +128,13 @@ export function lightControls({root,play,points,scene,project}){
    if(b.firstChild.getAttribute('src')!==icon)b.firstChild.src=icon
    b.title=d.locked?'Locked light':d.hidden?'Turn light on':'Turn light off'
    b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(!d.hidden));b.disabled=!!d.locked
-   let [x,y]=project(s.point.x,s.point.y,s.point.z)
-   // Cluster nearby wicks horizontally first. Reserve surrounding cells for large groups.
-   const inside=x>=0&&x<innerWidth&&y>=0&&y<innerHeight
-   const cx=inside?Math.max(15,Math.min(innerWidth-15,x)):x
-   const cy=inside?Math.max(15,Math.min(innerHeight-15,y-24)):y-24
-   let found=false
-   for(let ring=0;ring<12&&!found;ring++)for(let dy=-ring;dy<=ring&&!found;dy++)for(let dx=-ring;dx<=ring;dx++){
-    if(ring!==Math.max(Math.abs(dx),Math.abs(dy)))continue
-    const a=cx+dx*30,c=cy+dy*30
-    if(inside&&(a<14||c<14||a+14>innerWidth||c+14>innerHeight))continue
-    let blocked=false
-    for(const pt of taken)if(Math.abs(pt.x-a)<29&&Math.abs(pt.y-c)<29){blocked=true;break}
-    if(blocked)continue
-    x=a;y=c;taken.add({x,y});found=true;break
-   }
-   const pos='translate('+Math.round(x-14)+'px,'+Math.round(y-14)+'px)'
+   const [x,y,z]=project(s.point.x,s.point.y,s.point.z)
+   b.hidden=z<-1||z>1||!Number.isFinite(x+y)
+   locations.set(b,{x,y})
+   const pos='translate('+(x-14)+'px,'+(y-14)+'px)'
    if(b.style.transform!==pos)b.style.transform=pos
   }
-  for(const [id,b] of controls)if(!seen.has(id)){b.remove();controls.delete(id)}
+  for(const [id,b] of controls)if(!seen.has(id)){b.remove();controls.delete(id);locations.delete(b)}
  }
  return {draw,clear}
 }

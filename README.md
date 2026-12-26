@@ -1,4 +1,4 @@
-# Kars 3D Support 0.4.23
+# Kars 3D Support 0.4.24
 
 ## Outdoor scenes and lights
 
@@ -6,7 +6,7 @@ Install the matching Kars Scene Editor package on the server for scenes that use
 
 Outdoor props share geometry where possible. Camera culling preserves offscreen shadow casters. The sun reuses a static shadow snapshot when miniatures move. With shadows enabled this can use about 32 MiB of extra GPU memory at 2048². Full canopy views can still miss the frame cap on integrated graphics.
 
-For scenes published with linked lights, the active GM synchronizes tagged AmbientLight documents to the light fixtures. Moving or deleting a fixture updates or removes its linked lights. Use the Lighting tool in Play as GM to toggle an unlocked light. Ordinary unrelated native lights are left alone.
+For scenes published with linked lights, the active GM synchronizes tagged AmbientLight documents to the light fixtures. Moving or deleting a fixture updates or removes its linked lights. Use the Lighting tool in Play as GM to toggle an unlocked light. Light controls remain centered on each source when the camera moves. Zoom in to separate nearby controls. Flames have animated three-dimensional silhouettes. Ordinary unrelated native lights are left alone.
 
 ## Miniature position and facing
 
@@ -18,11 +18,11 @@ In Play the final direction of travel is saved with movement. A supported public
 
 In a Kars 3D scene open Token Configuration → Appearance, or edit an actor’s prototype token. Normal Foundry token configuration and file browsing permissions apply. Saving a prototype changes future placements. Edit a placed token to change that instance.
 
-- **Select Model** opens the GLB picker. The four included models are Knight, Mage, Rogue and Barbarian in modules/kars-3d-support/minis. An empty field uses Knight. A model that fails to load falls back to a neutral cylinder. Existing explicit models are retained.
+- **Select Model** opens the GLB picker. Leave it blank for the neutral, untextured humanoid at modules/kars-3d-support/minis/Humanoid.glb. Previously bundled model paths now resolve to this miniature without rewriting your scene. Custom files elsewhere keep their own appearance. Invalid custom models retain the cylinder fallback.
 - **Select Texture** overrides the base color map for that token. Use a local PNG, JPEG or WebP matching the model’s UV layout, up to 4096 pixels per side and 16 MiB. Clearing restores the embedded appearance. Invalid overrides fall back to the embedded map. Paths must be in modules, worlds or assets.
 - **Show token base** defaults to on. The miniature rests on the ground when off. Team colors are disabled. Selection and targeting remain available. Appearance does not change collision, vision or movement size.
 
-Native 2D appearance is retained. Imported models are static and must be self-contained GLB files up to 32 MiB. The included static adaptations are from Kay Lousberg’s KayKit Adventurers under CC0. See [credits](minis/ATTRIBUTION.txt) and [license](minis/LICENSE.txt).
+Native 2D appearance is retained. Imported models are static and must be self-contained GLB files up to 32 MiB. The bundled humanoid requires no optional pack and ignores texture overrides.
 
 ## Optional performance setting
 

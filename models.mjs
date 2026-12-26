@@ -1,5 +1,5 @@
 import * as T from './three.module.js'
-import {resolveAsset,id} from './scene.mjs'
+import {resolveAsset,id,defaultMini,miniaturePath} from './scene.mjs'
 const cache=new Map(),active=new WeakMap()
 const clamp=(x,lo,hi,def)=>Number.isFinite(x)?Math.min(hi,Math.max(lo,x)):def
 const local=key=>typeof key==='string'&&/^(?:modules|worlds|assets)\/(?:[\p{L}\p{N} _().-]|%20)+(?:\/(?:[\p{L}\p{N} _().-]|%20)+)*$/u.test(key)&&!key.split('/').some(p=>p==='.'||p==='..')
@@ -82,7 +82,7 @@ export function release(pawn){
 }
 const bases={round:new T.CylinderGeometry(.5,.5,1,40),square:new T.BoxGeometry(1,1,1),hex:new T.CylinderGeometry(.5,.5,1,6)}
 export function dress(pawn,t,refresh){
- const cfg=t.model??{},url=t.team===3?null:file(cfg.asset||'modules/kars-3d-support/minis/Knight.glb'),base=Object.hasOwn(bases,cfg.base)?cfg.base:'round'
+ const cfg=t.model??{},url=t.team===3?null:file(miniaturePath(cfg.asset)),base=Object.hasOwn(bases,cfg.base)?cfg.base:'round'
  const show=cfg.showBase!==false
  for(const m of pawn.children.slice(0,2)){m.geometry=bases[base];m.visible=show}
  pawn.children[2].position.y=t.height*(show?.55:.45)
@@ -96,7 +96,7 @@ export function dress(pawn,t,refresh){
  }
  if(!url||!/[.]glb$/i.test(url))return
  pawn.children[2].visible=false
- Promise.all([get(url),override(cfg.texture)]).then(([asset,texture])=>{
+ Promise.all([get(url),url===defaultMini?null:override(cfg.texture)]).then(([asset,texture])=>{
   if(active.get(pawn)!==entry)return
   if(!asset){pawn.children[2].visible=true;refresh();return}
   const {scene,bounds,clone}=asset
