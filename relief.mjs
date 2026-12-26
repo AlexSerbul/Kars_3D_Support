@@ -72,6 +72,12 @@ function detailUV(kind){
  `
  if(kind==='stack')return 'detailUV=uv/10.;reliefSurface=1.;'
  if(kind==='fascia')return 'detailUV=uv/5.;reliefSurface=1.;'
+ if(['stepStone','stepWood','beam'].includes(kind))return `
+  vec3 local=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+  vec2 faceUV=abs(normal.y)>.5?${kind==='beam'?'local.xz':'local.zx'}:abs(normal.x)>.5?local.zy:local.xy;
+  detailUV=(faceUV+instanceMatrix[3].xz*.43+instanceMatrix[3].y*.17)/5.;
+  reliefSurface=1.;
+ `
  if(kind==='timber')return `
   vec3 woodPoint=position;
   #ifdef USE_INSTANCING
@@ -128,8 +134,8 @@ export function leaded(shader){
  `)
 }
 export function relief(mat,kind,index,changed){
- const family=kind==='plinth'?'deck':kind==='flat'?'land':kind==='gable'||kind==='stack'?'wall':['door','timber','fascia'].includes(kind)?'join':kind
- const mapped=['stack','door','join','roof','gable','timber','fascia'].includes(kind)
+ const family=kind==='plinth'?'deck':kind==='flat'?'land':kind==='gable'||kind==='stack'?'wall':['door','timber','fascia','stepStone','stepWood','beam'].includes(kind)?'join':kind
+ const mapped=['stack','door','join','roof','gable','timber','fascia','stepStone','stepWood','beam'].includes(kind)
  let set=sets.get(family)
  if(!set){
   set={base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
@@ -225,6 +231,7 @@ export function relief(mat,kind,index,changed){
      paint=dye*min(1.,value)+(1.-dye)*clamp((value-1.)*.25,0.,.5);
     }
     ${kind==='plinth'?'if(abs(face.y)<.7)paint*=.72;':''}
+    ${kind==='beam'?'paint*=vec3(.53,.44,.37);':kind==='stepWood'?'paint*=vec3(1.34,1.28,1.18);':kind==='stepStone'?'paint*=vec3(1.21,1.17,1.11);':''}
     ${kind==='stack'?'paint*=vColor.rgb;':''}
     ${kind==='join'?'paint*=joinTint;':''}
     ${kind==='fascia'?`

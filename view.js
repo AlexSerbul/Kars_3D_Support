@@ -406,7 +406,15 @@ function roofParts(objects){
 }
 export function toggleFloor(){floor(levels[1].userData.cutaway)}
 const cube=new T.BoxGeometry()
-const shapes={box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
+// Bevel the exposed nose only on masonry. Its square back seats against the next riser.
+function stairCap(stone=false){
+ const section=[[-.5,-.5],[.5,-.5],[.5,.27],[.464,.5],[-.464,.5],[-.5,.27]]
+ if(stone)section.splice(2,2,[.5,.5])
+ const g=new T.ExtrudeGeometry(new T.Shape(section.map(([x,y])=>new T.Vector2(x,y))),{depth:1,bevelEnabled:false})
+ return g.translate(0,0,-.5)
+}
+const cap=stairCap()
+const shapes={stepWood:cap,stepStone:stairCap(true),beam:cube,box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
 shapes.quad.rotateX(-Math.PI/2)
 let batches=new Map(),level=0,groundBatch=false
 // IDs follow logical blockers, independent of tint batches and room repacking.
@@ -460,7 +468,7 @@ function inside(map,x,y,z){
  const group=roomAt(map,{x,y,z})
  return group||undergroundAt(map,y)?[group,group]:null
 }
-function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
+function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
  if(finish)type=finish.timber?'timber':'panel'
  const railBatch=!!buildHost&&type==='timber'&&!previewGroup&&!ghostBuilding
  const k=railBatch?'rail_'+level:edge?edge.key+'_'+type:level+'_'+type+'_'+color+'_'+groundBatch
@@ -469,6 +477,7 @@ function emit(type,color,x,y,z,w,h,d,r=0,finish=null){
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
  m.scale(new V(w,h,d)).setPosition(x,y,z)
+ if(slope)m.elements[1]+=slope
  if(finish)m.finish=finish
  if(zone)m.zone=zone
  if(edge)m.tint=color
@@ -485,6 +494,7 @@ function flush(){
  const flat=type.startsWith('soil')
  if(flat)Object.assign(mat.userData,{flat:Number(type.slice(4)),paint:ground.surfaceColor})
  if(type==='timber')mat.userData.detail='timber'
+ if(type==='stepStone'||type==='stepWood'||type==='beam')Object.assign(mat.userData,{detail:type,layer:type==='stepStone'?2:1})
  if(type==='entry')Object.assign(mat.userData,{detail:'plinth',layer:1})
  let b=new T.InstancedMesh(shapes[type==="panel"||type==='timber'||type==='entry'||flat?"box":type],mat,transforms.length)
  if(type==='panel'||type==='timber'||type!=='quad'&&transforms.some(m=>m.zone)){
@@ -1288,6 +1298,37 @@ export function refreshDraft(map,retain=true,editing=false){
   else floor(retain&&up)
   if(hasRoof)roof(!retain||showRoof)
 }
+// All dimensions come from the existing compiled step. Keep the picking
+// proxy and travel stops independent of the decorative nosing and stringers.
+function stairPiece(o,t,i){
+ const angle=t.angle??0,run=t.width,span=t.depth
+ const c=Math.cos(angle),s=Math.sin(angle),rise=t.y-(o.stairs.steps[i-1]?.y??o.y)
+ const stone=o.stairStyle==='stone',height=Math.max(0,t.y-o.y)
+ const thick=Math.min(stone ? .17 : .145,height*.62)
+ if(!thick)return
+ const y=t.y-thick
+ const gap=Math.min(.018,run*.04)
+ if(stone){
+  emit('entry',0x887564,t.x,o.y+(height-thick)/2,-t.z,run,height-thick,span,angle)
+  emit('stepStone',0xb4a28c,t.x,y+thick/2,-t.z,run,thick,span,angle)
+  return
+ }
+ emit('stepWood',0x925632,t.x,y+thick/2,-t.z,run-gap*1.6,thick,span,angle)
+ // Angle the pair beneath each tread. A vertical bearing seats the foot
+ // or a landing. The shear follows the climb without a projecting beam end.
+ const offset=span*.36,breadth=Math.min(.32,span*.095)
+ const pitch=Math.min(Math.max(0,rise),Math.max(0,y-o.y-.38))
+ const depth=Math.min(.38,y-o.y-pitch)
+ for(const sign of [-1,1]){
+  const x=t.x-sign*s*offset,z=-t.z-sign*c*offset
+  emit('beam',0x603719,x,y-(pitch+depth)/2,z,run,depth,breadth,angle,null,pitch)
+  // The horizontal seat is housed into the stringer and touches the board.
+  if(pitch>.01){
+   const seat=pitch*.65,offset=run*.1
+   emit('beam',0x603719,x+c*offset,y-seat/2,z-s*offset,run*.43,seat,breadth*.82,angle)
+  }
+ }
+}
 function assemble(a,qa){
  const contacts=wallContacts(a.objects)
  if(!previewGroup)wallEnds=contacts
@@ -1305,7 +1346,8 @@ function assemble(a,qa){
  if(draftWalls&&o.kind==='Stairs')buildHost=o.id
  if(o.stairs){for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
    sides=inside(a,t.x,t.y-.05,t.z)
-   emit(o.entry?'entry':'box',o.entry?0x998877:0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
+   if(o.stairStyle==='stone'||o.stairStyle==='wood')stairPiece(o,t,index)
+   else emit(o.entry?'entry':'box',o.entry?0x998877:0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
    sides=null
    treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
