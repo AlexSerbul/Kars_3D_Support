@@ -213,7 +213,7 @@ function paintScene(){
    const end=(frame?.basis??basis()).fromBoard(center.x,center.y,shape.y)
    reached=Math.abs(end.x-shape.x)+Math.abs(end.z-shape.z)<.001
   }
-  list.set(id,{team,fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,heading,reached,model,pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
+  list.set(id,{team,small:recipe.smallFigure(t,game.system.id),fade:!game.user.isGM&&!t.isOwner,ghost:t.document.hidden,rotation:t.document.rotation,heading,reached,model,pose:rules?.condition(t,"prone")?"prone":t.inCombat?"combat":"idle",diameter:shape.radius*2,height:shape.height,point:shape})
   if(!labels.has(id)){
    const el=document.createElement('div')
    el.className='pawn-label';root.append(el);labels.set(id,el)

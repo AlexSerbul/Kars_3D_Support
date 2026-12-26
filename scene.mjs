@@ -18,6 +18,14 @@ export function miniaturePath(value){
  return !path||typeof path!=='string'||path.endsWith('/')||/^(?:kars-3d-support:)?(?:Knight|Barbarian|Rogue|Mage)(?:\.glb)?$/i.test(path)||/^\/?modules\/kars-3d-support\/minis\/(?:Knight|Barbarian|Rogue|Mage)\.glb$/i.test(path)?defaultMini:path
 }
 export function resolveAsset(key){return assets.get(key)??null}
+// Only render descriptors use this. A synthetic token actor can have a
+// different prepared size from its world actor, even at identical width.
+export function smallFigure(token,system){
+ if(system!=='pf2e')return false
+ const actor=token.document?.actor??token.actor
+ const size=actor?.system?.traits?.size
+ return (size?.value??size??actor?.size)==='sm'
+}
 const number=n=>Number.isFinite(n)&&Math.abs(n)<100000
 const point=p=>p&&number(p.x)&&number(p.y)&&number(p.z)
 export function validate(s){

@@ -1267,7 +1267,7 @@ export function floor(up){setLimit(up?Infinity:upperY)}
 export function reset(){controls.target.set(...home);cam.position.copy(controls.target).add(new V(...focus));controls.update()}
 // The tabletop cylinder is narrower than its gameplay space. Never use
 // miniature dimensions for navigation, distance, adjacency or melee reach.
-export function miniDiameter(t){return (t.diameter||5)*3/5}
+export function miniDiameter(t){const full=(t.diameter||5)*3/5;return t.small?Math.max(full/3,full-1):full}
 const pawns=new Map(),flights=new Map()
 export function holdFlight(id,allowed,speed){
  const pawn=pawns.get(id)
@@ -1416,13 +1416,15 @@ export function sync(list,selected){
   pawns.delete(id);populationVersion++
  }
  for(let [id,t] of list){
+ const small=!!t.small,figureHeight=(t.height||5)*(small?2/3:1)
  let p=pawns.get(id)
- if(p&&(p.userData.height!==t.height||p.userData.diameter!==t.diameter)){
+ if(p&&(p.userData.small!==small||p.userData.height!==t.height||p.userData.diameter!==t.diameter)){
+   reveals.delete(p);rotating.delete(p);dirtyShadows(false,true)
    p.removeFromParent();release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
    p=null
  }
  if(!p){
- p=new T.Group();Object.assign(p.userData,{height:t.height,diameter:t.diameter});const d=miniDiameter(t),h=t.height||5
+ p=new T.Group();Object.assign(p.userData,{small,figureHeight,height:t.height,diameter:t.diameter});const d=miniDiameter(t),h=figureHeight
  for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
  let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xffeeb0}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
@@ -1454,7 +1456,7 @@ export function sync(list,selected){
   else faceMotion(p,dx,dz)
  }
  p.userData.savedYaw=t.heading?.yaw
- dress(p,t,()=>{populationVersion++;dirtyShadows(false,true);invalidate()})
+ dress(p,small?{...t,height:figureHeight}:t,()=>{populationVersion++;dirtyShadows(false,true);invalidate()})
  p.userData.ready=true
  if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
  updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
@@ -1474,7 +1476,7 @@ export function point(id){
   const mesh=pawn??leaves.get(id)
   if(!mesh||!mesh.visible||!mesh.parent.visible||mesh.parent.userData.cutaway)return null
   const q=mesh.position.clone()
-  if(pawn)q.y+=pawn.userData.height*.8
+  if(pawn)q.y+=pawn.userData.figureHeight*.8
   return project(q.x,q.y,-q.z)
 }
 export function projectLight(x,y,z){
@@ -1805,8 +1807,8 @@ function fallbackEdge(p,color){
  let lines=p.userData.outline
  if(!lines){
   lines=stroke(cage,strokeMaterial(2.6,false))
-  lines.scale.set(miniDiameter(p.userData),p.userData.height,miniDiameter(p.userData))
-  lines.position.y=p.userData.height/2;lines.renderOrder=9;p.add(lines);p.userData.outline=lines
+  lines.scale.set(miniDiameter(p.userData),p.userData.figureHeight,miniDiameter(p.userData))
+  lines.position.y=p.userData.figureHeight/2;lines.renderOrder=9;p.add(lines);p.userData.outline=lines
  }
  lines.visible=true;lines.material.uniforms.tint.value.set(color)
  lines.onBeforeRender=()=>{
@@ -1936,7 +1938,7 @@ function markZones(p,w,h){
  const {x,y,z:dx,w:dy}=miniRect
  crop.set(w/dx,h/dy,(w-2*x)/dx-1,(h-2*y)/dy-1)
  const c=p.position.clone()
- c.y+=p.userData.height/2
+ c.y+=p.userData.figureHeight/2
  zoneAim.set(c.x,c.y,c.z,Math.max(7.5,c.distanceTo(cam.position)*.10625))
  const parts=zoneScene.children
  for(const group of levels)if(!group.userData.cutaway){

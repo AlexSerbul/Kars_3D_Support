@@ -469,3 +469,25 @@ import {playElevations} from './rooms.mjs'
  assert.equal(await chooseModel(folder,user,{browse:async()=>{throw Error('missing')}}),defaultMini)
  console.log('PASS wildcard miniature folder, direct GLB children, permissions and fallback')
 }
+
+{
+ const {smallFigure}=await import('./scene.mjs')
+ const {miniatureFit}=await import('./models.mjs')
+ const actor=value=>({system:{traits:{size:{value}}}})
+ const t={actor:actor('med'),document:{actor:actor('sm')}}
+ assert.equal(smallFigure(t,'pf2e'),true)
+ assert.equal(smallFigure(t,'other'),false)
+ assert.equal(smallFigure({actor:{size:'sm'}},'pf2e'),true)
+ for(const value of ['tiny','med','lg','huge','grg',undefined]){
+  t.document.actor=actor(value)
+  assert.equal(smallFigure(t,'pf2e'),false)
+ }
+ const b={min:{x:-.4,y:0,z:-.3},max:{x:.6,y:.9,z:.5}}
+ const meta={version:1,nominalHeight:1.2,center:[-.1,.12]}
+ assert.deepEqual(miniatureFit(meta,b),{height:1.2,x:-.1,z:.12})
+ const legacy=miniatureFit(null,b)
+ for(const patch of [{version:2},{center:[1,2]},{center:[.1]},{center:[NaN,0]},{nominalHeight:0},{nominalHeight:Infinity}]){
+  assert.deepEqual(miniatureFit({...meta,...patch},b),legacy)
+ }
+ console.log('PASS actor size isolation and optional GLB nominal height and foot center')
+}

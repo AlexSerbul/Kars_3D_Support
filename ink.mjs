@@ -65,7 +65,7 @@ export function reserved(root,v){
   if(!p.visible)continue
   const {x,y,z}=p.position
   const [cx,bottom]=v.project(x,y,-z)
-  const [tx,top]=v.project(x,y+p.userData.height,-z)
+  const [tx,top]=v.project(x,y+p.userData.figureHeight,-z)
   const radius=v.miniDiameter(p.userData)/2
   const r=Math.hypot(v.project(x+radius,y,-z)[0]-cx,v.project(x,y,radius-z)[0]-cx)
   boxes.push({left:Math.min(cx,tx)-r,top:Math.min(top,bottom)-r*.65,w:2*r+Math.abs(tx-cx),h:Math.abs(bottom-top)+1.3*r})

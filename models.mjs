@@ -45,12 +45,24 @@ export function inspectGLB(buffer){
  if(json.buffers?.length!==1||json.buffers[0].uri!=null||json.images?.some(i=>i.uri!=null||!['image/png','image/jpeg','image/webp'].includes(i.mimeType)))throw Error('Only embedded GLB resources supported')
  return json
 }
+// Authored in glTF scene metres, after node transforms. A crouch, helmet
+// or extended weapon should not rescale the body or move its foot pivot.
+export function miniatureFit(meta,bounds){
+ const {min,max}=bounds,h=max.y-min.y
+ const legacy={height:h,x:(min.x+max.x)/2,z:(min.z+max.z)/2}
+ const c=meta?.center,n=meta?.nominalHeight
+ if(meta?.version!==1||!Number.isFinite(n)||n<h/4||n>h*4||
+    !Array.isArray(c)||c.length!==2||!c.every(Number.isFinite)||
+    c[0]<min.x||c[0]>max.x||c[1]<min.z||c[1]>max.z)return legacy
+ return {height:n,x:c[0],z:c[1]}
+}
 async function load(url,entry,signal){
  const [{GLTFLoader},{clone}]=await Promise.all([import('./GLTFLoader.js'),import('./SkeletonUtils.js')])
  const response=await fetch(globalThis.foundry?.utils?.getRoute?.(url)??url,{mode:'same-origin',redirect:'error',signal})
  if(!response.ok||Number(response.headers.get('Content-Length'))>33554432)throw Error('Model unavailable')
  const buffer=await response.arrayBuffer()
- inspectGLB(buffer)
+ const json=inspectGLB(buffer)
+ const meta=json.scenes?.[json.scene??0]?.extras?.karsMiniature
  const manager=new T.LoadingManager()
  manager.setURLModifier(uri=>{if(!uri.startsWith('blob:'))throw Error('Embedded resources only');return uri})
  const {scene}=await new GLTFLoader(manager).parseAsync(buffer,'')
@@ -58,7 +70,7 @@ async function load(url,entry,signal){
  const bounds=new T.Box3().setFromObject(scene)
  if(bounds.isEmpty()||!(bounds.max.y>bounds.min.y))throw Error('Empty model')
  entry.ready=true;entry.size=buffer.byteLength
- return {scene,bounds,clone,ground:new Map()}
+ return {scene,bounds,fit:miniatureFit(meta,bounds),clone,ground:new Map()}
 }
 function get(url){
  if(!cache.has(url)){
@@ -117,11 +129,11 @@ export function dress(pawn,t,refresh){
  Promise.all([get(url),url===defaultMini?null:override(cfg.texture)]).then(([asset,texture])=>{
   if(active.get(pawn)!==entry)return
   if(!asset){pawn.children[2].visible=true;return}
-  const {scene,bounds,clone}=asset
+  const {scene,bounds,fit,clone}=asset
   const group=new T.Group(),model=clone(scene),offset=new T.Group()
-  const scale=t.height*.9*clamp(cfg.scale,.1,4,1)/(bounds.max.y-bounds.min.y)
+  const scale=t.height*.9*clamp(cfg.scale,.1,4,1)/fit.height
   offset.scale.setScalar(scale)
-  offset.position.set(-(bounds.min.x+bounds.max.x)*scale/2,-bounds.min.y*scale,-(bounds.min.z+bounds.max.z)*scale/2)
+  offset.position.set(-fit.x*scale,-bounds.min.y*scale,-fit.z*scale)
   offset.add(model);group.add(offset)
   if(t.pose==='prone'){
    offset.rotation.x=Math.PI/2

@@ -23,6 +23,10 @@ In a Kars 3D scene open Token Configuration → Appearance, or edit an actor’s
 - **Select Texture** overrides the base color map for that token. Use a local PNG, JPEG or WebP matching the model’s UV layout, up to 4096 pixels per side and 16 MiB. Clearing restores the embedded appearance. Invalid overrides fall back to the embedded map. Paths must be in modules, worlds or assets.
 - **Show token base** defaults to on. The miniature rests on the ground when off. Team colors are disabled. Selection and targeting remain available. Appearance does not change collision, vision or movement size.
 
+For PF2e Small creatures the miniature is two-thirds normal height. On a 5 ft square its visible base is 2 ft across and the selection ring follows it. Medium keeps a 3 ft base. This affects presentation only. Manual scale multiplies the new height and local offsets stay in feet.
+
+Static GLBs may set `scenes[scene].extras.karsMiniature` to `{"version":1,"nominalHeight":1.2,"center":[0,0]}`. Use metres in the final glTF scene after node transforms. The height is the reference standing height shared between poses. The center is the horizontal X and Z foot pivot within the geometry bounds. Invalid or absent hints keep the original bounding-box fit. The mesh minimum determines grounding.
+
 Native 2D appearance is retained. Imported models are static and must be self-contained GLB files up to 32 MiB. The bundled humanoid requires no optional pack and ignores texture overrides.
 
 ## Optional performance setting
