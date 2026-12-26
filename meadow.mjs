@@ -1,0 +1,150 @@
+import * as T from './three.module.js'
+import {terrainHeight,cliff,slope} from './terrain.mjs'
+import {catalog} from './core-index.mjs'
+
+function contains(poly,p){
+ let inside=false
+ for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+  const a=poly[i],b=poly[j]
+  if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)inside=!inside
+ }
+ return inside
+}
+// Spatial bins restrict each candidate to nearby road spans and footprints.
+function plantingArea(m){
+ const t=m.terrain,faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const bins=new Map(),key=(x,z)=>x+','+z,cell=x=>Math.floor(x/10)
+ function insert(x,z,X,Z,hit){
+  for(let i=cell(Math.max(x,t.west));i<=cell(Math.min(X,t.west+t.w));i++)
+   for(let j=cell(Math.max(z,t.south));j<=cell(Math.min(Z,t.south+t.h));j++){
+    const k=key(i,j)
+    if(!bins.has(k))bins.set(k,[])
+    bins.get(k).push(hit)
+   }
+ }
+ function line(a,b,r){
+  const dx=b.x-a.x,dz=b.y-a.y,length=dx*dx+dz*dz||1
+  insert(Math.min(a.x,b.x)-r,Math.min(a.y,b.y)-r,Math.max(a.x,b.x)+r,Math.max(a.y,b.y)+r,(x,z)=>{
+   const u=x-a.x,v=z-a.y,s=Math.max(0,Math.min(1,(u*dx+v*dz)/length))
+   return (u-dx*s)**2+(v-dz*s)**2<r*r
+  })
+ }
+ function path(o,r){
+  const pts=o.points
+  if(!Array.isArray(pts)||!pts.length||!Number.isFinite(r)||pts.some(p=>!Number.isFinite(p?.x)||!Number.isFinite(p?.y)))return
+  if(o.closed){
+   const xs=pts.map(p=>p.x),zs=pts.map(p=>p.y)
+   insert(Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs),(x,z)=>contains(pts,{x,y:z}))
+  }
+  for(let i=o.closed?0:1;i<pts.length;i++)line(pts[(i+pts.length-1)%pts.length],pts[i],r)
+ }
+ for(const l of Array.isArray(t.layers)?t.layers:[])if(l?.tool==='Road')path(l,l.radius*1.35+.7)
+ for(const o of m.objects)path(o,o.stairs?(o.width??6)/2+1.5:1.6)
+ for(const r of m.rooms??[])if(!r.orphan&&!r.openTop)path({...r,closed:true},1)
+ for(const f of m.fixtures){
+  if(!f.mount||f.asset==='Light')continue
+  const {center:p,scale}=f.mount
+  const [w,,d]=catalog.get(f.asset)?.physicalSizeFeetXYZ??[3,2,3]
+  const radius=Math.min(4,Math.hypot(w,d)*scale/2)+.45
+  insert(p.x-radius,p.z-radius,p.x+radius,p.z+radius,(x,z)=>(x-p.x)**2+(z-p.z)**2<radius**2)
+ }
+ return (x,z)=>{
+  if(x<t.west+1.3||z<t.south+1.3||x>t.west+t.w-1.3||z>t.south+t.h-1.3)return
+  for(const hit of bins.get(key(cell(x),cell(z)))??[])if(hit(x,z))return
+  const y=terrainHeight(t,{x,z},faces)
+  if(!Number.isFinite(y))return
+  for(const [dx,dz] of [[0,0],[.85,0],[-.85,0],[0,.85],[0,-.85]]){
+   if(cliff(t,x+dx,z+dz,faces)||slope(t,x+dx,z+dz)>24)return
+   if(Math.abs(terrainHeight(t,{x:x+dx,z:z+dz},faces)-y)>.32)return
+  }
+  return y
+ }
+}
+
+// Low-frequency growth patches with a second, broken margin. Absolute world
+// coordinates keep the field stable across camera, floor and object changes.
+function patch(x,z,seed){
+ const i=Math.floor(x),j=Math.floor(z)
+ function noise(a,b){
+  let n=Math.imul(a,1597334677)^Math.imul(b,3812015801)^seed
+  n=Math.imul(n^(n>>>16),0x7feb352d)
+  n=Math.imul(n^(n>>>15),0x846ca68b)
+  return ((n^(n>>>16))>>>0)/4294967296
+ }
+ let u=x-i,v=z-j
+ u*=u*(3-2*u);v*=v*(3-2*v)
+ return (1-v)*((1-u)*noise(i,j)+u*noise(i+1,j))+v*((1-u)*noise(i,j+1)+u*noise(i+1,j+1))
+}
+
+export function meadowMesh(m){
+ const t=m.terrain
+ if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(t.surface??'grass')!=='grass')return null
+ const seed=t.meadowSeed,base=plantingArea(m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
+ const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)
+ const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
+ const colors=[0x929337,0x799741,0x698338,0xa19841,0x60823a].map(c=>new T.Color(c))
+ const fresh=new T.Color(0xa9bf59),tip=new T.Color(0xc8bf63),bud=new T.Color(0xf5da91),mint=new T.Color(0x92af52)
+ let n=0
+ function vertex(x,y,z,c,k){
+  pos[n]=x;rgb[n++]=Math.min(255,c.r*k)
+  pos[n]=y;rgb[n++]=Math.min(255,c.g*k)
+  pos[n]=-z;rgb[n++]=Math.min(255,c.b*k)
+ }
+ let state=0
+ function random(){
+  state=(Math.imul(1664525,state)+1013904223)>>>0
+  return state/4294967296
+ }
+ for(let j=0;j<t.h/step;j++)for(let i=0;i<t.w/step;i++){
+  state=seed^Math.imul(i+1,1597334677)^Math.imul(j+1,3812015801)
+  const x=t.west+(i+random())*step,z=t.south+(j+random())*step
+  const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
+  const lush=Math.min(1,Math.max(0,(value-.26)*1.87))
+  if(random()>.33+.65*lush)continue
+  const y=base(x,z)
+  if(y==null)continue
+  const tone=colors[Math.floor(random()*colors.length)]
+  const h=(.23+.75*lush*lush)*(.75+.52*random())
+  const angle=random()*6.283
+  const sun=.86+random()*.28
+  const blades=4+Math.floor(random()*4)
+  for(let b=0;b<blades;b++){
+   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*.21
+   const X=x+dx*spread,Z=z+dz*spread
+   const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random())
+   const width=.036+rise*.032
+   const Y=terrainHeight(t,{x:X,z:Z},faces)-.04
+   const k=sun*(.84+.36*random())
+   const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
+   vertex(X-dz*width,Y,Z+dx*width,tone,k*108)
+   vertex(X+dz*width,Y,Z-dx*width,tone,k*108)
+   vertex(bx,Y+rise,bz,random()<.28?(lush>.64?fresh:tip):tone,k*343)
+  }
+  if(random()<.075){
+   // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
+   for(let k=0;k<4;k++){
+    const dx=Math.cos(angle+k*1.57),dz=Math.sin(angle+k*1.57)
+    vertex(x-dz*.09,y-.04,z+dx*.09,mint,150)
+    vertex(x+dz*.09,y-.04,z-dx*.09,mint,150)
+    vertex(x+dx*.4,y+.25,z+dz*.4,mint,370)
+   }
+   const Y=y+.35+.35*lush
+   vertex(x-.025,y-.01,z,tone,130);vertex(x+.025,y-.01,z,tone,130);vertex(x+.08,Y,z,tone,320)
+   vertex(x-.01,Y,z,bud,265);vertex(x+.12,Y+.08,z-.06,bud,360);vertex(x+.14,Y,z+.11,bud,300)
+  }
+ }
+ if(!n)return null
+ const g=new T.BufferGeometry()
+ g.setAttribute('position',new T.BufferAttribute(pos.slice(0,n),3))
+ g.setAttribute('color',new T.BufferAttribute(rgb.slice(0,n),3,true))
+ const normals=new Int8Array(n)
+ for(let i=1;i<n;i+=3)normals[i]=127
+ g.setAttribute('normal',new T.BufferAttribute(normals,3,true))
+ const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:1})
+ const mesh=new T.Mesh(g,mat)
+ mesh.userData.meadow=mesh.userData.ground=true
+ mesh.name='Meadow grass';mesh.receiveShadow=true
+ mesh.raycast=()=>{}
+ return mesh
+}

@@ -16,6 +16,7 @@ import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {ceilingLids} from './navigation.mjs'
+import {meadowMesh} from './meadow.mjs'
 import {cliff,profileHeight} from './terrain.mjs'
 import {makeRoof,roofSeams} from './roofs.js'
 import {railRuns} from './rails.js'
@@ -1228,7 +1229,7 @@ export function refreshDraft(map,retain=true,editing=false){
       }else if(child.userData.roofFaces){
         child.geometry.dispose()
         child.material.forEach(m=>m.dispose())
-      }else if(child.userData.arch||surfaces.includes(child)){
+      }else if(child.userData.meadow||child.userData.arch||surfaces.includes(child)){
         child.geometry.dispose()
         child.material.dispose()
       }else continue
@@ -1368,6 +1369,8 @@ export function build(a,qa,retainCamera=false){
  mesh.userData.terrain=true
  levels[level].add(mesh);surfaces.push(mesh)
  }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'box',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
+ const grass=meadowMesh(a)
+ if(grass)levels[level].add(grass)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
  const v=g.attributes.position;for(let i=0;i<v.count;i++)v.setY(i,t.heights[(t.h-Math.floor(i/(t.w+1)))*(t.w+1)+i%(t.w+1)])
@@ -2200,7 +2203,10 @@ function applyReveal(mesh){
   mat.userData.reveal=true
   const finish=!!mesh.geometry.attributes.karsFinish
   const surface=surfaceShader(mat,finish)
+  if(mesh.userData.meadow)mat.customProgramCacheKey=()=> 'kars-meadow-1'
   mat.onBeforeCompile=shader=>{
+   // Keep ground-facing light on both sides of thin leaf blades.
+   if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))

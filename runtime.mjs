@@ -815,7 +815,7 @@ function draftKey({objects,doors,rooms,fixtures,terrain,underground,undergroundF
  return JSON.stringify([objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,fixtures,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
- surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
+ meadow:1,surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
  highlightFace:hit=>{if(editing)v.highlightFace(hit)},
  stairRim:opening,roofClear,
