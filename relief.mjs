@@ -1,3 +1,4 @@
+import {roadShader} from './roads.mjs'
 import * as T from './three.module.js'
 
 // Independent, bounded sets. Array layers repeat and mip independently,
@@ -160,6 +161,7 @@ export function relief(mat,kind,index,changed){
    ${paired?'finishColor=normal.z>0.?karsPaint.xz:karsPaint.yw;':''}
    ${mapped?detailUV(kind):wall?'ends=normal.z>0.?karsBond.xy:karsBond.zw;reliefSide=abs(normal.z)>.99&&max(karsFinish.x,karsFinish.y)<3.5?sign(normal.z):0.;':terrain?'reliefSurface=karsSoil;':'reliefSurface=step(.99,normal.y);'}
   `)
+  if(mat.roadMap)Object.assign(shader.uniforms,mat.roadMap)
   const sample=`
    vec3 grainData=vec3(.5,.5,1.);
    ${mapped?`int layer=${kind==='join'?'int(max(reliefSurface,0.))':'reliefLayer'};vec2 surfaceUV=detailUV;bool coat=reliefSurface${kind==='join'?'>=-.01':'>.5'};` :wall?`int layer=int(clamp(faceStyle.x,0.,2.));
@@ -247,9 +249,11 @@ export function relief(mat,kind,index,changed){
     }`:''}
     diffuseColor.rgb=${mat.transparent?'mix(paint,vec3(.168,.854,.604),.55)':'paint'};
    }
+   ${mat.roadMap?roadShader:''}
   `
   const place=wall?'if(faceStyle.x>=0.&&karsHover':'#include <roughnessmap_fragment>'
   shader.fragmentShader=`
+   ${mat.roadMap?'uniform highp sampler2D roadMask; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
    uniform int reliefLayer;

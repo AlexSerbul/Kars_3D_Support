@@ -1,3 +1,4 @@
+import {roadMap} from './roads.mjs'
 import {legacyName} from './legacy.mjs'
 import {surround as openingTrim,fittings} from './joinery.mjs'
 import {rgb,leaded,readySurfaces,relief,deckIndex,landIndex} from './relief.mjs'
@@ -1362,6 +1363,7 @@ export function build(a,qa,retainCamera=false){
  if(soil){
   tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
   Object.assign(mesh.material.userData,{land,paint:t.surfaceColor})
+  mesh.material.roadMap=roadMap(t,mesh.material)
  }
  mesh.userData.terrain=true
  levels[level].add(mesh);surfaces.push(mesh)
@@ -2178,7 +2180,7 @@ function surfaceShader(mat,finish){
  const kind=detail??(finish?'wall':deck!=null?'deck':land!=null?'land':flat!=null?'flat':null)
  if(!kind)return
  const coat=relief(mat,kind,layer??deck??land??flat??0,()=>{populationVersion++;invalidate()})
- mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.transparent?'-ghost':'')
+ mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.transparent?'-ghost':'')+(mat.roadMap?'-roads':'')
  return shader=>{
   if(finish)finishShader(shader)
   coat(shader)

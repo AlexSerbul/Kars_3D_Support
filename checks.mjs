@@ -882,3 +882,26 @@ import {playElevations} from './rooms.mjs'
  layer.select([]);assert.equal(overlay.parent,null)
  console.log('PASS four highlighted meshes, shared finish, per-instance pick, cutaway and reset')
 }
+
+{
+ const {roadField,roadMap}=await import('./roads.mjs')
+ const T=await import('./three.module.js')
+ const line=(surface,x,y,X,Y,radius=2)=>({tool:'Road',surface,radius,points:[{x,y},{x:X,y:Y}]})
+ const t={w:40,h:20,west:-12,south:14,layers:[line('dirt',-12,23,27,23),line('stone',10,14,10,34),line('gravel',-3,23,-3,34,1)]}
+ const f=roadField(t)
+ const pixel=(x,y,c)=>f.data[4*((y-t.south)*5*f.width+(x-t.west)*5)+c]
+ assert.deepEqual([f.width,f.height],[200,100])
+ for(let x=-12;x<27;x++)assert.equal(pixel(x,23,0),255)
+ assert.equal(pixel(-3,23,1),255)
+ assert.equal(pixel(10,23,2),255)
+ assert.equal(pixel(-3,20,1),0)
+ assert.equal(pixel(6,26,0),0)
+ assert.ok(pixel(6,25,0)>0&&pixel(6,25,0)<255)
+ assert.deepEqual(roadField({...t,layers:t.layers.slice().reverse()}),f)
+ assert.equal(roadField({...t,layers:[line(undefined,0,14,0,25),null]}),null)
+ assert.equal(roadField({...t,w:600}).width,1536)
+ const mat=new T.MeshStandardMaterial(),u=roadMap(t,mat)
+ let n=0;u.roadMask.value.addEventListener('dispose',()=>n++)
+ mat.dispose();assert.equal(n,1)
+ console.log('PASS mixed road junctions, coverage order, feather, legacy terrain and texture disposal')
+}
