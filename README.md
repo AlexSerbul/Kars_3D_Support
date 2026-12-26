@@ -1,4 +1,8 @@
-# Kars 3D Support 0.4.42
+# Kars 3D Support 0.4.43
+
+Scene Editor 0.1.23 remains compatible. Faster Build and Play transitions reuse unchanged scenery and lighting resources. Native loading progress and upper floor preparation reduce surprises on first access. Double doors share a control. Walking supports longer outdoor approaches and teammate transit with clear destinations. Switching selection protects the active route. Outdoor flying tokens respect sight and tree crowns follow camera height in Play.
+
+## 0.4.42
 
 Install Support first, then Scene Editor 0.1.23. Exploration allies can pass each other but must end on free ground. This update improves terrain and stair routes, restores furniture collisions, corrects roof color and camera cutaways, follows elevation changes, reveals the next floor at eye level, softens fire shadows and reuses scene resources during GM mode changes.
 
