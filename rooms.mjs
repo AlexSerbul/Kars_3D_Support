@@ -15,8 +15,8 @@ export function roomState(map,states,p){
 }
 // A saved fog interval can outlive its slab. It remains a privacy
 // boundary, but empty air must not cut off a flying miniature.
-function deckElevations(map,native=[]){
- const ys=new Set([0,...native])
+function deckElevations(map){
+ const ys=new Set([0])
  for(const o of map.objects)if(o.kind==='Floor'||o.kind==='Foundation')ys.add(o.y)
  return [...ys].sort((a,b)=>a-b)
 }
@@ -27,8 +27,13 @@ export function draftBands(map){
  const manual=(map.buildHierarchy?.floors??[]).map(f=>f.y).filter(Number.isFinite)
  return [...new Set([...levels,...manual])].sort((a,b)=>a-b).slice(1)
 }
-export function playElevations(map,native=[]){
- return map.undergroundFloors?.length?deckElevations(map,native):null
+export function playElevations(map){
+ // Low raised foundations share the outdoor ground cutaway in Play.
+ // Keep explicit slabs, basements and underground privacy boundaries.
+ const ys=deckElevations(map)
+ if(map.undergroundFloors?.length)return ys
+ const slabs=new Set(map.objects.filter(o=>o.kind==='Floor').map(o=>o.y))
+ return ys.filter(y=>y<=0||y>5||slabs.has(y))
 }
 export function floorChanges(floors){
  return (floors??[]).filter((f,i)=>i&&f.underground!==floors[i-1].underground).map(f=>f.y)

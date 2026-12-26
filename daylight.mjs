@@ -82,10 +82,32 @@ export function skyLight(sky,sun,t){
  sky.intensity=1.52-1.16*n;sun.intensity=2.74-2.32*n
  return n
 }
+// Test actual ceiling geometry once at build time. Camera cutaways leave
+// shelter intact, and apertures in the mesh admit daylight.
+export function fireShelter(sources,cover,belowGround){
+ if(!sources.some(s=>s.blaze))return
+ const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0)
+ const bounds=cover.map(mesh=>{
+  mesh.updateWorldMatrix(true,false)
+  return {mesh,box:new T.Box3().setFromObject(mesh)}
+ })
+ for(const s of sources)if(s.blaze){
+  const {x,y,z}=s.position
+  s.sheltered=belowGround(y)||bounds.some(({mesh,box})=>{
+   if(box.max.y<=y||x<box.min.x||x>box.max.x||z<box.min.z||z>box.max.z)return false
+   ray.set(new T.Vector3(x,box.max.y+1,z),down)
+   ray.far=box.max.y+1-y
+   return ray.intersectObject(mesh,false).length>0
+  })
+ }
+}
 export function fireLamp(lamp,s,n,gain){
  const bright=Math.min(s.distance,s.inner??s.bright)
  lamp.decay=-Math.max(.001,bright)
  if(s.mouth){lamp.position.x+=s.mouth.x;lamp.position.z+=s.mouth.z}
  lamp.position.y+=Math.min(2.8,s.height*.82)
- lamp.intensity=(.33+6.2*n*n)*s.strength*gain
+ // Ease into the original curve by dusk, respecting power and slot fades.
+ const base=.33+6.2*n*n
+ const extra=s.sheltered?1.8*Math.max(0,1-n*n/.49)**1.5:0
+ lamp.intensity=(base+extra)*s.strength*gain
 }

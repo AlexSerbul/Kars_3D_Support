@@ -268,62 +268,17 @@ function paintScene(){
  redraw()
  releaseAfterPaint()
 }
-function linked(){
- return canvas.scene?.levels?.size>1&&!!map?.nativeLevels
+// A 3D floor is a local cutaway. Native token membership is independent.
+function levelAt(y,doc){
+ return doc?._source?.level??canvas.level.id
 }
-function levelAt(y){
- if(!linked())return canvas.level.id
- return canvas.scene.levels.sorted.filter(l=>l.elevation.bottom<=y+.0005).at(-1)?.id??(map.undergroundFloors?.length?canvas.scene.levels.sorted[0].id:canvas.level.id)
-}
-// Several authored floors can share one native Level. Keep native
-// permissions and token Level IDs while inspecting those sublevels.
-function playFloors(){
- if(!map.undergroundFloors?.length)return null
- return playElevations(map,linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):[])
-}
-let switching=false
-async function viewFloor(direction){
- if(switching||walk.active())return
- const floors=playFloors()
- if(floors){
-  const available=linked()?new Set(Array.from(canvas.scene.availableLevels,l=>l.id)):null
-  const ys=floors.filter(y=>!available||available.has(levelAt(y)))
-  const i=ys.findLastIndex(y=>y<v.floorLimit())
-  const y=ys[direction?i+direction:(i+1)%ys.length]
-  if(y==null)return
-  v.follow(null)
-  const id=levelAt(y)
-  if(id!==canvas.level.id){
-   switching=true
-   const sc=canvas.scene
-   try{
-    await sc.view({level:id,controlledTokens:controlled().map(t=>t.id),targetedTokens:[...game.user.targets].filter(allowed).map(t=>t.id)})
-    if(canvas.scene!==sc||canvas.level.id!==id)return
-   }finally{switching=false}
-  }
-  v.floorAt(y);refresh();return
- }
- if(!linked()){
-  if(direction)v.floor(direction>0)
-  else v.toggleFloor()
-  refresh();return
- }
- const levels=Array.from(canvas.scene.availableLevels)
- const i=levels.findLastIndex(l=>l.elevation.bottom<v.floorLimit())
- const next=levels[direction?i+direction:(i+1)%levels.length]
- if(!next)return
- if(next===canvas.level){v.floorAt(next.elevation.bottom);refresh();return}
- v.follow(null);switching=true
- try{
-  const ids=controlled().map(t=>t.id)
-  await canvas.scene.view({level:next.id,controlledTokens:ids,targetedTokens:[...game.user.targets].filter(allowed).map(t=>t.id)})
-  // Foundry initially selects only tokens based on the viewed level.
-  for(const id of ids){
-   const t=canvas.tokens.get(id)
-   if(allowed(t)&&t.isOwner&&!t.controlled)t.control({releaseOthers:false})
-  }
-  refresh()
- }finally{switching=false}
+function viewFloor(direction){
+ if(walk.active())return
+ const ys=playElevations(map)
+ const i=ys.findLastIndex(y=>y<v.floorLimit())
+ const y=ys[direction?i+direction:(i+1)%ys.length]
+ if(y==null)return
+ v.follow(null);v.floorAt(y);refresh()
 }
 function focus(){
  const t=selected()??canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner)
@@ -579,7 +534,7 @@ async function start(){if(editing)return
     if(!dynamic||loaded===canvas.scene.id+':edited')resetVision(!wasLoaded)
     seenDoors=concealed.join(',')
     const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
-    if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:playFloors()?.slice(1)??(linked()?canvas.scene.levels.sorted.slice(1).map(l=>l.elevation.bottom):null)},loaded?.split(':')[0]===canvas.scene.id)
+    if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:playElevations(map).slice(1)},loaded?.split(':')[0]===canvas.scene.id)
     v.doors(map.doors.filter(d=>!concealed.includes(d.opening)).map(d=>({...d,tip:d.open?d.swung:d.closed})))
     v.teamBases(true)
     hints.clear();walk.load(map,dynamic)
@@ -590,8 +545,7 @@ async function start(){if(editing)return
     }
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
-  if(linked()&&(!map.undergroundFloors?.length||!visible))v.floorAt(canvas.level.elevation.bottom)
-  else if(!wasLoaded&&map.undergroundFloors?.length)v.floorAt(0)
+  if(!wasLoaded)v.floorAt(0)
   visible=true;root.hidden=false;coverStage();queueMicrotask(announcePlay)
   refreshLights()
   prepareDoors()
@@ -600,7 +554,7 @@ async function start(){if(editing)return
   sync()
   if(!wasLoaded){
     const own=canvas.tokens.placeables.find(t=>allowed(t)&&t.isOwner&&(!rules||rules.character(t)))
-    if(own){if(map.undergroundFloors?.length)v.floorAt(own.document.elevation);else if(!linked())v.floor(v.upstairs(own.document.elevation));v.center(own.id)}
+    if(own){v.floorAt(own.document.elevation);v.center(own.id)}
   }
   v.invalidate()
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
@@ -704,11 +658,11 @@ Hooks.once('init',()=>{
    name:direction>0?'View floor above':'View floor below',
    editable:[{key}],precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
    onDown:ctx=>{
-    if(curtain||editing||!visible&&!switching)return false
+    if(curtain||editing||!visible)return false
     if(!ctx.repeat&&visible)viewFloor(direction)
     return true
    },
-   onUp:()=>visible||switching
+   onUp:()=>visible
   })
  }
  bind('Configure miniature','KeyM',async()=>{const {configure}=await import('./models.mjs');configure(selected())})

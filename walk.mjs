@@ -331,7 +331,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
    if(t.movementAnimationPromise){
     const q=basis().toBoard(at)
     const center=d.getCenterPoint({x:0,y:0,elevation:0,width:d.width,height:d.height,shape:d.shape})
-    const snap={x:Math.round(q.x-center.x),y:Math.round(q.y-center.y),elevation:at.y,level:levelAt(at.y)}
+    const snap={x:Math.round(q.x-center.x),y:Math.round(q.y-center.y),elevation:at.y,level:levelAt(at.y,d)}
     t.stopAnimation({reset:false})
     await d.update(snap,{animate:false,karsRedirect:job.next?.end?'turn':true})
    }
@@ -451,7 +451,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     const receipt=before&&{user:game.user.id,key:foundry.utils.randomID(),turn:before.turn}
     if(completed&&(completed.doc!==t.document||before?.turn!==completed.turn||t.document.getFlag(id,'travel')?.key!==completed.key))break
     const interrupts=reaction.events(t,action,true)
-    const atomic=receipt&&action.mode==='stride'&&!interrupts.length&&action.path.length===2&&levelAt(action.path[1].y)===t.document._source.level
+    const atomic=receipt&&action.mode==='stride'&&!interrupts.length&&action.path.length===2&&levelAt(action.path[1].y,t.document)===t.document._source.level
     if(receipt&&!atomic){
      acknowledged.add(receipt.key)
      // A single native update charges this action and records its start.
@@ -465,7 +465,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
     // the entire movement promise resolves. Retain encounter interrupts.
     const waypoints=points=>points.map(p=>{
      const q=transform.toBoard(p)
-     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y),action:action.mode==='fly'?'fly':'walk',snapped:false,checkpoint:!job,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
+     return {x:Math.round(q.x-point.x),y:Math.round(q.y-point.y),elevation:p.y,level:levelAt(p.y,t.document),action:action.mode==='fly'?'fly':'walk',snapped:false,checkpoint:!job,explicit:legs.some(l=>length(l.path.at(-1),p)<.001)}
     })
     note.textContent='Moving · '+(i+1)+' / '+plan.length
     project()

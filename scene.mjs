@@ -79,6 +79,8 @@ async function commit(scene,data,expected,size){
  const prior=snapshot(scene)
  if((prior?.revision??0)!==expected)throw Error('Scene changed. Reload before publishing.')
  const next=structuredClone({...data,revision:expected+1})
+ // Old drafts can still carry the automatic Foundry level adapter flag.
+ delete next.nativeLevels
  if(prior)for(const key of Object.keys(prior))if(!(key in next))next[key]=null
  const issues=validate(next)
  if(issues.length)throw Error(issues.join(', '))
@@ -97,15 +99,6 @@ async function commit(scene,data,expected,size){
    if(!b.contains(x+t.width*scene.grid.size/2,y+t.height*scene.grid.size/2))throw Error('Move tokens inside the new scene bounds before resizing')
    return {_id:t.id,x,y}
   })
- }
- // One Scene update keeps a new Level and the recipe in the same revision.
- if(next.nativeLevels&&scene.levels?.size===1){
-  const upper=Math.min(...next.objects.filter(o=>o.kind==='Floor'&&o.y>5).map(o=>o.y))
-  if(!Number.isFinite(upper))throw Error('Add an upper floor above 5 ft first')
-  const ground=scene.levels.sorted[0].toObject()
-  const levels=[{...ground,elevation:{...ground.elevation,top:upper}},
-   {_id:foundry.utils.randomID(),name:'Upper floor',elevation:{bottom:upper,top:upper+40},visibility:{levels:[ground._id]},sort:ground.sort+100000}]
-  patch.levels=levels
  }
  if(next.linkedLights===true)plan(scene,next,coordinates(scene.getDimensions().sceneRect,scene.grid,next.origin).toBoard)
  await scene.update(patch,{autoReposition:false})

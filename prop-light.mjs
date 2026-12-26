@@ -47,7 +47,7 @@ export function plan(scene,map,toBoard){
   wanted.set(s.key,s)
   const doc=existing.get(s.key),p=toBoard(s.point)
   const coords={x:Math.round(p.x),y:Math.round(p.y),elevation:p.elevation}
-  const level=scene.levels?.sorted?.find(l=>l.elevation.bottom<=p.elevation&&p.elevation<l.elevation.top)
+  const level=scene.levels?.size===1?scene.levels.sorted[0]:null
   if(level)coords.levels=[level.id]
   if(!doc){
    add.push({...coords,hidden:false,config:{bright:s.bright,dim:s.range,color:'#'+s.color.toString(16).padStart(6,'0'),alpha:.34},

@@ -226,7 +226,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
-import {fireCurve,skyLight,fireLamp} from './daylight.mjs'
+import {fireCurve,skyLight,fireLamp,fireShelter} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
 let demoDarkness=null
@@ -1446,6 +1446,7 @@ export function build(a,qa,retainCamera=false){
   lamps.add(l)
  }
  roofParts(a.objects)
+ fireShelter(emitters,[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
  roof(true)
  flush();for(const group of levels)group.traverse(applyReveal);floor(false);if(!retainCamera)reset()
 }

@@ -403,7 +403,7 @@ import {playElevations} from './rooms.mjs'
  const map={...landing(),undergroundFloors:[{y:0,underground:false},{y:10,underground:true}]}
  assert.deepEqual(playElevations(map),[0])
  assert.equal(undergroundAt(map,15),true)
- assert.deepEqual(playElevations(map,[10]),[0,10])
+ assert.deepEqual(playElevations(map,[10]),[0])
  map.objects.push({...map.objects[0],id:'upper',y:10})
  assert.deepEqual(playElevations(map),[0,10])
  map.objects.pop()
@@ -632,7 +632,7 @@ import {playElevations} from './rooms.mjs'
 
 {
  const {sources,plan}=await import('./prop-light.mjs')
- const {skyLight,fireLamp,fireCurve}=await import('./daylight.mjs')
+ const {skyLight,fireLamp,fireCurve,fireShelter}=await import('./daylight.mjs')
  const T=await import('./three.module.js')
  fireCurve();fireCurve()
  const lights=T.ShaderChunk.lights_fragment_begin
@@ -675,6 +675,18 @@ import {playElevations} from './rooms.mjs'
   assert.ok(lamp.intensity>before)
   before=lamp.intensity
  }
+ const hearth={...sources(f)[0],distance:40,position:new T.Vector3(0,1,0)}
+ const lid=new T.Mesh(new T.BoxGeometry(6,.5,6))
+ lid.position.y=8
+ const exterior={...hearth,position:new T.Vector3(4,1,0)}
+ const below={...hearth,position:new T.Vector3(6,-3,0)}
+ fireShelter([hearth,exterior,below],[lid],y=>y<0)
+ assert.deepEqual([hearth.sheltered,exterior.sheltered,below.sheltered],[true,false,true])
+ for(const [source,n,gain,value] of [[hearth,0,1,2.13],[exterior,0,1,.33],[hearth,1,1,6.53],[hearth,0,0,0],[{...hearth,strength:0},0,1,0]]){
+  fireLamp(lamp,source,n,gain)
+  assert.ok(Math.abs(lamp.intensity-value)<1e-6)
+ }
+ lid.geometry.dispose();lid.material.dispose()
  console.log('PASS warm daylight and fire attenuation, 20/40 ranges, wick and customized defaults')
 }
 
@@ -858,11 +870,11 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(draftBands(map),[5])
  map.buildHierarchy={floors:[{id:'upper',y:15},{id:'lower',y:5}]}
  assert.deepEqual(draftBands(map),[5,15])
- assert.equal(playElevations(map),null)
+ assert.deepEqual(playElevations(map),[0])
  delete map.buildHierarchy
  objects.push({kind:'Floor',y:25},{kind:'Floor',y:15})
  assert.deepEqual(draftBands(map),[5,15,25])
- assert.equal(playElevations(map),null)
+ assert.deepEqual(playElevations(map),[0,15,25])
  objects.push({kind:'Floor',y:-10})
  assert.deepEqual(draftBands(map),[0,5,15,25])
  map.undergroundFloors=[{y:-10},{y:0},{y:13}]
@@ -966,4 +978,25 @@ import {playElevations} from './rooms.mjs'
  await manualTurn(doc,15.25*Math.PI/180,1)
  assert.equal(doc.rotation,359.75)
  console.log('PASS manual turns from visible and saved movement, attack, same native angle, queued clicks and wrap')
+}
+
+{
+ const {publish}=await import('./scene.mjs')
+ const old=globalThis.game
+ try{
+  const user={isGM:true,id:'gm'}
+  globalThis.game={user,users:{activeGM:user}}
+  for(const size of [1,2]){
+   const data=landing()
+   data.nativeLevels=true
+   data.objects.push({...data.objects[0],id:'upper',y:12})
+   let patch
+   const sc={levels:{size},getFlag:()=>null,update:async changes=>{patch=changes}}
+   await publish(sc,data,0)
+   assert.ok(!('levels' in patch))
+   assert.ok(!patch['flags.kars-3d-support.scene'].nativeLevels)
+   assert.equal(data.nativeLevels,true)
+  }
+ }finally{if(old===undefined)delete globalThis.game;else globalThis.game=old}
+ console.log('PASS stale draft cannot generate Foundry levels or rewrite an existing level list')
 }

@@ -10,7 +10,7 @@ Use a gridless Scene with feet as units, 5 ft per grid unit and native levels or
 
 ## Stored recipe
 
-The Scene flag `kars-3d-support.scene` is plain JSON. `example()` returns a new minimal, terrain-free landing. Set `nativeLevels` to true for the two-storey adapter. Use native Level IDs in Token documents, never array indices. Configure upper Level visibility to include the lower Level for an open balcony. Keep Foundry version metadata on Scene export to prevent legacy level migration.
+The Scene flag `kars-3d-support.scene` is plain JSON. `example()` returns a new minimal, terrain-free landing. Play uses physical floor and foundation elevations for local cutaways. Token movement preserves its Foundry level. Keep Foundry version metadata on Scene export to prevent legacy level migration.
 
 | Field | Contract |
 | --- | --- |
@@ -43,7 +43,7 @@ geometry(recipe) returns surface, walk, plan, clear, landings and edges from the
 
 Additional optional recipe data includes rooms with y/top, plan points, group and override, portals with opening and side references, zones with shape, rise and target, editable cubic knots with in/out offsets, sampled terrain and rotated treads. Grade samples run west to east by rows from south to north at 1 ft. Stair cuts may be plan rings. Stairs and closed leaves use the same XYZ positions for rendering and navigation. A secret closed leaf is withheld from player picking and concealed with wall geometry. Flag data is still accessible in a trusted world.
 
-Publishing nativeLevels on a single-Level Scene with an upper Floor above 5 ft adds one Level in the same Scene update, preserving the existing ID. Existing multi-Level scenes are untouched. Publish with an expected revision through the active GM. This is an optimistic client check, not a server transaction across competing sessions. The two-storey renderer remains the supported pilot.
+Publishing ignores legacy nativeLevels and leaves existing Foundry levels untouched. Publish with an expected revision through the active GM. This is an optimistic client check, not a server transaction across competing sessions.
 
 Support 0.2.2 adds authoring.stairRim(stair, elevation), returning the path used by the renderer for a stair opening. Public cliff and slope queries take terrain, east and north in feet. Roof.cone is represented by the cone boolean on a Gable's roof record. Furniture roll is measured in degrees, local before yaw. Secret leaf records may specify secretSide as both, from or to and revealed as an array of native User IDs. The side is evaluated from owned visible tokens at the opening elevation. GM views keep all leaves.
 
