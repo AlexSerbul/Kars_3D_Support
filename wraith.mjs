@@ -15,18 +15,27 @@ void main(){
  float age=fract(seed.x+time*seed.z);
  float theta=6.2831853*j+age*(1.1+seed.x);
  vec3 p=origin;
- float rise=age;
+
  float radius;
  float stretch;
  float angle;
  float opacity;
  float kind=0.;
  if(layer<.5){
-  // Pool eddies fold inward at birth and peel away from the ground.
-  float r=.42+.21*seed.x+.14*age;
-  p+=vec3(cos(theta)*r,.06+(.20+.23*j)*age*age,sin(theta)*r*.84);
-  radius=(.15+.14*j)*(.76+.55*age);stretch=1.15;
-  angle=theta;opacity=.66;
+  // Follow the curved waist, decelerate above the floor, then roll out.
+  float t=min(1.,age/.64);
+  float fan=smoothstep(.51,.94,age);
+  float fall=mix(t,smoothstep(0.,1.,t),.47);
+  float h=mix(1.24,.093,fall);
+  float turn=6.2831853*j+.42*age+.53*fan+.12*sin(6.2831853*seed.x+7.*age);
+  float r=.12+.073*seed.x+.055*t+(.50+.21*j)*fan;
+  vec2 axis=mix(vec2(-.112,.075),vec2(.06,-.084),smoothstep(.06,.87,t))*(1.-fan);
+  vec2 radial=vec2(cos(turn),.89*sin(turn));
+  p+=vec3(axis.x+r*radial.x,h+.015*fan,axis.y+r*radial.y);
+  radius=(.075+.065*seed.x)*(1.+.53*t+.79*fan);
+  stretch=mix(1.82,.96,smoothstep(.42,.72,age));
+  angle=mix(.16*sin(turn+4.*age),turn,fan);
+  opacity=.67;
  }else if(layer<1.5){
   // Wake behind the wing edges.
   p+=vec3(.062*sin(theta+age*3.),age*.45,age*.09*cos(theta));
@@ -34,11 +43,12 @@ void main(){
   angle=.36*sin(theta);opacity=.38;
  }else if(layer<2.5){
   // Violet wisps between the ribs, throat and hollow abdomen.
-  p+=vec3(.045*sin(theta*1.7),age*(.10+.13*j),.036*cos(theta));
-  radius=(.033+.048*seed.x)*(1.-.38*age);stretch=1.9;
-  angle=.41*sin(theta);opacity=.72;kind=1.;
+  bool high=origin.y>1.5;
+  p+=vec3(.023*sin(theta*1.7),high?.052*age:-.21*age,.022*cos(theta));
+  radius=(high?.021:.036)+.022*seed.x;stretch=high?1.14:1.56;
+  angle=.41*sin(theta);opacity=high?.47:.69;kind=1.;
  }else{
-  p+=vec3(.052*cos(theta),age*(.26+.25*j),.070*sin(theta));
+  p+=vec3(.052*cos(theta),-age*(.21+.19*j),.070*sin(theta));
   radius=.005+.008*seed.x;stretch=1.7;
   angle=.35*cos(theta);opacity=.95;kind=2.;
  }
@@ -48,7 +58,7 @@ void main(){
  center.xy+=a*length(modelMatrix[0].xyz);
  gl_Position=projectionMatrix*center;
  v=corner;phase=theta+age*3.;
- tone=vec4(kind,j,age,opacity*smoothstep(0.,.21,age)*(1.-smoothstep(.48,1.,age)));
+ tone=vec4(kind,j,age,opacity*smoothstep(0.,.21,age)*(1.-smoothstep(layer<.5?.78:.48,1.,age)));
 }`
 const fragmentShader=`
 varying vec2 v;
@@ -102,16 +112,16 @@ export function attachWraith(parent,id){
   shapes.push(x,y,z)
   seeds.push(random(),random(),speed*(.78+.41*random()),layer)
  }
- for(let i=0;i<46;i++)emit(0,0,0,0,.31)
- for(let i=0;i<34;i++){
+ for(let i=0;i<66;i++)emit(0,0,0,0,.29)
+ for(let i=0;i<27;i++){
   const j=random()
   emit(1,(i%2?1:-1)*(.77-.44*j*j),.21+1.76*j,-.36+.14*random(),.27)
  }
- for(let i=0;i<30;i++){
+ for(let i=0;i<27;i++){
   const high=i%3===0
-  emit(2,-.105+(random()-.5)*(high?.22:.33),high?1.72:1.16+.18*random(),(high?.21:.18)+.07*random(),.73)
+  emit(2,-.105+(random()-.5)*(high?.16:.31),high?1.739:1.28+.07*random(),(high?.19:.17)+.044*random(),.73)
  }
- for(let i=0;i<22;i++)emit(3,(random()-.5)*1.03,.04+random()*1.55,random()*.46,.46)
+ for(let i=0;i<12;i++)emit(3,(random()-.5)*1.03,.38+random()*.96,random()*.46,.46)
  const g=new T.InstancedBufferGeometry()
  g.setAttribute('position',new T.Float32BufferAttribute(new Float32Array(12),3))
  g.setAttribute('corner',new T.Float32BufferAttribute([-1,-1,1,-1,1,1,-1,1],2))
