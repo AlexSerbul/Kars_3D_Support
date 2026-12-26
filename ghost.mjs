@@ -12,11 +12,11 @@ export async function setGhost(t,on){
  try{
   const key='flags.'+id+'.'
   const patch=on?{hidden:true,[key+'ghost']:true,[key+'ghostWasHidden']:!!doc.hidden}:
-   {hidden:doc.flags[id].ghostWasHidden!==false,[key+'-=ghost']:null,[key+'-=ghostWasHidden']:null}
+   {hidden:doc.flags[id].ghostWasHidden!==false,[key+'ghost']:new foundry.data.operators.ForcedDeletion(),[key+'ghostWasHidden']:new foundry.data.operators.ForcedDeletion()}
   if(on)for(const name of ['interrupt','answer','doorRequest','travel']){
-   if(Object.hasOwn(doc.flags?.[id]??{},name))patch[key+'-='+name]=null
+   if(Object.hasOwn(doc.flags?.[id]??{},name))patch[key+name]=new foundry.data.operators.ForcedDeletion()
   }
-  return !!await doc.update(patch,{animate:false})&&isGhost(doc)===on
+  return !!await doc.update(patch,{animate:false,karsGhostRestore:!on})&&isGhost(doc)===on
  }finally{pending.delete(doc)}
 }
 
@@ -63,14 +63,14 @@ export function installGhost(changed){
   }})
  }
  Hooks.on('preMoveToken',doc=>{if(isGhost(doc))return false})
- Hooks.on('preUpdateToken',(doc,data)=>{
+ Hooks.on('preUpdateToken',(doc,data,options)=>{
+  if(isGhost(doc)&&game.user.isGM&&options?.karsGhostRestore===true&&pending.has(doc))return
   if(!isGhost(doc)&&(game.user.isGM||!Object.hasOwn(data,'flags')&&!Object.keys(data).some(k=>k.startsWith('flags.'))))return
   const keys=Object.keys(foundry.utils.flattenObject(data))
   const protectedFlag=keys.some(k=>/^flags\.kars-3d-support\.(?:-=)?ghost(?:WasHidden)?$/.test(k))
   if(!game.user.isGM&&protectedFlag)return false
   if(!isGhost(doc))return
   if(keys.some(k=>['x','y','elevation','level','rotation'].includes(k)))return false
-  if(game.user.isGM&&data.flags?.[id]?.['-=ghost']===null)return
   if(data.hidden===false||!game.user.isGM)return false
  })
  Hooks.on('targetToken',(user,t,on)=>{

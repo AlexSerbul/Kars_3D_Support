@@ -761,7 +761,8 @@ import {playElevations} from './rooms.mjs'
  globalThis.Hooks={on:(key,fn)=>hooks[key]=fn}
  globalThis.canvas={scene,ready:true}
  globalThis.game={user:{isGM:true,targets:new Set()}}
- globalThis.foundry={utils:{flattenObject:o=>o}}
+ class ForcedDeletion{}
+ globalThis.foundry={data:{operators:{ForcedDeletion}},utils:{flattenObject:o=>o}}
  installGhost(()=>{})
  for(const hidden of [false,true]){
   const t=new Token(),other=new Token(),row=new Combatant()
@@ -771,14 +772,15 @@ import {playElevations} from './rooms.mjs'
   other.document={actor,id:'B'}
   t.controlled=true;game.user.targets.add(t)
   let writes=0
-  doc.update=async data=>{
+  doc.update=async (data,options)=>{
+   if(hooks.preUpdateToken(doc,data,options)===false)return false
    writes++
    const flags={}
    for(const [key,value] of Object.entries(data)){
     if(key==='hidden')continue
     const name=key.split('.').pop()
     flags[name]=value
-    if(name.startsWith('-='))delete doc.flags[id][name.slice(2)]
+    if(value instanceof ForcedDeletion)delete doc.flags[id][name]
     else doc.flags[id][name]=value
    }
    doc.hidden=data.hidden
