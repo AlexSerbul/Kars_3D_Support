@@ -140,3 +140,15 @@
 #kars3d .kars-restore-token{position:absolute;transform:translate(-50%,-50%);width:34px;height:34px;min-width:0;padding:0;border-radius:50%;border:1px dashed #cff4ff;background:#112237bb;color:#cff4ff;opacity:.72;pointer-events:auto;z-index:2}
 #kars3d .kars-restore-token:hover{opacity:1}
 #kars3d :is(.kars-restore-token,.kars-ghost-token) i{font-size:16px;margin:0}
+
+.kars-model-rules{min-width:0;width:100%}
+.kars-model-rules summary{cursor:pointer;font-weight:600}
+.kars-model-rules details{padding:6px;border-bottom:1px solid var(--color-border-light-primary)}
+.kars-model-rules details summary{display:flex;align-items:center;gap:4px}
+.kars-model-rules details summary span{flex:1;overflow-wrap:anywhere}
+.kars-model-rules details summary span:before{content:'▸ '}
+.kars-model-rules details[open] summary span:before{content:'▾ '}
+.kars-model-rules button{width:auto;flex:none;font-size:12px}
+.kars-model-rules label,.kars-model-actions label{display:flex;align-items:center;gap:6px;margin:5px 0}
+.kars-model-rules :is(input,select),.kars-model-actions select{flex:1;min-width:0}
+.kars-model-actions{padding:3px 12px;flex:none;max-height:120px;overflow:auto}

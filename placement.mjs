@@ -1,3 +1,4 @@
+import {modelFor} from './forms.mjs'
 import {miniaturePreview} from './preview.mjs'
 import {id,smallFigure} from './scene.mjs'
 import {previewChoice} from './wildcard.mjs'
@@ -34,7 +35,7 @@ export function placement(v,playing,basis,levelAt){
    if(state!==s)return
    const cfg=s.token.flags?.[id]?.miniature??{}
    s.choice=await previewChoice(s.scene,cfg.asset)
-   s.model=s.choice?{...cfg,asset:s.choice.asset}:cfg
+   s.model=modelFor(s.token,s.choice?{...cfg,asset:s.choice.asset}:cfg,actor)
    paint(s)
   }catch{if(state===s)clear()}
  }

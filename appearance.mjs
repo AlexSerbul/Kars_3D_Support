@@ -1,3 +1,4 @@
+import {modelEditor} from './forms-ui.mjs'
 import {shapes,shapeOptions} from './base-choice.mjs'
 import {modelFolder} from './wildcard.mjs'
 import {id,miniaturePath,resolveAsset} from './scene.mjs'
@@ -90,6 +91,7 @@ export function installAppearance(playing){
    fields[0][0].dispatchEvent(new Event('change',{bubbles:true}))
   }
   panel.append(reset);tab.append(original,panel)
+  modelEditor(panel,app.token,doc)
   mounted.set(tab,()=>{panel.remove();original.replaceWith(...original.childNodes);mounted.delete(tab)})
  }
  Hooks.on('kars3dPlay',()=>{

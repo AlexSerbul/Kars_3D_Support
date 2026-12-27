@@ -1,3 +1,5 @@
+import {modelFor} from './forms.mjs'
+import {installModelActions} from './forms-ui.mjs'
 import {sceneProgress} from './loading.mjs'
 import {installBaseShape} from './base-choice.mjs'
 import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
@@ -243,7 +245,7 @@ function paintScene(){
    labels.get(id)?.remove();labels.delete(id)
    continue
   }
-  const model=t.document.flags?.[recipe.id]?.miniature
+  const model=modelFor(t.document)
   const heading=savedHeading(t.document)
   let reached=false
   if(heading&&!heading.attack){
@@ -695,7 +697,7 @@ Hooks.once('init',()=>{
  }
  bind('Configure miniature','KeyM',async()=>{const {configure}=await import('./models.mjs');configure(selected())})
  bind('3D ruler','KeyD',()=>kit.toggle())
- bind('Preview selected token sight','KeyV',()=>{observations.clear();previewVision();refresh()})
+ bind('Preview selected token sight','KeyV',()=>{observations.clear();previewVision();Hooks.callAll('kars3dVisionMode');refresh()})
  bind('Room exploration','KeyX',()=>controlRooms(map))
  bind('Export 3D performance report','KeyJ',()=>{
   const a=document.createElement('a')
@@ -754,7 +756,7 @@ Hooks.on('canvasTearDown',board=>{
  }
  if(!walk?.transfer()||walk.transfer()!==board.scene)stop(true)
 })
-for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','renderCombatTracker','updateCombatant','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
+for(const name of ['refreshToken','createToken','deleteToken','updateToken','controlToken','targetToken','sightRefresh','createActiveEffect','updateActiveEffect','deleteActiveEffect','updateWorldTime','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','renderCombatTracker','updateCombatant','createCombatant','deleteCombat','deleteCombatant'])Hooks.on(name,refresh)
 
 function prepareDoors(){
  const scene=canvas.scene
@@ -920,6 +922,7 @@ Hooks.once('setup',()=>installGhost(doc=>{
 }))
 installFacing(inPlay)
 installAppearance(inPlay)
+installModelActions(()=>inPlay()&&!previewing())
 // Claim only native board drops of owned folder-configured world actors.
 // 3D dispatches the same hook from its own canvas and awaits placement there.
 Hooks.on('dropCanvasData',(board,data,event)=>{

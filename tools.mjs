@@ -1,3 +1,4 @@
+import {modelFor} from './forms.mjs'
 import {manualTurn} from './facing.mjs'
 import {miniaturePreview} from './preview.mjs'
 import {rules} from './rules.mjs'
@@ -28,7 +29,7 @@ export function tools({v,root,body,pick,basis,levelAt,getMap,walk,area,allowed,c
   const dx=dest.x-origin.x,dz=origin.z-dest.z
   const yaw=Math.abs(dx)+Math.abs(dz)>1e-6?Math.atan2(dx,dz):v.pawns.get(t.id)?.userData.facingYaw??-doc.rotation*Math.PI/180
   ghost.show({id:t.id,height:origin.height,diameter:2*origin.radius,small:smallFigure(t,game.system.id),
-   model:doc.flags?.[id]?.miniature,rotation:doc.rotation,pose:rules?.condition(t,'prone')?'prone':'idle'},dest,yaw)
+   model:modelFor(doc),rotation:doc.rotation,pose:rules?.condition(t,'prone')?'prone':'idle'},dest,yaw)
   placement={x,y,elevation:p.y,level:levelAt(p.y,doc),yaw}
   return dest
  }

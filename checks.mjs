@@ -1185,3 +1185,59 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(applyDoors(scene,structuredClone(map)).doors.map(d=>d.open),[false,false])
  console.log('PASS one native backing wall and lock protection across both leaves')
 }
+
+{
+ const {modelFor,valid,canEdit,mayChoose,installGuards}=await import('./forms.mjs')
+ const id='kars-3d-support',base={asset:'assets/base.glb',texture:'assets/a.png',showBase:false,scale:1.3,offsetX:1}
+ const actor={isOwner:true,hitPoints:{value:5,max:10,temp:50},hasCondition:key=>key==='prone',itemTypes:{effect:[]}}
+ const hp={id:'hp',asset:'assets/low.glb',trigger:'hp',threshold:50,hpMode:'percent',scale:2}
+ const condition={id:'condition',asset:'assets/down.glb',trigger:'condition',condition:'prone'}
+ const effect={id:'effect',asset:'assets/wolf.glb',trigger:'effect',effect:'Compendium.Test.Wolf'}
+ const manual={id:'pick',name:'Other',asset:'assets/manual.glb',trigger:'dropdown',offsetX:0}
+ const flags={miniature:base,modelRules:[effect,hp,manual,condition],modelChoice:'pick'}
+ const scene={tokens:new Map()}
+ const doc={id:'one',parent:scene,actor,isOwner:true,object:{isVisible:true},canUserModify:()=>true,flags:{[id]:flags}}
+ scene.tokens.set(doc.id,doc)
+ const model=()=>modelFor(doc)
+ assert.equal(model().asset,manual.asset)
+ assert.equal(model().offsetX,0)
+ actor.hitPoints.value=4
+ assert.equal(model().asset,hp.asset)
+ assert.equal(model().offsetX,1)
+ const item={uuid:'copy',sourceId:effect.effect,name:'Renamed'}
+ actor.itemTypes.effect.push(item)
+ assert.equal(model().asset,effect.asset)
+ assert.equal(model().scale,1.3)
+ item.isExpired=true
+ assert.equal(model().asset,hp.asset)
+ hp.hpMode='fixed';hp.threshold=4
+ assert.equal(model().asset,manual.asset)
+ flags.modelChoice=''
+ assert.equal(model().asset,condition.asset)
+ actor.hasCondition=()=>false
+ assert.equal(model().asset,base.asset)
+ assert.equal(model().texture,base.texture)
+ assert.equal(model().showBase,false)
+ assert.ok(!valid({...manual,asset:'https://example.com/m.glb'})&&!valid({...manual,asset:'assets/../m.glb'}))
+ const old={canvas:globalThis.canvas,game:globalThis.game,Hooks:globalThis.Hooks,foundry:globalThis.foundry}
+ const hooks={}
+ globalThis.canvas={ready:true,scene}
+ globalThis.game={user:{role:1,can:()=>true}}
+ globalThis.Hooks={on:(key,fn)=>hooks[key]=fn}
+ globalThis.foundry={utils:{flattenObject:o=>o}}
+ installGuards()
+ assert.ok(!canEdit(game.user,doc)&&mayChoose(doc,'pick')&&!mayChoose(doc,'hp'))
+ assert.equal(hooks.preUpdateToken(doc,{['flags.'+id+'.modelRules']:[]}),false)
+ assert.equal(hooks.preUpdateActor(actor,{['prototypeToken.flags.'+id+'.modelRules']:[]}),false)
+ assert.equal(hooks.preUpdateToken(doc,{['flags.'+id+'.modelChoice']:'pick'}),undefined)
+ game.user.role=2
+ assert.ok(canEdit(game.user,doc))
+ doc.hidden=true
+ assert.ok(!mayChoose(doc,'pick'))
+ doc.hidden=false;flags.ghost=true
+ assert.ok(!mayChoose(doc,'pick'))
+ delete flags.ghost;scene.tokens.clear()
+ assert.ok(!mayChoose(doc,'pick'))
+ Object.assign(globalThis,old)
+ console.log('PASS dynamic GLBs, ordered dropdown, stable effects, HP, base, per-placement and owner guards')
+}

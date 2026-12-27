@@ -220,3 +220,11 @@ Daylight follows scene darkness. Newly linked blazes give 20 feet of bright ligh
 When shadows are enabled, up to two fixed blazes use 256-pixel cube faces and four filtered samples. The filter widens from 4 to 32 feet from the emitter, independent of the camera. The sun keeps its 2048-pixel map. Scenes with more than 18 emitters use pooled lighting without local shadow maps. The renderer reuses static scenery shadows and redraws moving doors and miniatures into the sun and fire maps. The two point-light snapshots together use about 8 MiB of extra GPU memory.
 
 Set **3D camera vignette (%)** in the client module settings. The default is 8%, the maximum is 20%, and zero disables it.
+
+### Dynamic models
+
+In 3D Play open Token Configuration → Appearance → Dynamic models. GMs and Trusted Players with token configuration and update rights can add named GLB rules and reorder them. Save with Update Token. Prototype rules copy to new placements. Each placed token keeps its own selection.
+
+The first matching rule wins. Select an active condition, choose an effect or drop an accessible effect item, set a strict HP threshold (fixed or percent, excluding temporary HP), or choose Dropdown. For a manual override put Dropdown first. On a character's Actions tab choose a named model or Automatic to clear the manual choice. A higher priority automatic rule can temporarily supersede a choice.
+
+Each authorized viewer loads the base and candidate GLBs into the shared model cache. Use local GLBs with embedded textures. A missing replacement falls back to the base. Blank scale and local offsets inherit the base. Its optional texture returns with the base. Swaps are instant and do not modify native 2D art, movement, facing, or rules. Existing 2D image rules stay separate.

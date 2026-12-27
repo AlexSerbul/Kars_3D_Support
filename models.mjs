@@ -104,32 +104,57 @@ export function animateWraiths(pawns,frustum,now){
  return live
 }
 export function dressing(pawn){return active.get(pawn)?.pending===true}
-export function release(pawn){
- const old=active.get(pawn)
+function disposeEntry(old){
  old?.group?.removeFromParent()
  old?.cleanup.forEach(fn=>fn())
  old?.group?.traverse(o=>{o.skeleton?.dispose();if(o.userData.normal)o.material.dispose();if(o.userData.ownedMaterial)(o.userData.normal??o.material).dispose()})
+}
+export function release(pawn){
+ disposeEntry(active.get(pawn))
  active.delete(pawn)
  pawn.children[2].visible=true
 }
 export function dress(pawn,t,refresh){
  const cfg=t.model??{},url=t.team===3?null:file(miniaturePath(cfg.asset))
+ const base=Array.isArray(cfg.candidates)?cfg.original:null,baseURL=base&&file(miniaturePath(base.asset))
+ if(t.team!==3&&base){
+  if(url&&!cache.has(url))get(url)
+  if(baseURL&&!cache.has(baseURL))get(baseURL)
+  for(const path of cfg.candidates){
+   const target=file(miniaturePath(path))
+   if(target&&!cache.has(target))get(target)
+  }
+ }
  const show=cfg.showBase!==false
  applyTokenBase(pawn,t)
  pawn.children[2].position.y=t.height*(show?.55:.45)
- const signature=JSON.stringify([url,cfg.texture,show,cfg.scale,cfg.offsetX,cfg.offsetY,cfg.offsetZ,cfg.yaw,t.pose==='prone',t.ghost])
+ const signature=JSON.stringify([url,base,cfg.texture,show,cfg.scale,cfg.offsetX,cfg.offsetY,cfg.offsetZ,cfg.yaw,t.pose==='prone',t.ghost])
  if(active.get(pawn)?.signature===signature)return
- release(pawn)
- const entry={signature,cleanup:[]}
+ const old=active.get(pawn)
+ const keep=!!(url&&old?.group&&old.ghost===!!t.ghost&&(base||old.dynamic))
+ if(!keep)release(pawn)
+ const entry={signature,cleanup:[],dynamic:!!base,ghost:!!t.ghost}
+ if(keep){
+  entry.group=old.group;entry.cleanup=old.cleanup;entry.wake=old.wake
+ }
  active.set(pawn,entry)
  for(const m of pawn.children.slice(0,3)){
   m.material.transparent=!!t.ghost;m.material.opacity=t.ghost ? .36 : 1;m.castShadow=!t.ghost
  }
+ if(base&&baseURL!==defaultMini)override(base.texture)
  if(!url||!/[.]glb$/i.test(url))return
  entry.pending=true
  pawn.children[2].visible=false
  Promise.all([get(url),url===defaultMini?null:override(cfg.texture)]).then(([asset,texture])=>{
   if(active.get(pawn)!==entry)return
+  if(!asset&&base&&baseURL!==url){
+   dress(pawn,{...t,model:base},refresh)
+   const fallback=active.get(pawn)
+   fallback.signature=signature
+   fallback.dynamic=true
+   return
+  }
+  if(keep){disposeEntry(entry);entry.group=entry.wake=null;entry.cleanup=[]}
   if(!asset){pawn.children[2].visible=true;return}
   const {scene,bounds,fit,clone}=asset
   const group=new T.Group(),model=clone(scene),offset=new T.Group()
