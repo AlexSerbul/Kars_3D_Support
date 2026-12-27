@@ -351,6 +351,32 @@ export function geometry(map){
   }
   return true
  }
+ // The native token centre is rounded to a board pixel after a move.
+ // Retain the transverse coordinate within one rounding tolerance.
+ const axes=new Map()
+ for(const stops of entries.keys()){
+  const origin=stops[0],top=stops.at(-1),len=flat(origin,top)
+  if(len>eps)axes.set(stops,{origin,x:-(top.z-origin.z)/len,z:(top.x-origin.x)/len,half:widths.get(stops)/2})
+ }
+ function lateral(axis,p){return (p.x-axis.origin.x)*axis.x+(p.z-axis.origin.z)*axis.z}
+ function *entryAlternatives(p,r){
+  for(const [stops,axis] of axes){
+   const offset=lateral(axis,p),room=axis.half-r
+   if(room<=0||Math.abs(offset)>axis.half+.04)continue
+   const mid={x:p.x-axis.x*offset,y:p.y,z:p.z-axis.z*offset}
+   if(!stops.some(q=>length(q,mid)<.06))continue
+   const center=Math.max(-room,Math.min(room,offset))
+   for(let i=0;i<=Math.min(12,Math.ceil(room*2));i++){
+    for(const delta of i?[i*.5,-i*.5]:[0]){
+     const d=center+delta
+     if(Math.abs(d)>room||Math.abs(d-offset)<eps)continue
+     yield {x:mid.x+axis.x*d,y:p.y,z:mid.z+axis.z*d}
+    }
+   }
+   yield mid
+   return
+  }
+ }
  let air
  function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
  function plan(a,b,r=2.5,h=5,others=[],mode='walk',blocked=[],work={left:7000}){
@@ -363,7 +389,15 @@ export function geometry(map){
   if(mode==='fly')return flight().plan(a,b,r,h,others,legal)
   // A native correction midway through a tread animation has a real
   // interpolated elevation. Accept only points along the authored path.
-  function stairIndex(chain,p){
+  // A generated entry is straight. Project onto its grade for the step
+  // index, retaining lateral offset for movement along and across treads.
+  function stairIndex(stops,p){
+   const chain=chainFor(stops),axis=axes.get(stops)
+   if(axis){
+    const shift=lateral(axis,p)
+    if(Math.abs(shift)>axis.half-r+.04)return null
+    p={x:p.x-axis.x*shift,y:p.y,z:p.z-axis.z*shift}
+   }
    for(let i=0;i<chain.length;i++){
     const a=chain[i],b=chain[i+1]
     if(length(a,p)<.06)return i
@@ -378,11 +412,12 @@ export function geometry(map){
   function chainFor(stops){
    if(!chains.has(stops)){
     const [lo,hi]=landings(stops,r,h)
-    chains.set(stops,[lo,...stops,hi])
+    const chain=[lo,...stops,hi]
+    chains.set(stops,chain)
    }
    return chains.get(stops)
   }
-  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.11||flights.some(stops=>stairIndex(chainFor(stops),p)!==null)
+  const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.11||flights.some(stops=>stairIndex(stops,p)!==null)
   if(!grounded(a)||!grounded(b))return null
   const valid=(x,y)=>legal(x,y)&&walk(x,y,r,h,others)
   const sameBand=(u,v)=>Math.abs(u.y-v.y)<=1.01||map.terrain?.samples&&onTerrain(u)&&onTerrain(v)
@@ -498,16 +533,26 @@ export function geometry(map){
    const from=route.at(-1)
    for(const stops of flights){
     const chain=chainFor(stops),last=chain.length-1
-    const start=stairIndex(chain,from),goal=stairIndex(chain,b)
+    const start=stairIndex(stops,from),goal=stairIndex(stops,b)
     for(const i of start==null?[0,last]:[start]){
      if(start==null&&goal==null&&seen.has(chain[last-i]))continue
      const approach=start==null?horizontal(from,chain[i]):[from]
      if(!approach)continue
      for(const j of goal==null?[0,last]:[goal]){
-      if(i===j||goal==null&&seen.has(chain[j]))continue
+      const axis=axes.get(stops)
+      if(i===j&&(!axis||start==null||goal==null))continue
+      if(goal==null&&seen.has(chain[j]))continue
       const run=chain.slice(Math.floor(Math.min(i,j))+1,Math.ceil(Math.max(i,j)))
       if(i>j)run.reverse()
       const end=goal==null?chain[j]:b
+      if(axis&&run.length){
+       const left=lateral(axis,approach.at(-1)),right=lateral(axis,end)
+       for(let k=0;k<run.length;k++){
+        const offset=left+(right-left)*(k+1)/(run.length+1)
+        const p=run[k]
+        if(Math.abs(offset)>eps)run[k]={x:p.x+axis.x*offset,y:p.y,z:p.z+axis.z*offset}
+       }
+      }
       const crossing=[approach.at(-1),...run,end]
       if(crossing.some((p,k)=>k&&(!legal(crossing[k-1],p)||!stairClear(crossing[k-1],p,stops,r,h,others))))continue
       const path=[...route,...approach.slice(1),...run,end]
@@ -522,7 +567,7 @@ export function geometry(map){
   }
   return null
  }
- return {surface,walk,clear,plan,flight,edges,landings,doors}
+ return {surface,walk,clear,plan,flight,edges,landings,doors,entryAlternatives}
 }
 // Accumulate unrounded distance across pins. Only the displayed movement
 // debit rounds up to a whole foot. Split at the exact last affordable point.
@@ -639,10 +684,16 @@ export function contactPath(start,points,blockers){
 // Try the exact click first. A wall, a closed door or an unknown room
 // between the click and a candidate is not a valid correction.
 export function nearby(geo,from,end,others,locked,known,levelAt){
- if(!known(end)||geo.walk(end,end,from.radius,from.height,others))return null
+ if(!known(end))return null
  const height=Math.min(1,from.height/2)
  const clicked={...end,y:end.y+height}
  const candidates=[],work={left:3500}
+ for(const p of geo.entryAlternatives(end,from.radius)){
+  if(!known(p)||!geo.clear(clicked,{...p,y:p.y+height}))continue
+  const path=geo.plan(from,p,from.radius,from.height,others,'walk',locked,work)
+  if(path)return path
+ }
+ if(geo.walk(end,end,from.radius,from.height,others))return null
  const limit=Math.ceil(from.radius*2+3)
  for(let x=-limit;x<=limit;x++)for(let z=-limit;z<=limit;z++){
   const d=x*x+z*z

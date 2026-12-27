@@ -90,6 +90,28 @@ if(process.argv[2]){
    if(a===valeros&&b===upper)for(const f of flights)assert.ok(route.includes(f.stairs.stops[3]))
   }
  }
+ const entry=flights.find(o=>o.entry),steps=entry.stairs.stops
+ const [foot,head]=g.landings(steps,1.5)
+ for(const t of steps){
+  const left={...t,x:t.x-3.5},right={...t,x:t.x+3.5}
+  for(const side of [left,right]){
+   for(const landing of [foot,head]){
+    assert.equal(g.plan(landing,side,1.5,5)?.at(-1),side)
+    assert.equal(g.plan(side,landing,1.5,5)?.at(-1),landing)
+   }
+  }
+  assert.deepEqual(g.plan(left,right,1.5,5),[left,right])
+  const edge={...t,x:t.x-4.5}
+  const alt=nearby(g,{...foot,radius:1.5,height:5},edge,[],[],()=>true,()=>0)?.at(-1)
+  assert.ok(alt&&alt.x<t.x&&alt.z===t.z&&alt.y===t.y)
+ }
+ const wide={...steps[4],x:steps[4].x+4.5}
+ assert.equal(g.plan(foot,wide,1.5,5)?.at(-1),wide)
+ assert.equal(g.plan(foot,{...wide,x:wide.x+.12},1.5,5),null)
+ assert.equal(g.plan(foot,wide,1.5,5,[{...wide,radius:1.5,height:5,passThrough:true}]),null)
+ const outer=steps.map(t=>({...t,x:t.x+3.5}))
+ assert.ok(g.plan(outer[1],outer[6],1.5,5).every(p=>p.x===outer[1].x))
+ console.log('PASS full entry width, side stops, lateral travel, edge bounds and occupied stops')
  const {openSky}=await import('./rooms.mjs')
  assert.ok(openSky(scene,p(-43,22,-12),15))
  assert.ok(!openSky(scene,p(4,16,12),15))

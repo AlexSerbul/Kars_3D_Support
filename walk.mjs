@@ -226,7 +226,7 @@ export function walking({root,v,doorPlay=()=>true,selected,allowed,body,basis,le
   return transform.fromBoard(Math.round(q.x-center.x)+center.x,Math.round(q.y-center.y)+center.y,dest.y)
  }
  function groundTarget(t,e){
-  const dest=v.walkPoint(e,0)
+  const dest=v.walkPoint(e,0,{radius:footprintOf(t).radius})
   // Ray hits are sub-pixel. Resolve the final native pixel before costing
   // the route so a stop on a grade starts the next move on the same mesh.
   if(dest&&map.terrain?.samples&&Math.abs(dest.y-(terrainHeight(map.terrain,dest)??Infinity))<.001){

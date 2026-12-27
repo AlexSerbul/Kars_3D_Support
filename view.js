@@ -883,7 +883,7 @@ export function patchWalls(data,changed){
  const states=new Map(data.doors.map(d=>[d.id,{...d,tip:d.open?d.swung:d.closed}]))
  for(const [id,leaf] of leaves){
   if(JSON.stringify(leaf.userData.paint)===JSON.stringify(openingPaint.get(leaf.userData.state.opening))&&JSON.stringify(leaf.userData.state)===JSON.stringify(states.get(id)))states.delete(id)
-  else{removed.push(leaf);leaves.delete(id)}
+  else{removed.push(leaf);swings.delete(leaf);leaves.delete(id)}
  }
  if(!plans.length&&!removed.length&&!states.size)return true
  selection.changed()
@@ -1420,7 +1420,7 @@ export function refreshDraft(map,retain=true,editing=false){
     }
   }
   for(const leaf of leaves.values()){leaf.removeFromParent();leaf.geometry.dispose()}
-  highlightDoor(null);leaves.clear()
+  highlightDoor(null);swings.clear();leaves.clear()
   for(const level of levels)level.clear()
   surfaces.length=0
   treads.length=0
@@ -1504,7 +1504,7 @@ function assemble(a,qa,decks){
    if(o.stairStyle==='stone'||o.stairStyle==='wood')stairPiece(o,t,index)
    else emit(o.entry?'entry':'box',o.entry?0x998877:0x684029,t.x,t.y-h/2,-t.z,t.width,h,t.depth,t.angle??0)
    sides=null
-   treads.push({slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
+   treads.push({entryWidth:o.entry&&o.entry.foundationId===o.stairs.slab?t.depth:0,slab:o.stairs.slab,angle:t.angle,center:new V(t.x,t.y-h/2,-t.z),stop:o.stairs.stops[index],level,bounds:new T.Box3().setFromCenterAndSize(new V(t.x,t.y-h/2,-t.z),new V(t.width,h,t.depth))})}}
  else if(o.kind==='Stairs'){let h=0;for(let i=1;i<o.points.length;i++){const {L,line}=segment(o.points[i-1],o.points[i],o.y);for(let j=0;j<L;j+=.75)line(0x684029,j+.375,h+=.5,.73,o.width)}}
  buildHost=null;zone=0
  }
@@ -2056,7 +2056,7 @@ export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
  if(revealingRooms)again=true
- animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();clearFoundation();ceiling();fadeRoofs(performance.now());reprojectDoor()
+ animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();clearFoundation();ceiling();fadeRoofs(performance.now());swingFrame(performance.now());reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  if(prepareDrag){prepareDrag=false;preparePreviews(renderer,scene,cam,pawns)}
@@ -2098,11 +2098,11 @@ function treadHit(ray,t,hit){
  return true
 }
 export function walkPoint(e,y,options){return groundPoint(e,y,true,options)}
-export function groundPoint(e,y,walking=false,{preferStairs=e.shiftKey}={}){
-  const p=hitPoint(e,y,walking,preferStairs)
+export function groundPoint(e,y,walking=false,{preferStairs=e.shiftKey,radius=0}={}){
+  const p=hitPoint(e,y,walking,preferStairs,radius)
   return p&&known(p)?p:null
 }
-function hitPoint(e,y,walking,preferStairs){
+function hitPoint(e,y,walking,preferStairs,radius){
   const ray=new T.Raycaster()
   ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
   const hits=ray.intersectObjects(surfaces.filter(m=>!m.parent.userData.cutaway&&(!walking||!m.userData.noWalk)),false).filter(h=>h.object.userData.terrain||h.face.normal.y>.99)
@@ -2115,14 +2115,22 @@ function hitPoint(e,y,walking,preferStairs){
       const d=hit.distanceTo(ray.ray.origin)
       if(!preferStairs&&d>=distance)continue
       if(hits.some(h=>h.distance<d-.001&&(!preferStairs||!tread.slab||h.object.userData.slab!==tread.slab)))continue
+      let stop=tread.stop
+      if(tread.entryWidth){
+       // Keep the selected tread height and the transverse position of the click.
+       const x=-Math.sin(tread.angle),z=Math.cos(tread.angle)
+       const margin=Math.max(0,tread.entryWidth/2-radius)
+       const offset=T.MathUtils.clamp((hit.x-stop.x)*x+(-hit.z-stop.z)*z,-margin,margin)
+       stop={x:stop.x+x*offset,y:stop.y,z:stop.z+z*offset}
+      }
       if(preferStairs){
        // Overlapping tread boxes can hide the center of the preceding
        // step. Resolve near-center clicks in CSS pixels, independent of DPR.
-       const p=tread.stop,[x,y]=project(p.x,p.y,p.z)
+       const p=stop,[x,y]=project(p.x,p.y,p.z)
        const delta=Math.hypot(e.clientX-x,e.clientY-y)
        if(delta<nearest){nearest=delta;snap=p}
       }
-      if(d<distance){distance=d;step=tread.stop}
+      if(d<distance){distance=d;step=stop}
     }
     if(snap)return snap
     if(step)return step
@@ -2225,6 +2233,27 @@ function doorGeometry(state,width,height){
  profile.lineTo(half,foot)
  return new T.ExtrudeGeometry(profile,{depth:1,bevelEnabled:false}).translate(0,0,-.5)
 }
+// Animate only the visible leaf. Native door state continues to govern
+// permissions, sight and navigation as soon as the change is committed.
+const swings=new Map()
+function swingFrame(now){
+ if(!swings.size)return
+ for(const [leaf,f] of swings){
+  const t=Math.max(0,Math.min(1,(now-f.start)/340))
+  const angle=f.from+f.delta*t*t*(3-2*t)
+  leaf.rotation.y=angle
+  leaf.position.x=f.hinge.x+Math.cos(angle)*f.radius
+  leaf.position.z=-f.hinge.z-Math.sin(angle)*f.radius
+  if(t===1){
+   leaf.rotation.y=f.yaw
+   leaf.position.x=f.x;leaf.position.z=f.z
+   swings.delete(leaf)
+  }
+ }
+ geometryChanged()
+ dirtyShadows(swings.size>0,true)
+ if(swings.size)again=true
+}
 export function doors(states){
   geometryChanged()
   invalidate()
@@ -2257,9 +2286,19 @@ export function doors(states){
     if(!leaf.userData.state||leaf.position.x!==x||leaf.position.y!==y||leaf.position.z!==z||
        leaf.scale.x!==width||leaf.scale.y!==height||leaf.rotation.y!==yaw)dirtyShadows(false,true)
     leaf.traverse(m=>{if(state.open)m.layers.disable(7);else blocker(m)})
+    const previous=leaf.userData.state
     leaf.userData.state=state
-    leaf.position.set(x,y,z)
     leaf.scale.set(width,height,.18)
+    leaf.position.y=y
+    if(previous&&!draftWalls&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+     if(previous.open!==state.open){
+      const from=leaf.rotation.y,delta=Math.atan2(Math.sin(yaw-from),Math.cos(yaw-from))
+      swings.set(leaf,{from,delta,hinge:a,radius:width/2,start:performance.now(),yaw,x,z})
+     }
+     if(swings.has(leaf))continue
+    }
+    swings.delete(leaf)
+    leaf.position.set(x,y,z)
     leaf.rotation.y=yaw
   }
 }
