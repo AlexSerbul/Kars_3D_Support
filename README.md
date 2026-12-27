@@ -1,4 +1,8 @@
-# Kars 3D Support 0.4.43
+# Kars 3D Support 0.4.46
+
+Camera movement now fades roofs during adaptive rendering. Trees up to 40 feet tall retain their crowns in close views. Slow loads use the Foundry progress bar alone. Recovery links appear if loading is interrupted.
+
+## Kars 3D Support 0.4.43
 
 Scene Editor 0.1.23 remains compatible. Faster Build and Play transitions reuse unchanged scenery and lighting resources. Native loading progress and upper floor preparation reduce surprises on first access. Double doors share a control. Walking supports longer outdoor approaches and teammate transit with clear destinations. Switching selection protects the active route. Outdoor flying tokens respect sight and tree crowns follow camera height in Play.
 
