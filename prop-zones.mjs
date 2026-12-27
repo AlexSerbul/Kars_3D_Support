@@ -83,14 +83,15 @@ export function propInstance(T,template,entry,state){
   else changes.delete(id)
  }
  function serialize(){return {version:1,asset:entry.id,overrides:Object.fromEntries(changes)}}
- function dispose(){
+ function dispose(retire){
   if(closed)return
   closed=true
   fire?.dispose();object.removeFromParent()
   for(const {material,base} of new Set(parts.values())){
    if(!material)continue
    if(material.map!==base)material.map.dispose()
-   material.dispose()
+   if(retire)retire(material)
+   else material.dispose()
   }
  }
  if(state!==undefined){

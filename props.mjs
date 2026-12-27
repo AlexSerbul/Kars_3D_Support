@@ -12,7 +12,7 @@ import {attachFire} from './fire.mjs'
 
 import {woodland} from './copse.mjs'
 import {crownLine} from './tree-size.mjs'
-export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,limit=()=>Infinity,tagZone}){
+export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,retirePreview,limit=()=>Infinity,tagZone}){
  let groveKey,forest
  const grove=woodland({scene,dirty,apply,invalidate,visible})
  const entries=new Set(),targets=[],solids=[]
@@ -48,7 +48,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   a.stack?.dispose()
   a.root.removeFromParent()
   for(const geometry of a.zones??[])geometry.dispose()
-  if(a.inst){if(a.inst.fallback)a.fx?.dispose();a.inst.dispose()}
+  if(a.inst){if(a.inst.fallback)a.fx?.dispose();a.inst.dispose(a.ghost&&!a.inst.fallback?retirePreview:undefined)}
   else a.fx?.dispose()
   entries.delete(a)
  }

@@ -1254,3 +1254,27 @@ import {playElevations} from './rooms.mjs'
  Object.assign(globalThis,old)
  console.log('PASS dynamic GLBs, ordered dropdown, stable effects, HP, base, per-placement and owner guards')
 }
+
+{
+ const {propInstance}=await import('./prop-zones.mjs')
+ const T=await import('./three.module.js')
+ const mat=new T.MeshStandardMaterial({map:new T.Texture()})
+ mat.name='oak'
+ const template=new T.Mesh(new T.BoxGeometry(),mat)
+ const make=()=>propInstance(T,template,{channels:[{id:'oak'}]})
+ const preview=make(),placed=make(),held=[]
+ let freed=0
+ for(const obj of [preview,placed])obj.object.material.addEventListener('dispose',()=>freed++)
+ new T.Group().add(preview.object)
+ preview.dispose(m=>held.push(m))
+ preview.dispose()
+ assert.equal(preview.object.parent,null)
+ assert.equal(held.length,1)
+ assert.equal(held[0],preview.object.material)
+ assert.equal(freed,0)
+ placed.dispose()
+ assert.equal(freed,1)
+ held[0].dispose()
+ assert.equal(freed,2)
+ console.log('PASS preview material retention, detachment and separate placed material cleanup')
+}

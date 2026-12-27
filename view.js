@@ -1188,7 +1188,20 @@ import {pool,lampCapacity,draftCasters} from './light-pool.mjs'
 const lamps=new T.Group(),emitters=[]
 const visibleProp=s=>!levels[s.level].userData.cutaway&&!covered(s.sides,wallStatus)
 let ghostBuilding=false
-const props=propLayer({scene,invalidate,tagZone,editing:()=>!!draftWalls,
+// Keep one material reference per preview program for this scene.
+// Releasing the last reference on each click forces a synchronous relink.
+const previewPrograms=new Map()
+function retirePreview(mat){
+ const program=renderer.properties.get(mat).currentProgram
+ if(draftWalls&&program&&previewPrograms.size<8&&!previewPrograms.has(program)){
+  previewPrograms.set(program,mat)
+ }else mat.dispose()
+}
+function releasePreviews(){
+ for(const mat of previewPrograms.values())mat.dispose()
+ previewPrograms.clear()
+}
+const props=propLayer({scene,invalidate,tagZone,retirePreview,editing:()=>!!draftWalls,
  limit:()=>storeyLimit,eye:()=>cam.position.y,
  dirty:()=>{selection.changed();populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
@@ -1200,7 +1213,7 @@ export const pickObject=e=>draftWalls?selection.pick(e):null
 export const highlightSelection=ids=>selection.select(draftWalls?ids:[])
 export function releaseProps(){
  selection.select([])
- props.clear(false);props.clear(true)
+ props.clear(false);props.clear(true);releasePreviews()
 }
 export const lightPoints=()=>emitters.filter(s=>s.key)
 export function nativeLights(docs){props.sync(docs)}
@@ -1548,7 +1561,7 @@ const leases=new Map(),retired=new WeakSet()
 let sharedScene=false
 export function holdPrograms(){sharedScene=true}
 export function releasePrograms(){
- sharedScene=false;releaseShell()
+ sharedScene=false;releaseShell();releasePreviews()
  for(const mat of leases.values())mat.dispose()
  leases.clear()
 }
