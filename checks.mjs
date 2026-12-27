@@ -508,6 +508,16 @@ import {playElevations} from './rooms.mjs'
  const b={min:{x:-.4,y:0,z:-.3},max:{x:.6,y:.9,z:.5}}
  const meta={version:1,nominalHeight:1.2,center:[-.1,.12]}
  assert.deepEqual(miniatureFit(meta,b),{height:1.2,x:-.1,z:.12})
+ const shared={...meta,referenceHeight:1.76}
+ assert.deepEqual(miniatureFit(shared,b),{height:1.76,x:-.1,z:.12})
+ for(const referenceHeight of [undefined,null,'1.76',NaN,Infinity,-1,0,.001,120]){
+  assert.deepEqual(miniatureFit({...meta,referenceHeight},b),miniatureFit(meta,b))
+ }
+ const fit=(nominalHeight,top)=>miniatureFit({...shared,nominalHeight},{min:b.min,max:{...b.max,y:top}}).height
+ assert.equal(fit(1.76,1.824),fit(2.07,2.07))
+ assert.equal(fit(2.07,2.07),fit(2.07,2.241))
+ assert.equal(miniatureFit({...shared,version:2},b).height,.9)
+ console.log('PASS shared height across characters and equipment, invalid reference retains nominal fit')
  const legacy=miniatureFit(null,b)
  for(const patch of [{version:2},{center:[1,2]},{center:[.1]},{center:[NaN,0]},{nominalHeight:0},{nominalHeight:Infinity}]){
   assert.deepEqual(miniatureFit({...meta,...patch},b),legacy)

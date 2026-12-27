@@ -83,6 +83,8 @@ For PF2e Small creatures the miniature is two-thirds normal height. On a 5 ft sq
 
 Static GLBs may set `scenes[scene].extras.karsMiniature` to `{"version":1,"nominalHeight":1.2,"center":[0,0]}`. Use metres in the final glTF scene after node transforms. The height is the reference standing height shared between poses. The center is the horizontal X and Z foot pivot within the geometry bounds. Invalid or absent hints keep the original bounding-box fit. The mesh minimum determines grounding.
 
+To preserve differences between characters on equal-sized tokens, set the same optional `referenceHeight` in metres on every member of the group. For example, use `{"version":1,"nominalHeight":2.07,"referenceHeight":1.76,"center":[0,0]}` for a 2.07 m character alongside a 1.76 m character. Give each pose and equipment variant the same reference. Keep each character's own standing height in `nominalHeight`. A helmet adds height naturally. The reference must be a finite number between one quarter and four times the nominal height. Otherwise the nominal fit still applies. The model scale control remains a multiplier. Base dimensions, reach, sight and collision stay tied to the token.
+
 Native 2D appearance is retained. Imported models are static and must be self-contained GLB files up to 32 MiB. The bundled humanoid requires no optional pack and ignores texture overrides.
 
 ## Optional performance setting

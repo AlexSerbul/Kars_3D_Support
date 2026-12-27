@@ -43,7 +43,11 @@ export function miniatureFit(meta,bounds){
  if(meta?.version!==1||!Number.isFinite(n)||n<h/4||n>h*4||
     !Array.isArray(c)||c.length!==2||!c.every(Number.isFinite)||
     c[0]<min.x||c[0]>max.x||c[1]<min.z||c[1]>max.z)return legacy
- return {height:n,x:c[0],z:c[1]}
+ // A cohort may share one metres-to-tabletop ratio. Do not normalize
+ // each member back to the same height or change existing v1 assets.
+ const reference=meta.referenceHeight
+ const height=Number.isFinite(reference)&&reference>=n/4&&reference<=n*4?reference:n
+ return {height,x:c[0],z:c[1]}
 }
 async function load(url,entry,signal,touch){
  const [{GLTFLoader},{clone}]=await Promise.all([import('./GLTFLoader.js'),import('./SkeletonUtils.js')])
