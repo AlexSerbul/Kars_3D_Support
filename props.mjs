@@ -226,11 +226,12 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   })
   return true
  }
- // Only position and heading may change. Retain the GLB, materials and
- // any pending load; a different finish, height or scale requires a new copy.
- function poseKey(f){
+ // Core previews use a uniform root scale. Legacy fits, chimneys, missing
+ // assets and committed moves still require the exact authored dimensions.
+ function poseKey(f,resize){
   const {id,bundle,host,mount,...rest}=f
   const {center,heading,...shape}=mount
+  if(resize){delete rest.scale;delete shape.scale}
   return JSON.stringify([rest,shape])
  }
  function move(items,ghost){
@@ -239,9 +240,18 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   if(ghost&&roots.length!==items.length)return false
   const byId=ghost?null:new Map(roots.map(a=>[a.fixture.id,a]))
   const list=items.map((f,i)=>ghost?roots[i]:byId.get(f.id))
-  if(items.some((f,i)=>!list[i]||!f.mount||f.rail||(!ghost&&list[i].lights.length)||poseKey(f)!==poseKey(list[i].fixture)))return false
+  if(items.some((f,i)=>{
+   const a=list[i]
+   if(!a||!f.mount||f.rail||(!ghost&&a.lights.length))return true
+   const resize=ghost&&a.loaded&&!a.stack&&!legacyName(a.fixture)
+   return poseKey(f,resize)!==poseKey(a.fixture,resize)
+  }))return false
   for(const [i,f] of items.entries()){
    if(!ghost)moving.add(list[i])
+   else if(list[i].fixture.mount.scale!==f.mount.scale){
+    list[i].root.scale.setScalar(f.mount.scale/.3048)
+    list[i].fixture=f
+   }
    pose(list[i],f.mount)
   }
   invalidate()
