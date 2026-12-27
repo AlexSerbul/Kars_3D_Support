@@ -1169,7 +1169,10 @@ import {playElevations} from './rooms.mjs'
 
 {
  const {crownLine}=await import('./tree-size.mjs')
- assert.equal(crownLine({baseFeet:18},1,4),13)
+ assert.equal(crownLine({baseFeet:18},1,4),-Infinity)
+ assert.equal(crownLine({baseFeet:32},1,80),-Infinity)
+ assert.equal(crownLine({baseFeet:50},.8,10),-Infinity)
+ assert.equal(crownLine({baseFeet:50},1,10),35)
  assert.equal(crownLine({baseFeet:28},2,-3),25)
  assert.equal(crownLine(null,1,10),-Infinity)
  console.log('PASS tree canopy height relative to scale and terrain')

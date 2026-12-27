@@ -60,6 +60,8 @@ Keep the Editor files installed even if the module is disabled. If a replacement
 
 Install the matching Kars Scene Editor package on the server for scenes that use its Core props. It supplies the model files under modules/kars-scene-editor/Core. Keep that package installed for Play even when the editor is disabled. Support remains usable without it for scenes that do not use those assets.
 
+Camera-driven roof cutaways fade even during adaptive rendering. Explicit floor and roof selections remain immediate. Trees up to 40 feet tall at their placed scale keep their crowns at every camera height. Taller trees hide their crowns below mid-height.
+
 Outdoor props share geometry where possible. Camera culling preserves offscreen shadow casters. The sun reuses a static shadow snapshot when miniatures move. With shadows enabled this can use about 32 MiB of extra GPU memory at 2048². Full canopy views can still miss the frame cap on integrated graphics.
 
 For scenes published with linked lights, the active GM synchronizes tagged AmbientLight documents to the light fixtures. Moving or deleting a fixture updates or removes its linked lights. Use the Lighting tool in Play as GM to toggle an unlocked light. Light controls remain centered on each source when the camera moves. Zoom in to separate nearby controls. Flames have animated three-dimensional silhouettes. Ordinary unrelated native lights are left alone.

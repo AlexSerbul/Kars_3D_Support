@@ -9,6 +9,7 @@ export function treeHeight(meta,scale){
 export function crownLine(meta,scale,ground){
  if(!meta)return -Infinity
  const height=treeHeight(meta,scale)
- // Both batched and editable trees use their own world-space midpoint.
+ // Keep smaller trees intact at every camera height, including scaled instances.
+ if(!(height>40.0000001))return -Infinity
  return ground+.5*height
 }

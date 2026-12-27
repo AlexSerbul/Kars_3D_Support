@@ -381,7 +381,8 @@ const fadingRoofs=new Map()
 function roofMask(m,hide,instant){
  const f=fadingRoofs.get(m)
  if(!f&&!!m.userData.cutaway===hide)return
- if(!instant&&!reduced){
+ // Adaptive resolution changes while panning. It is independent of motion preferences.
+ if(!instant&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
   if(f?.hide===hide)return
   const opacity=f?.opacity??(hide?1:0)
   if(m.userData.cutaway)cutaway(m,false)
