@@ -1,4 +1,4 @@
-# Kars 3D Support 0.4.46
+# Kars 3D Support 0.4.47
 
 Camera movement now fades roofs during adaptive rendering. Trees up to 40 feet tall retain their crowns in close views. Slow loads use the Foundry progress bar alone. Recovery links appear if loading is interrupted.
 
