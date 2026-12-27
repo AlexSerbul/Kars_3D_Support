@@ -472,7 +472,6 @@ function uncover(completed=false){
  v?.cancelPaint()
  if(completed)curtain.progress?.finish();else curtain.progress?.cancel()
  curtain.resolve?.(completed)
- clearTimeout(curtain.timer)
  curtain.fade?.cancel()
  if(root)root.inert=false
  curtain.element.remove()
@@ -482,7 +481,7 @@ function uncover(completed=false){
 function recovery(){
  if(!curtain||curtain.element.childElementCount)return
  const note=document.createElement('span')
- note.textContent='Still loading the 3D scene. You can keep waiting.'
+ note.textContent='3D scene loading was interrupted.'
  curtain.element.append(note)
  for(const [title,url] of [['Reload',location.href],['Return to join',foundry.utils.getRoute('join')]]){
   const a=document.createElement('a');a.textContent=title;a.href=url
@@ -508,7 +507,7 @@ function protect(scene,quick=false){
   },{passive:false})
  }
  document.body.append(element)
- curtain={scene,element,quick,progress:quick?null:sceneProgress(),timer:setTimeout(recovery,20000)}
+ curtain={scene,element,quick,progress:quick?null:sceneProgress()}
 }
 function releaseAfterPaint(){
  if(!curtain||curtain.scene!==canvas.scene)return
@@ -524,7 +523,6 @@ function releaseAfterPaint(){
      !canvas.ready||!visible||root.hidden||!editing&&!visionReady()||v.surface.getContext('webgl2').isContextLost())return
   if(!editing&&queued)return // queued sync will re-arm on current permissions
   if(!editing&&!ticket.quick)v.releasePrograms()
-  clearTimeout(ticket.timer)
   ticket.element.replaceChildren()
   ticket.progress?.finish()
   if(ticket.quick||matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)

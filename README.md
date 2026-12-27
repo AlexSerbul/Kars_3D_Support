@@ -144,7 +144,7 @@ In Foundry Setup, open Add-on Modules and choose Install Module. Paste the [late
 
 ## Changes in 0.4.13
 
-- During loading, the board stays black while Foundry’s sidebar, Chat and windows remain available. The board fades in over one second after the first protected frame. Reduced motion skips this fade. Use the recovery controls if loading fails.
+- During loading, the board stays black while Foundry’s sidebar, Chat and windows remain available. The board fades in over one second after the first protected frame. Reduced motion skips this fade. Foundry’s progress bar handles slow loads. Reload and Return to join appear only if loading is interrupted.
 - Select Underground in a compatible editor to use invisible room ceilings and dark unassigned space. Assign rooms around all playable floors and define openings. GM overview and Build remain unrestricted.
 - In 3D Play, the GM can right-click a miniature and choose **Ghost token** beside the encounter controls. The miniature is replaced by a translucent GM-only ghost icon. Click it to **Restore token**. A token hidden before ghosting stays hidden after restoration. Other copies of the same actor are unaffected.
 - Ghosting removes this token from Kars movement, targeting, sight, area effects and cover. It suppresses native light and vision while Support is enabled. It preserves the actor, saved token settings and initiative slot. Restore ghosts before disabling Support. The button does not revoke actor permissions or erase prior chat, explored terrain or already applied effects. Other modules that query scene documents directly should skip tokens for which `game.modules.get('kars-3d-support').api.isGhost(token)` returns true.
