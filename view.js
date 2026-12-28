@@ -1,6 +1,6 @@
 import {indexTerrain} from './terrain-index.mjs'
 export {indexTerrain}
-import {paintField,paintMap} from './paint.mjs'
+import {paintField,paintMap,updatePaintMap} from './paint.mjs'
 import {roadMap} from './roads.mjs'
 import {legacyName} from './legacy.mjs'
 import {surround as openingTrim,fittings} from './joinery.mjs'
@@ -1666,12 +1666,8 @@ export function patchPaint(data){
  const mat=mesh.material,t=data.terrain,field=paintField(t,cache)
  // Switching between painted and plain soil needs a different shader.
  if(!field||!mat.paintMap)return false
- for(const [key,bytes] of [['soilMask',field.rgba],['shaleMask',field.shale]]){
-  const tex=mat.paintMap[key].value
-  tex.image.data=bytes
-  tex.needsUpdate=true
- }
- if(t.meadowSeed!=null){
+ const changed=updatePaintMap(mat.paintMap,field)
+ if(changed&&t.meadowSeed!=null){
   const group=mesh.parent,old=group.children.find(m=>m.userData.meadow)
   const next=meadowMesh(data,!!draftWalls,field)
   if(old){

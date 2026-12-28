@@ -1369,3 +1369,30 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS 120 indexed vs native raised terrain rays including partial draw ranges')
 }
+
+{
+ const {paintField,paintMap,updatePaintMap}=await import('./paint.mjs')
+ const dab=(surface,x)=>({tool:'Paint',surface,opacity:1,hardness:1,radius:2,points:[{x,y:5}]})
+ const t={west:0,south:0,w:20,h:10,layers:[dab('earth',4)]},cache={}
+ const map=paintMap(t,paintField(t,cache),{addEventListener(){}})
+ const textures=[map.soilMask.value,map.shaleMask.value]
+ function check(expected){
+  const versions=textures.map(tex=>tex.version)
+  updatePaintMap(map,paintField(t,cache))
+  assert.deepEqual(textures.map((tex,i)=>tex.version-versions[i]),expected)
+  const full=paintField(t)
+  assert.deepEqual(textures[0].image.data,full.rgba)
+  assert.deepEqual(textures[1].image.data,full.shale)
+ }
+ check([0,0])
+ t.layers.push(dab('earth',4));check([0,0])
+ t.layers.push(dab('shale',14));check([0,1])
+ t.layers.push(dab('grass',4));check([1,0])
+ t.layers.push(dab('earth',14));check([1,1])
+ t.layers.pop();check([1,1])
+ t.layers.pop();check([1,0])
+ t.layers.pop();check([0,1])
+ t.layers.pop();check([0,0])
+ t.layers.push(dab('erase',4));check([1,0])
+ console.log('PASS unchanged mask upload suppression, cross-material attenuation, erase and undo')
+}

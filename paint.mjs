@@ -16,6 +16,7 @@ export function paintField(t,cache){
  // A retained mesh owns this cache. Never trust object identity across in-place
  // edits. Undo, reorder, or a changed prefix must replay from clean soil.
  const append=cache&&cache.bounds===bounds&&cache.keys.every((key,i)=>keys[i]===key)
+ let soilDirty=false,shaleDirty=false
  if(append)({rgba,shale,coverage,touched}=cache)
  for(let index=append?cache.keys.length:0;index<strokes.length;index++){
   const l=strokes[index]
@@ -58,8 +59,13 @@ export function paintField(t,cache){
   }
   for(let j=0;j<count;j++){
    const i=touched[j],w=coverage[i],keep=1-w/255
-   for(let c=0;c<4;c++)rgba[i*4+c]=Math.round(rgba[i*4+c]*keep)+(k===c?w:0)
-   shale[i]=Math.round(shale[i]*keep)+(k===4?w:0)
+   // Any brush can attenuate either mask. Compare the quantized results.
+   for(let c=0;c<4;c++){
+    const p=i*4+c,next=Math.round(rgba[p]*keep)+(k===c?w:0)
+    if(rgba[p]!==next){rgba[p]=next;soilDirty=true}
+   }
+   const next=Math.round(shale[i]*keep)+(k===4?w:0)
+   if(shale[i]!==next){shale[i]=next;shaleDirty=true}
    coverage[i]=0
   }
  }
@@ -69,7 +75,7 @@ export function paintField(t,cache){
   Object.assign(cache,{bounds,keys,rgba,shale,coverage,touched})
  }
  if(!rgba)return null
- return {width,height,rgba,shale,grass(x,z){
+ return {width,height,rgba,shale,soilDirty,shaleDirty,grass(x,z){
   const i=Math.floor((z-t.south)*sy)*width+Math.floor((x-t.west)*sx),j=i*4
   return (t.surface??'grass')==='grass'?clamp(1-(rgba[j+1]+rgba[j+2]+rgba[j+3]+shale[i])/255):rgba[j]/255
  }}
@@ -85,4 +91,22 @@ export function paintMap(t,f,mat){
  }
  return {soilMask:mask(f.rgba,T.RGBAFormat),shaleMask:mask(f.shale,T.RedFormat),
   soilBounds:{value:new T.Vector4(t.west,t.south,1/t.w,1/t.h)}}
+}
+
+// Replay creates fresh buffers. Compare against the previous texture before
+// rebinding, including when a removed stroke leaves a completely empty mask.
+export function updatePaintMap(map,field){
+ function update(tex,data,dirty){
+  const prior=tex.image.data
+  if(prior!==data){
+   tex.image.data=data
+   dirty=prior.length!==data.length
+   for(let i=0;!dirty&&i<data.length;i++)dirty=prior[i]!==data[i]
+  }
+  if(dirty)tex.needsUpdate=true
+  return dirty
+ }
+ const soil=update(map.soilMask.value,field.rgba,field.soilDirty)
+ const shale=update(map.shaleMask.value,field.shale,field.shaleDirty)
+ return soil||shale
 }
