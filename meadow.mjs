@@ -1,3 +1,4 @@
+import {paintField} from './paint.mjs'
 import {continued} from './roads.mjs'
 import * as T from './three.module.js'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
@@ -80,9 +81,9 @@ function patch(x,z,seed){
  return (1-v)*((1-u)*noise(i,j)+u*noise(i+1,j))+v*((1-u)*noise(i,j+1)+u*noise(i+1,j+1))
 }
 
-export function meadowMesh(m,editing=false){
+export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain):null){
  const t=m.terrain
- if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(t.surface??'grass')!=='grass')return null
+ if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(!field&&(t.surface??'grass')!=='grass'))return null
  const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
  const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)
@@ -106,7 +107,7 @@ export function meadowMesh(m,editing=false){
   const x=t.west+(i+random())*step,z=t.south+(j+random())*step
   const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
   const lush=Math.min(1,Math.max(0,(value-.26)*1.87))
-  if(random()>.33+.65*lush)continue
+  if(random()>=(.33+.65*lush)*(field?.grass(x,z)??1))continue
   const y=base(x,z)
   if(y==null)continue
   const start=n

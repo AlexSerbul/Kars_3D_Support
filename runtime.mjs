@@ -797,6 +797,7 @@ function draftKey({buildHierarchy,objects,rooms,terrain,underground,undergroundF
  return JSON.stringify([buildHierarchy?.floors?.map(f=>[f.id,f.y]),objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
+ terrainPaint:1,terrainHit:e=>editing?v.terrainHit(e):null,
  meadow:1,surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
  highlightFace:hit=>{if(editing)v.highlightFace(hit)},

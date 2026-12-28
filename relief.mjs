@@ -1,3 +1,4 @@
+import {soils} from './paint.mjs'
 import {bounded,download} from './transfer.mjs'
 import {roadShader} from './roads.mjs'
 import * as T from './three.module.js'
@@ -10,7 +11,7 @@ const catalog={
  roof:['pantile','slate','cedar','thatch','copper'],
  wall:['house','stone','log','dressed'],
  deck:['plank','flagstone','tile'],
- land:['grass','earth','gravel']
+ land:soils
 }
 const sets=new Map(),side=512,bytes=side*side*4
 export function deckIndex(o){
@@ -140,11 +141,13 @@ export function leaded(shader){
 export function relief(mat,kind,index,changed){
  const family=kind==='plinth'?'deck':kind==='flat'?'land':kind==='gable'||kind==='stack'?'wall':['door','timber','fascia','stepStone','stepWood','beam'].includes(kind)?'join':kind
  const mapped=['stack','door','join','roof','gable','timber','fascia','stepStone','stepWood','beam'].includes(kind)
- let set=sets.get(family)
+ const legacy=family==='land'&&!mat.paintMap&&index<3
+ const key=legacy?'classicLand':family
+ let set=sets.get(key)
  if(!set||set.retryAt<performance.now()){
   set={base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
-  sets.set(family,set)
-  load(set,catalog[family]).catch(()=>set.ready.value.fill(0)).finally(()=>{
+  sets.set(key,set)
+  load(set,legacy?soils.slice(0,3):catalog[family]).catch(()=>set.ready.value.fill(0)).finally(()=>{
    set.pending=false
    if(set.users)changed()
   })
@@ -155,7 +158,7 @@ export function relief(mat,kind,index,changed){
  })
  const wall=kind==='wall',terrain=kind==='land',paired=wall||kind==='timber'
  if(kind==='timber'||kind==='fascia')index=1
- const luminance={wall:[.49,.235,.14,.32],roof:[.16,.11,.155,.28,.185],deck:[.195,.24,.2],land:[.18,.19,.22],join:[.14,.09,.32]}
+ const luminance={wall:[.49,.235,.14,.32],roof:[.16,.11,.155,.28,.185],deck:[.195,.24,.2],land:[.175,.166,.20,.118,.092],join:[.14,.09,.32]}
  return shader=>{
   Object.assign(shader.uniforms,{selectedColor:{value:rgb(mat.userData.paint)??-1},reliefBase:set.base,reliefData:set.detail,reliefReady:set.ready,reliefLayer:{value:index}})
   if(kind==='deck'){
@@ -171,6 +174,7 @@ export function relief(mat,kind,index,changed){
    ${paired?'finishColor=normal.z>0.?karsPaint.xz:karsPaint.yw;':''}
    ${mapped?detailUV(kind):wall?'ends=normal.z>0.?karsBond.xy:karsBond.zw;reliefSide=abs(normal.z)>.99&&max(karsFinish.x,karsFinish.y)<3.5?sign(normal.z):0.;':terrain?'reliefSurface=karsSoil;':'reliefSurface=step(.99,normal.y);'}
   `)
+  if(mat.paintMap)Object.assign(shader.uniforms,mat.paintMap)
   if(mat.roadMap)Object.assign(shader.uniforms,mat.roadMap)
   const sample=`
    vec3 grainData=vec3(.5,.5,1.);
@@ -260,10 +264,12 @@ export function relief(mat,kind,index,changed){
     }`:''}
     diffuseColor.rgb=${mat.userData.previewTint?'mix(paint,vec3(.168,.854,.604),.55)':'paint'};
    }
+   ${mat.paintMap?brushShader:''}
    ${mat.roadMap?roadShader:''}
   `
   const place=wall?'if(faceStyle.x>=0.&&karsHover':'#include <roughnessmap_fragment>'
   shader.fragmentShader=`
+   ${mat.paintMap?'uniform highp sampler2D soilMask,shaleMask; uniform vec4 soilBounds;':''}
    ${mat.roadMap?'uniform highp sampler2D roadMask; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
@@ -289,3 +295,36 @@ export function relief(mat,kind,index,changed){
    `)
  }
 }
+const brushShader=`
+ vec2 groundP=vec2(loc.x,-loc.z);
+ vec2 maskUV=(groundP-soilBounds.xy)*soilBounds.zw;
+ vec4 weights=texture(soilMask,maskUV);
+ float shaleWeight=texture(shaleMask,maskUV).r;
+ vec2 tile=groundP/12.;
+ vec2 bend=sin(mat2(1.44,-.58,.58,1.44)*tile+vec2(.7,3.2));
+ vec2 alt=mat2(.437,.328,-.328,.437)*tile+.13*bend.yx;
+ tile+=mat2(.249,.100,-.100,.249)*bend;
+ vec2 gritUV=groundP/10.;
+ vec2 tx=dFdx(tile),ty=dFdy(tile),ax=dFdx(alt),ay=dFdy(alt),gx=dFdx(gritUV),gy=dFdy(gritUV);
+ if(reliefSurface>.5){
+  vec3 colorSum=vec3(0.),detailSum=vec3(0.);
+  float total=0.;
+  for(int i=0;i<5;i++){
+   float w=i==4?shaleWeight:weights[min(i,3)];
+   if(w>.001&&reliefReady[i]>.5){
+    vec3 uvw=vec3(i==2?gritUV:tile,float(i));
+    vec2 dx=i==2?gx:tx,dy=i==2?gy:ty;
+    vec3 pigment=textureGrad(reliefBase,uvw,dx,dy).rgb;
+    if(i!=2)pigment=mix(pigment,textureGrad(reliefBase,vec3(alt,float(i)),ax,ay).rgb,.36);
+    colorSum+=pigment*w;
+    detailSum+=textureGrad(reliefData,uvw,dx,dy).rgb*w;
+    total+=w;
+   }
+  }
+  if(total>0.){
+   diffuseColor.rgb=mix(diffuseColor.rgb,colorSum/total,min(total,1.));
+   grainData=mix(grainData,detailSum/total,min(total,1.));
+   coat=true;
+  }
+ }
+`

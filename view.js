@@ -1,3 +1,4 @@
+import {paintField,paintMap} from './paint.mjs'
 import {roadMap} from './roads.mjs'
 import {legacyName} from './legacy.mjs'
 import {surround as openingTrim,fittings} from './joinery.mjs'
@@ -1567,7 +1568,7 @@ export function releasePrograms(){
 }
 function retireArchitecture(mat){
  if(retired.has(mat))return
- if(sharedScene&&mat.isMeshStandardMaterial&&!mat.roadMap&&leases.size<40){
+ if(sharedScene&&mat.isMeshStandardMaterial&&!mat.roadMap&&!mat.paintMap&&leases.size<40){
   const program=renderer.properties.get(mat).currentProgram
   if(program&&!leases.has(program)){
    leases.set(program,mat);retired.add(mat)
@@ -1686,8 +1687,9 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[0,Math.sin(pitch(52))*52,Math.cos(pitch(52))*52]}
  level=a.undergroundFloors?.length?storeyGroup(0):0
  if(ground){
- if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples){
- const t=ground,faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const field=reuse.land&&reuse.grass?null:paintField(ground)
+ if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples||field){
+ const t=ground.samples?ground:{...ground,samples:new Float32Array((ground.w+1)*(ground.h+1))},faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const tri=new T.BufferGeometry(),rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
  const shades=[rock,new T.Color(0x696e77),new T.Color(0xb8b2a8)]
  let count=t.w*t.h
@@ -1725,13 +1727,14 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(soil){
   tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
   Object.assign(mesh.material.userData,{land,paint:t.surfaceColor})
+  mesh.material.paintMap=paintMap(t,field,mesh.material)
   mesh.material.roadMap=roadMap(t,mesh.material)
  }
  mesh.userData.terrain=true
  indexTerrain(mesh)
  levels[level].add(mesh);surfaces.push(mesh)
  }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'box',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
- const grass=reuse.grass??meadowMesh(a,true)
+ const grass=reuse.grass??meadowMesh(a,true,field)
  if(grass)levels[level].add(grass)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
@@ -2709,7 +2712,7 @@ function surfaceShader(mat,finish){
  const kind=detail??(finish?'wall':deck!=null?'deck':land!=null?'land':flat!=null?'flat':null)
  if(!kind)return
  const coat=relief(mat,kind,layer??deck??land??flat??0,()=>{populationVersion++;invalidate()})
- mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.userData.previewTint?'-ghost':'')+(mat.roadMap?'-roads':'')
+ mat.customProgramCacheKey=()=>'kars-relief-v1-'+kind+(mat.userData.previewTint?'-ghost':'')+(mat.roadMap?'-roads':'')+(mat.paintMap?'-paint':'')
  return shader=>{
   if(finish)finishShader(shader)
   coat(shader)
@@ -2788,6 +2791,17 @@ export function tactical(){
  const offset=new V().setFromSpherical(new T.Spherical(controls.getDistance(),next,controls.getAzimuthalAngle()))
  cam.position.copy(controls.target).add(offset)
  controls.update();invalidate()
+}
+export function terrainHit(e){
+ const mesh=surfaces.find(m=>m.userData.terrain)
+ if(!mesh){
+  const p=plane(e,0)
+  return p&&ground&&p.x>=ground.west&&p.x<=ground.west+ground.w&&p.z>=ground.south&&p.z<=ground.south+ground.h?p:null
+ }
+ const ray=new T.Raycaster()
+ ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},cam)
+ const p=ray.intersectObject(mesh,false)[0]?.point
+ return p?{x:p.x,y:p.y,z:-p.z}:null
 }
 export function plane(e,y){
  const ray=new T.Raycaster()

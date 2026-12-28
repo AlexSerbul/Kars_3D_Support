@@ -1278,3 +1278,32 @@ import {playElevations} from './rooms.mjs'
  assert.equal(freed,2)
  console.log('PASS preview material retention, detachment and separate placed material cleanup')
 }
+
+{
+ const {paintField,paintMap}=await import('./paint.mjs')
+ const {meadowMesh}=await import('./meadow.mjs')
+ const t={west:-10,south:2,w:20,h:20,meadowSeed:1337,layers:[]}
+ const m={terrain:t,objects:[],fixtures:[]}
+ const line={tool:'Paint',surface:'earth',radius:4,hardness:.5,opacity:.5,points:[{x:-5,y:12},{x:5,y:12},{x:-5,y:12}]}
+ assert.equal(paintField(t),null)
+ t.layers=[line]
+ const f=paintField(t)
+ assert.equal(f.grass(0,12),1-128/255)
+ assert.ok(f.grass(0,15)>.5&&f.grass(0,15)<1)
+ assert.equal(f.grass(0,17),1)
+ const dab={...line,points:[{x:0,y:12}],radius:20,opacity:1,hardness:1}
+ t.layers.push(dab)
+ assert.equal(meadowMesh(m),null)
+ t.layers.push({...dab,surface:'erase'})
+ assert.ok(meadowMesh(m))
+ t.surface='earth'
+ assert.equal(meadowMesh(m),null)
+ t.layers.push({...dab,surface:'grass'})
+ assert.ok(meadowMesh(m))
+ const handlers=[],mask=paintMap(t,f,{addEventListener:(name,fn)=>handlers.push(fn)})
+ let disposed=0
+ for(const tex of [mask.soilMask.value,mask.shaleMask.value])tex.addEventListener('dispose',()=>disposed++)
+ handlers.forEach(fn=>fn())
+ assert.equal(disposed,2)
+ console.log('PASS ground paint overlap, falloff, erase, meadow on both bases and texture cleanup')
+}
