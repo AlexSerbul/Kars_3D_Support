@@ -1428,7 +1428,10 @@ export function refreshDraft(map,retain=true,editing=false){
         child.material.forEach(retireArchitecture)
       }else if(child.userData.meadow||child.userData.arch||surfaces.includes(child)){
         child.geometry.dispose()
-        retireArchitecture(child.material)
+        const mat=child.material
+        if(retain&&editing&&(child.userData.terrain||child.userData.meadow)&&renderer.properties.get(mat).currentProgram){
+          pendingGround.add(mat)
+        }else retireArchitecture(mat)
       }else continue
       group.remove(child)
     }
@@ -1558,10 +1561,18 @@ export function patchProps(a,removed,added,lightsChanged){
 // Keep one already-linked architectural material per program while the
 // GM swaps modes on this scene. Compiling a clone can produce a different
 // variant for instancing, textures and the number of shadow lights.
+// Keep the program alive until Three has acquired it for the replacement.
+// Only rendered terrain and grass qualify. Retire the old masks after one frame.
+const pendingGround=new Set()
+function releaseGround(){
+ for(const mat of pendingGround)mat.dispose()
+ pendingGround.clear()
+}
 const leases=new Map(),retired=new WeakSet()
 let sharedScene=false
 export function holdPrograms(){sharedScene=true}
 export function releasePrograms(){
+ releaseGround()
  sharedScene=false;releaseShell();releasePreviews()
  for(const mat of leases.values())mat.dispose()
  leases.clear()
@@ -2090,6 +2101,7 @@ export function render(){
  if(prepareUpper&&painted&&!localSwap&&populated())primeUpper()
  if(draftWalls)selection.paint()
  renderer.render(scene,cam)
+ releaseGround()
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
  displayFrames++

@@ -1307,3 +1307,25 @@ import {playElevations} from './rooms.mjs'
  assert.equal(disposed,2)
  console.log('PASS ground paint overlap, falloff, erase, meadow on both bases and texture cleanup')
 }
+
+{
+ const {meadowMesh}=await import('./meadow.mjs')
+ const t={west:-20,south:-20,w:40,h:40,meadowSeed:123,surface:'grass',layers:[]}
+ const m={terrain:t,objects:[],fixtures:[]}
+ function vertices(map){
+  const mesh=meadowMesh(map,true)
+  const positions=mesh.geometry.attributes.position.array
+  mesh.geometry.dispose();mesh.material.dispose()
+  return positions
+ }
+ const before=vertices(m)
+ const line={tool:'Paint',surface:'shale',radius:6,opacity:1,hardness:1,points:[{x:0,y:-20},{x:0,y:20}]}
+ t.layers.push(line)
+ const after=vertices(m)
+ assert.ok(after.length>0&&after.length<before.length)
+ for(let i=0;i<after.length;i+=3)assert.ok(Math.abs(after[i])>4)
+ assert.deepEqual(vertices(JSON.parse(JSON.stringify(m))),after)
+ t.layers.push({...line,surface:'erase'})
+ assert.deepEqual(vertices(JSON.parse(JSON.stringify(m))),before)
+ console.log('PASS meadow paint exclusion, serialized reload, full erase',before.length/3,after.length/3)
+}
