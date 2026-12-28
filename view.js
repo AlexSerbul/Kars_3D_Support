@@ -1,3 +1,5 @@
+import {indexTerrain} from './terrain-index.mjs'
+export {indexTerrain}
 import {paintField,paintMap} from './paint.mjs'
 import {roadMap} from './roads.mjs'
 import {legacyName} from './legacy.mjs'
@@ -1649,32 +1651,44 @@ function assembleFixtures(a,fixtures){
    }
  }
 }
-// Build-only broad phase. Bounds include the actual profiled cliff vertices.
-// Keep the original mesh, draw count, triangle order and exact Three hits.
-export function indexTerrain(mesh){
- const g=mesh.geometry,pos=g.attributes.position
- if(pos.count<3072)return
- const blocks=[],step=192,point=new V()
- for(let start=0;start<pos.count;start+=step){
-  const end=Math.min(start+step,pos.count),box=new T.Box3()
-  for(let i=start;i<end;i++)box.expandByPoint(point.fromBufferAttribute(pos,i))
-  blocks.push({box,start,count:end-start})
+const paintCaches=new WeakMap()
+let standalonePaint=false
+function soilKey(t){
+ const {samples,base,layers,...rest}=t
+ return JSON.stringify([rest,layers?.filter(l=>l?.tool!=='Paint')])
+}
+export function patchPaint(data){
+ const mesh=surfaces.find(m=>m.userData.terrain)
+ const cache=paintCaches.get(mesh)
+ if(!cache||!mesh.parent||!data.terrain?.samples)return false
+ if(!draftWalls&&(!standalonePaint||ground.samples!==data.terrain.samples||
+    ground.base!==data.terrain.base||soilKey(ground)!==soilKey(data.terrain)))return false
+ const mat=mesh.material,t=data.terrain,field=paintField(t,cache)
+ // Switching between painted and plain soil needs a different shader.
+ if(!field||!mat.paintMap)return false
+ for(const [key,bytes] of [['soilMask',field.rgba],['shaleMask',field.shale]]){
+  const tex=mat.paintMap[key].value
+  tex.image.data=bytes
+  tex.needsUpdate=true
  }
- const local=new T.Ray(),inverse=new T.Matrix4(),cast=mesh.raycast
- mesh.raycast=function(ray,hits){
-  local.copy(ray.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert())
-  const {start,count}=g.drawRange
-  try{
-   for(const b of blocks)if(local.intersectsBox(b.box)){
-    const first=Math.max(start,b.start),end=Math.min(start+count,b.start+b.count)
-    if(first>=end)continue
-    g.setDrawRange(first,end-first)
-    cast.call(this,ray,hits)
-   }
-  }finally{g.setDrawRange(start,count)}
+ if(t.meadowSeed!=null){
+  const group=mesh.parent,old=group.children.find(m=>m.userData.meadow)
+  const next=meadowMesh(data,!!draftWalls,field)
+  if(old){
+   group.remove(old);old.geometry.dispose()
+   if(renderer.properties.get(old.material).currentProgram)pendingGround.add(old.material)
+   else old.material.dispose()
+  }
+  if(next){applyReveal(next);group.add(next)}
  }
+ ground=t
+ playMap={...playMap,terrain:t}
+ landKey=JSON.stringify(t)
+ invalidate()
+ return true
 }
 export function build(a,qa,retainCamera=false,reuse={}){
+ standalonePaint=reuse.paintable===true
  playMap=a;prepareUpper=!draftWalls&&!reuse.shell
  pinned=new Map()
  if(draftWalls&&a.buildHierarchy?.pins?.length){
@@ -1698,7 +1712,8 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(a.camera){home=[a.camera.x,a.camera.y,-a.camera.z];focus=[0,Math.sin(pitch(52))*52,Math.cos(pitch(52))*52]}
  level=a.undergroundFloors?.length?storeyGroup(0):0
  if(ground){
- const field=reuse.land&&reuse.grass?null:paintField(ground)
+ const cache=(draftWalls||standalonePaint)?(paintCaches.get(reuse.land)??{}):undefined
+ const field=reuse.land&&reuse.grass?null:paintField(ground,cache)
  if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples||field){
  const t=ground.samples?ground:{...ground,samples:new Float32Array((ground.w+1)*(ground.h+1))},faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const tri=new T.BufferGeometry(),rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
@@ -1738,6 +1753,7 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(soil){
   tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
   Object.assign(mesh.material.userData,{land,paint:t.surfaceColor})
+  if(cache)paintCaches.set(mesh,cache)
   mesh.material.paintMap=paintMap(t,field,mesh.material)
   mesh.material.roadMap=roadMap(t,mesh.material)
  }

@@ -4,21 +4,28 @@ export const soils=['grass','earth','gravel','heath','shale']
 const clamp=x=>Math.max(0,Math.min(1,x))
 // One coverage sample per stroke, even where the pointer pauses or doubles back.
 // The remaining weight belongs to the original (possibly tinted) soil.
-export function paintField(t){
+export function paintField(t,cache){
  if(!Array.isArray(t.layers)||![t.w,t.h,t.west,t.south].every(Number.isFinite)||t.w<1||t.h<1)return null
  const density=Math.min(6,1536/Math.max(t.w,t.h))
  const width=Math.ceil(t.w*density),height=Math.ceil(t.h*density),size=width*height
  const sx=width/t.w,sy=height/t.h
  let rgba,shale,coverage,touched
- for(const l of t.layers){
-  if(l?.tool!=='Paint')continue
+ const strokes=t.layers.filter(l=>l?.tool==='Paint')
+ const keys=cache&&strokes.map(l=>JSON.stringify(l))
+ const bounds=cache&&JSON.stringify([t.w,t.h,t.west,t.south,t.surface])
+ // A retained mesh owns this cache. Never trust object identity across in-place
+ // edits. Undo, reorder, or a changed prefix must replay from clean soil.
+ const append=cache&&cache.bounds===bounds&&cache.keys.every((key,i)=>keys[i]===key)
+ if(append)({rgba,shale,coverage,touched}=cache)
+ for(let index=append?cache.keys.length:0;index<strokes.length;index++){
+  const l=strokes[index]
   const k=soils.indexOf(l.surface),r=l.radius,pts=l.points,alpha=l.opacity??1,hard=l.hardness??.5
   if(k<0&&(l.surface!=='erase'||!rgba))continue
   if(![alpha,hard,r].every(Number.isFinite)||r<=0||r>100||alpha<=0||!Array.isArray(pts)||!pts.length||
     pts.some(p=>!Number.isFinite(p?.x)||!Number.isFinite(p?.y)))continue
   if(!rgba){
    rgba=new Uint8Array(size*4);shale=new Uint8Array(size)
-   coverage=new Uint8Array(size);touched=new Uint32Array(size)
+   coverage=new Uint8Array(size);touched=new Uint32Array(Math.min(size,16384))
   }
   let count=0
   const feather=Math.max(.00001,r*(1-clamp(hard)))
@@ -37,7 +44,13 @@ export function paintField(t){
      const d=clamp((r-Math.sqrt((u-s*dx)**2+(v-s*dy)**2))/feather)
      const w=Math.round(255*clamp(alpha)*d*d*(3-2*d)),i=row*width+col
      if(w>coverage[i]){
-      if(!coverage[i])touched[count++]=i
+      if(!coverage[i]){
+       if(count===touched.length){
+        const larger=new Uint32Array(Math.min(size,count*2))
+        larger.set(touched);touched=larger
+       }
+       touched[count++]=i
+      }
       coverage[i]=w
      }
     }
@@ -49,6 +62,11 @@ export function paintField(t){
    shale[i]=Math.round(shale[i]*keep)+(k===4?w:0)
    coverage[i]=0
   }
+ }
+ if(cache){
+  // Large imported strokes should not reserve a full canvas of indices forever.
+  if(touched?.length>131072)touched=new Uint32Array(16384)
+  Object.assign(cache,{bounds,keys,rgba,shale,coverage,touched})
  }
  if(!rgba)return null
  return {width,height,rgba,shale,grass(x,z){

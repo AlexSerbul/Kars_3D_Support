@@ -1329,3 +1329,43 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(vertices(JSON.parse(JSON.stringify(m))),before)
  console.log('PASS meadow paint exclusion, serialized reload, full erase',before.length/3,after.length/3)
 }
+
+{
+ const {paintField,soils}=await import('./paint.mjs')
+ const t={west:-40,south:-40,w:80,h:80,layers:[]},cache={}
+ function verify(){
+  const actual=paintField(t,cache),expected=paintField(t)
+  assert.deepEqual(actual?.rgba,expected?.rgba)
+  assert.deepEqual(actual?.shale,expected?.shale)
+  return actual?.rgba
+ }
+ let first
+ for(let i=0;i<24;i++){
+  t.layers.push({tool:'Paint',surface:[...soils,'erase'][i%6],radius:i===0?80:6,opacity:.63,points:[{x:-30+i,y:15},{x:27,y:i-12}]})
+  const next=verify()
+  first??=next
+  assert.equal(first,next)
+ }
+ t.layers.pop();verify()
+ t.layers.reverse();verify()
+ t.layers[2].points[0].x=2;verify()
+ t.west++;verify()
+ t.layers=[];verify()
+ console.log('PASS incremental paint, wide strokes, undo, reorder, changed prefix, shift and clear')
+}
+{
+ const T=await import('./three.module.js'),{indexTerrain}=await import('./terrain-index.mjs')
+ const g=new T.PlaneGeometry(70,40,70,40).rotateX(-Math.PI/2).toNonIndexed()
+ const pos=g.attributes.position
+ for(let i=0;i<pos.count;i++)pos.setY(i,Math.sin(pos.getX(i))*Math.cos(pos.getZ(i)))
+ const mesh=new T.Mesh(g),indexed=new T.Mesh(g)
+ indexTerrain(indexed)
+ for(let i=0;i<120;i++){
+  g.setDrawRange(i%2?600:0,i%2?10944:Infinity)
+  const ray=new T.Raycaster(new T.Vector3(i*17%80-40,12,i*13%48-24),new T.Vector3(.17,-1,.12).normalize())
+  const hits=m=>ray.intersectObject(m,false).map(h=>[h.faceIndex,h.distance])
+  assert.deepEqual(hits(indexed),hits(mesh))
+  assert.equal(g.drawRange.start,i%2?600:0)
+ }
+ console.log('PASS 120 indexed vs native raised terrain rays including partial draw ranges')
+}

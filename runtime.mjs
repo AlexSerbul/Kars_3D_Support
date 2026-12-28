@@ -829,7 +829,9 @@ const authoring={
   const issues=recipe.validate(data)
   if(issues.length)throw Error(issues.join(', '))
   v.resetDraftProps()
-  const key=draftKey(data)
+  const terrain=data.terrain,layers=terrain?.layers
+  const paint=Array.isArray(layers)?JSON.stringify(layers.filter(l=>l?.tool==='Paint')):''
+  const key=draftKey(paint?{...data,terrain:{...terrain,layers:layers.filter(l=>l?.tool!=='Paint')}}:data)
   const walls=data.objects.filter(o=>o.kind==='Wall')
   const signatures=walls.map(o=>JSON.stringify(o))
   const fixtures=new Map(data.fixtures.map(f=>[f.id,JSON.stringify(f)]))
@@ -841,7 +843,10 @@ const authoring={
    const added=data.fixtures.filter(f=>priorDraft.fixtures.get(f.id)!==fixtures.get(f.id))
    const removed=[]
    for(const [id,record] of priorDraft.fixtures)if(fixtures.get(id)!==record)removed.push(JSON.parse(record))
-   if(!added.length&&!removed.length&&pinKey===priorDraft.pinKey)fast=v.patchWalls(data,changed)
+   if(paint!==priorDraft.paint){
+    if(!changed.length&&!added.length&&!removed.length&&pinKey===priorDraft.pinKey&&doors===priorDraft.doors)
+     fast=v.patchPaint(data)
+   }else if(!added.length&&!removed.length&&pinKey===priorDraft.pinKey)fast=v.patchWalls(data,changed)
    else if(!changed.length&&doors===priorDraft.doors){
     const touched=[...removed,...added],ids=new Set(touched.map(f=>f.id))
     const unchanged=key=>JSON.stringify(JSON.parse(key).filter(([id])=>!ids.has(id)))
@@ -852,7 +857,7 @@ const authoring={
     }
    }
   }
-  priorDraft={key,signatures,fixtures,unique:fixtures.size===data.fixtures.length,pinKey,doors}
+  priorDraft={key,paint,signatures,fixtures,unique:fixtures.size===data.fixtures.length,pinKey,doors}
   map=data
   if(fast&&!lightsChanged)return
   if(!fast)v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
