@@ -158,7 +158,7 @@ export function relief(mat,kind,index,changed){
  })
  const wall=kind==='wall',terrain=kind==='land',paired=wall||kind==='timber'
  if(kind==='timber'||kind==='fascia')index=1
- const luminance={wall:[.49,.235,.14,.32],roof:[.16,.11,.155,.28,.185],deck:[.195,.24,.2],land:[.175,.166,.20,.118,.092],join:[.14,.09,.32]}
+ const luminance={wall:[.49,.235,.14,.32],roof:[.16,.11,.155,.28,.185],deck:[.195,.24,.2],land:[.180,.162,.20,.120,.106],join:[.14,.09,.32]}
  return shader=>{
   Object.assign(shader.uniforms,{selectedColor:{value:rgb(mat.userData.paint)??-1},reliefBase:set.base,reliefData:set.detail,reliefReady:set.ready,reliefLayer:{value:index}})
   if(kind==='deck'){
