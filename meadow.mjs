@@ -81,71 +81,14 @@ function patch(x,z,seed){
  return (1-v)*((1-u)*noise(i,j)+u*noise(i+1,j))+v*((1-u)*noise(i,j+1)+u*noise(i+1,j+1))
 }
 
-export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain):null){
+export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain):null,cache){
  const t=m.terrain
  if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(!field&&(t.surface??'grass')!=='grass'))return null
- const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
- const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
- const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)
- const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
- const colors=[0x929337,0x799741,0x698338,0xa19841,0x60823a].map(c=>new T.Color(c))
- const fresh=new T.Color(0xa9bf59),tip=new T.Color(0xc8bf63),bud=new T.Color(0xf5da91),mint=new T.Color(0x92af52)
- const patches=editing?[]:null
- let n=0
- function vertex(x,y,z,c,k){
-  pos[n]=x;rgb[n++]=Math.min(255,c.r*k)
-  pos[n]=y;rgb[n++]=Math.min(255,c.g*k)
-  pos[n]=-z;rgb[n++]=Math.min(255,c.b*k)
- }
- let state=0
- function random(){
-  state=(Math.imul(1664525,state)+1013904223)>>>0
-  return state/4294967296
- }
- for(let j=0;j<t.h/step;j++)for(let i=0;i<t.w/step;i++){
-  state=seed^Math.imul(i+1,1597334677)^Math.imul(j+1,3812015801)
-  const x=t.west+(i+random())*step,z=t.south+(j+random())*step
-  const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
-  const lush=Math.min(1,Math.max(0,(value-.26)*1.87))
-  if(random()>=(.33+.65*lush)*(field?.grass(x,z)??1))continue
-  const y=base(x,z)
-  if(y==null)continue
-  const start=n
-  const tone=colors[Math.floor(random()*colors.length)]
-  const h=(.23+.75*lush*lush)*(.75+.52*random())
-  const angle=random()*6.283
-  const sun=.86+random()*.28
-  const blades=4+Math.floor(random()*4)
-  for(let b=0;b<blades;b++){
-   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*.21
-   const X=x+dx*spread,Z=z+dz*spread
-   const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random())
-   const width=.036+rise*.032
-   const Y=terrainHeight(t,{x:X,z:Z},faces)-.04
-   const k=sun*(.84+.36*random())
-   const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
-   vertex(X-dz*width,Y,Z+dx*width,tone,k*108)
-   vertex(X+dz*width,Y,Z-dx*width,tone,k*108)
-   vertex(bx,Y+rise,bz,random()<.28?(lush>.64?fresh:tip):tone,k*343)
-  }
-  if(random()<.075){
-   // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
-   for(let k=0;k<4;k++){
-    const dx=Math.cos(angle+k*1.57),dz=Math.sin(angle+k*1.57)
-    vertex(x-dz*.09,y-.04,z+dx*.09,mint,150)
-    vertex(x+dz*.09,y-.04,z-dx*.09,mint,150)
-    vertex(x+dx*.4,y+.25,z+dz*.4,mint,370)
-   }
-   const Y=y+.35+.35*lush
-   vertex(x-.025,y-.01,z,tone,130);vertex(x+.025,y-.01,z,tone,130);vertex(x+.08,Y,z,tone,320)
-   vertex(x-.01,Y,z,bud,265);vertex(x+.12,Y+.08,z-.06,bud,360);vertex(x+.14,Y,z+.11,bud,300)
-  }
-  if(patches)patches.push({x,z,start,end:n})
- }
+ const {pos,rgb,n,patches}=cache&&editing?paintedBlades(m,field,cache):blades(m,editing,field,false)
  if(!n)return null
  const g=new T.BufferGeometry()
- g.setAttribute('position',new T.BufferAttribute(pos.slice(0,n),3))
- g.setAttribute('color',new T.BufferAttribute(rgb.slice(0,n),3,true))
+ g.setAttribute('position',new T.BufferAttribute(pos.length===n?pos:pos.slice(0,n),3))
+ g.setAttribute('color',new T.BufferAttribute(rgb.length===n?rgb:rgb.slice(0,n),3,true))
  const normals=new Int8Array(n)
  for(let i=1;i<n;i+=3)normals[i]=127
  g.setAttribute('normal',new T.BufferAttribute(normals,3,true))
@@ -191,4 +134,95 @@ export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain)
  mesh.name='Meadow grass';mesh.receiveShadow=true
  mesh.raycast=()=>{}
  return mesh
+}
+
+function blades(m,editing,field,complete){
+ const t=m.terrain
+ const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
+ const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)
+ const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
+ const colors=[0x929337,0x799741,0x698338,0xa19841,0x60823a].map(c=>new T.Color(c))
+ const fresh=new T.Color(0xa9bf59),tip=new T.Color(0xc8bf63),bud=new T.Color(0xf5da91),mint=new T.Color(0x92af52)
+ const patches=complete||editing?[]:null
+ let n=0
+ function vertex(x,y,z,c,k){
+  pos[n]=x;rgb[n++]=Math.min(255,c.r*k)
+  pos[n]=y;rgb[n++]=Math.min(255,c.g*k)
+  pos[n]=-z;rgb[n++]=Math.min(255,c.b*k)
+ }
+ let state=0
+ function random(){
+  state=(Math.imul(1664525,state)+1013904223)>>>0
+  return state/4294967296
+ }
+ for(let j=0;j<t.h/step;j++)for(let i=0;i<t.w/step;i++){
+  state=seed^Math.imul(i+1,1597334677)^Math.imul(j+1,3812015801)
+  const x=t.west+(i+random())*step,z=t.south+(j+random())*step
+  const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
+  const lush=Math.min(1,Math.max(0,(value-.26)*1.87))
+  const roll=random(),density=.33+.65*lush
+  if(roll>=density*(complete?1:(field?.grass(x,z)??1)))continue
+  const y=base(x,z)
+  if(y==null)continue
+  const start=n
+  const tone=colors[Math.floor(random()*colors.length)]
+  const h=(.23+.75*lush*lush)*(.75+.52*random())
+  const angle=random()*6.283
+  const sun=.86+random()*.28
+  const blades=4+Math.floor(random()*4)
+  for(let b=0;b<blades;b++){
+   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*.21
+   const X=x+dx*spread,Z=z+dz*spread
+   const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random())
+   const width=.036+rise*.032
+   const Y=terrainHeight(t,{x:X,z:Z},faces)-.04
+   const k=sun*(.84+.36*random())
+   const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
+   vertex(X-dz*width,Y,Z+dx*width,tone,k*108)
+   vertex(X+dz*width,Y,Z-dx*width,tone,k*108)
+   vertex(bx,Y+rise,bz,random()<.28?(lush>.64?fresh:tip):tone,k*343)
+  }
+  if(random()<.075){
+   // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
+   for(let k=0;k<4;k++){
+    const dx=Math.cos(angle+k*1.57),dz=Math.sin(angle+k*1.57)
+    vertex(x-dz*.09,y-.04,z+dx*.09,mint,150)
+    vertex(x+dz*.09,y-.04,z-dx*.09,mint,150)
+    vertex(x+dx*.4,y+.25,z+dz*.4,mint,370)
+   }
+   const Y=y+.35+.35*lush
+   vertex(x-.025,y-.01,z,tone,130);vertex(x+.025,y-.01,z,tone,130);vertex(x+.08,Y,z,tone,320)
+   vertex(x-.01,Y,z,bud,265);vertex(x+.12,Y+.08,z-.06,bud,360);vertex(x+.14,Y,z+.11,bud,300)
+  }
+  if(patches)patches.push({x,z,start,end:n,roll,density})
+ }
+ return {pos,rgb,n,patches}
+}
+
+// Only the editing mesh owns this cache. The seed resets per cell, so
+// removing a whole tuft cannot affect the random sequence of another.
+// Keep ordered, compact buffers for the same bounds and shadow behavior.
+function paintedBlades(m,field,cache){
+ const key=JSON.stringify([m.objects,m.rooms])
+ if(cache.layout!==key){
+  const all=blades(m,true,null,true)
+  cache.layout=key
+  cache.all={pos:all.pos.slice(0,all.n),rgb:all.rgb.slice(0,all.n),patches:all.patches}
+ }
+ const all=cache.all,patches=[]
+ let n=0
+ for(const p of all.patches){
+  if(p.roll>=p.density*(field?.grass(p.x,p.z)??1))continue
+  const start=n
+  n+=p.end-p.start
+  patches.push({x:p.x,z:p.z,start,end:n,offset:p.start})
+ }
+ const pos=new Float32Array(n),rgb=new Uint8Array(n)
+ for(const p of patches){
+  const end=p.offset+p.end-p.start
+  pos.set(all.pos.subarray(p.offset,end),p.start)
+  rgb.set(all.rgb.subarray(p.offset,end),p.start)
+ }
+ return {pos,rgb,patches,n}
 }

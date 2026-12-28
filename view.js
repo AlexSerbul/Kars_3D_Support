@@ -1660,7 +1660,7 @@ function soilKey(t){
 export function patchPaint(data){
  const mesh=surfaces.find(m=>m.userData.terrain)
  const cache=paintCaches.get(mesh)
- if(!cache||!mesh.parent||!data.terrain?.samples)return false
+ if(!cache||!mesh.parent||!data.terrain)return false
  if(!draftWalls&&(!standalonePaint||ground.samples!==data.terrain.samples||
     ground.base!==data.terrain.base||soilKey(ground)!==soilKey(data.terrain)))return false
  const mat=mesh.material,t=data.terrain,field=paintField(t,cache)
@@ -1669,7 +1669,7 @@ export function patchPaint(data){
  const changed=updatePaintMap(mat.paintMap,field)
  if(changed&&t.meadowSeed!=null){
   const group=mesh.parent,old=group.children.find(m=>m.userData.meadow)
-  const next=meadowMesh(data,!!draftWalls,field)
+  const next=meadowMesh(data,true,field,cache.meadow??={})
   if(old){
    group.remove(old);old.geometry.dispose()
    if(renderer.properties.get(old.material).currentProgram)pendingGround.add(old.material)

@@ -1396,3 +1396,17 @@ import {playElevations} from './rooms.mjs'
  t.layers.push(dab('erase',4));check([1,0])
  console.log('PASS unchanged mask upload suppression, cross-material attenuation, erase and undo')
 }
+
+{
+ const {meadowMesh}=await import('./meadow.mjs'),{paintField}=await import('./paint.mjs')
+ const t={west:-16,south:-16,w:32,h:32,meadowSeed:734,layers:[]}
+ const m={terrain:t,objects:[],fixtures:[]},cache={}
+ for(const surface of ['grass','earth','shale','erase','heath','grass']){
+  if(surface==='heath')m.objects.push({points:[{x:-10,y:0},{x:10,y:0}]})
+  t.layers.push({tool:'Paint',surface,points:[{x:0,y:-12},{x:3,y:13}],radius:7,opacity:.8,hardness:.75})
+  const field=paintField(t),a=meadowMesh(m,true,field),b=meadowMesh(m,true,field,cache)
+  for(const k of ['position','normal','color'])assert.deepEqual(a.geometry.attributes[k].array,b.geometry.attributes[k].array)
+  for(const mesh of [a,b]){mesh.geometry.dispose();mesh.material.dispose()}
+ }
+ console.log('PASS seeded grass cache on flat terrain, changed exclusion and repeated paint')
+}
