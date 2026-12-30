@@ -1,6 +1,6 @@
 import * as T from './three.module.js'
 import {floorChanges,undergroundAt} from './rooms.mjs'
-import {terrainHeight} from './terrain.mjs'
+import {profileHeight,terrainHeight} from './terrain.mjs'
 
 // World-space exposure belongs to the physical scene, independent of
 // cutaways, explored areas and which player currently has sight.
@@ -29,6 +29,57 @@ function relief(map){
  const t=map.terrain
  return t?.samples&&(t.faces?.length||t.samples.some(h=>h!==0))?t:null
 }
+// Flood whole unobstructed runs at once. A seed is inserted only
+// when its complete horizontal run has been marked.
+function exterior(block,nx,queue){
+ let end=0
+ function run(k){
+  const row=k-k%nx
+  let start=k
+  while(start>row&&!block[start-1])start--
+  while(k<row+nx&&!block[k])k++
+  block.fill(2,start,k)
+  queue[end++]=start
+  return k
+ }
+ function next(k,stop){
+  while(k<stop)k=block[k]?k+1:run(k)
+ }
+ run(0)
+ for(let i=0;i<end;i++){
+  const start=queue[i],limit=start-start%nx+nx
+  let stop=start
+  while(stop<limit&&block[stop]===2)stop++
+  if(start>=nx)next(start-nx,stop-nx)
+  if(start+nx<block.length)next(start+nx,stop+nx)
+ }
+}
+function groundHeights(t,ground,x0,z0,dx,dz,nx,nz){
+ const faces=new Map(),profiles=new Uint8Array(t.w*t.h)
+ for(const f of t.faces??[]){
+  faces.set(f.cell,f)
+  if(f.mode!=='Cliff'||!(f.profile>0))continue
+  const [i,j]=f.cell.split(',').map(Number)
+  if(i>=0&&i<t.w&&j>=0&&j<t.h)profiles[i+j*t.w]=1
+ }
+ const half=T.DataUtils.toHalfFloat
+ for(let row=0;row<nz;row++){
+  const z=z0+dz*(row+.5),v=z-t.south
+  if(z<t.south||z>t.south+t.h)continue
+  const j=Math.min(t.h-1,Math.floor(v))
+  for(let col=0;col<nx;col++){
+   const x=x0+dx*(col+.5),u=x-t.west
+   if(x<t.west||x>t.west+t.w)continue
+   const i=Math.min(t.w-1,Math.floor(u))
+   const height=profiles[i+j*t.w]?terrainHeight(t,{x,z},faces):profileHeight(t,i,j,u-i,v-j,0)
+   ground[col+row*nx]=half(height)
+  }
+ }
+}
+function different(a,b){
+ for(let i=0;i<a.length;i++)if(a[i]!==b[i])return true
+ return false
+}
 // Trace air from the perimeter at each storey. A roof or deck alone
 // cannot close an arcade. Intact wall paths include door/window spans,
 // so toggling a door never floods the entire room with weather.
@@ -39,7 +90,9 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
  function include(x,z){
   x0=Math.min(x0,x);z0=Math.min(z0,z);x1=Math.max(x1,x);z1=Math.max(z1,z)
  }
- for(const [points] of [...spans,...walls])for(const p of points)include(p.x,p.y)
+ for(const [points] of spans)for(const p of points)include(p.x,p.y)
+ const left=x0,bottom=z0,right=x1,top=z1
+ for(const [points] of walls)for(const p of points)include(p.x,p.y)
  if(t){include(t.west,t.south);include(t.west+t.w,t.south+t.h)}
  if(!Number.isFinite(x0))return null
  x0=Math.floor(x0)-4;z0=Math.floor(z0)-4
@@ -52,12 +105,14 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
  const cap=Math.min(1024,Math.floor(Math.sqrt(4194304/(steps.length+1))))
  const nx=Math.min(cap,w*3),nz=Math.min(cap,h*3),dx=w/nx,dz=h/nz,size=nx*nz
  const half=T.DataUtils.toHalfFloat,ground=new Uint16Array(size)
- const faces=t?.faces?.length?new Map(t.faces.map(f=>[f.cell,f])):undefined
- if(t)for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
-  ground[i+j*nx]=half(terrainHeight(t,{x:x0+dx*(i+.5),z:z0+dz*(j+.5)},faces)??0)
- }
+ if(t)groundHeights(t,ground,x0,z0,dx,dz,nx,nz)
+ if(steps.length<2)return t?{data:ground,nx,nz,x0,z0,w,h,heights:[],depth:1}:null
+ // No covered pixel exists outside the lid and room bounds. Preserve
+ // a full 3 ft feather and one pixel of conservative rasterization.
+ const xMin=Math.max(0,Math.floor((left-3-x0)/dx)-1),xMax=Math.min(nx,Math.ceil((right+3-x0)/dx)+1)
+ const zMin=Math.max(0,Math.floor((bottom-3-z0)/dz)-1),zMax=Math.min(nz,Math.ceil((top+3-z0)/dz)+1)
  const block=new Uint8Array(size),cover=new Uint8Array(size),queue=new Int32Array(size)
- const dist=new Float32Array(size),diag=Math.hypot(dx,dz)
+ const dist=new Float32Array(size).fill(3),diag=Math.hypot(dx,dz),clear=half(1)
  function fill(points,value){
   let lo=nz,hi=0
   for(const p of points){const j=(p.y-z0)/dz;lo=Math.min(lo,Math.floor(j));hi=Math.max(hi,Math.ceil(j))}
@@ -77,8 +132,6 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
   const n=Math.max(1,Math.ceil(Math.max(Math.abs(u),Math.abs(v))*2))
   for(let i=0;i<=n;i++)block[Math.floor(x+u*i/n)+nx*Math.floor(z+v*i/n)]=1
  }
- let tail
- function visit(k){if(block[k]===0){block[k]=2;queue[tail++]=k}}
  const layers=[ground],heights=[]
  for(let level=0;level<steps.length-1;level++){
   const y=steps[level]
@@ -90,33 +143,26 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
    for(let i=1;i<points.length;i++)trace(points[i-1],points[i])
    if(closed)trace(points.at(-1),points[0])
   }
-  tail=0;visit(0)
-  for(let head=0;head<tail;head++){
-   const k=queue[head]
-   if(k%nx)visit(k-1)
-   if(k%nx<nx-1)visit(k+1)
-   if(k>=nx)visit(k-nx)
-   if(k+nx<size)visit(k+nx)
-  }
+  exterior(block,nx,queue)
   // Freestanding posts are not indoors. Only inaccessible air counts.
   // Fade outward by a wall thickness so interpolated samples stay dry.
-  const slice=new Uint16Array(size)
+  const slice=new Uint16Array(size).fill(clear)
   let enclosed=false
-  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+  for(let j=zMin;j<zMax;j++)for(let i=xMin;i<xMax;i++){
    const k=i+j*nx
    if(cover[k]===2||cover[k]===1&&block[k]===0){dist[k]=0;enclosed=true;continue}
    dist[k]=Math.min(3,i?dist[k-1]+dx:3,j?dist[k-nx]+dz:3,
     j&&i?dist[k-nx-1]+diag:3,j&&i+1<nx?dist[k-nx+1]+diag:3)
   }
   if(!enclosed&&!heights.length)continue
-  for(let j=nz-1;j>=0;j--)for(let i=nx-1;i>=0;i--){
+  for(let j=zMax-1;j>=zMin;j--)for(let i=xMax-1;i>=xMin;i--){
    const k=i+j*nx
-   if(!dist[k])continue
+   if(!dist[k]){slice[k]=0;continue}
    dist[k]=Math.min(dist[k],i+1<nx?dist[k+1]+dx:3,j+1<nz?dist[k+nx]+dz:3,
     j+1<nz&&i?dist[k+nx-1]+diag:3,j+1<nz&&i+1<nx?dist[k+nx+1]+diag:3)
-   slice[k]=half(Math.max(0,Math.min(1,(dist[k]-.5)/1.8)))
+   if(dist[k]<2.3)slice[k]=half(Math.max(0,(dist[k]-.5)/1.8))
   }
-  if(heights.length&&slice.every((v,k)=>v===layers.at(-1)[k]))continue
+  if(heights.length&&!different(slice,layers.at(-1)))continue
   heights.push(y);layers.push(slice)
  }
  if(!heights.length&&!t)return null
