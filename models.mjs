@@ -10,9 +10,59 @@ const local=key=>typeof key==='string'&&/^(?:modules|worlds|assets)\/(?:[\p{L}\p
 const file=key=>resolveAsset(key)??(local(key)&&/\.glb$/i.test(key)?key:null)
 const maps=new Map()
 import {bounded,download} from './transfer.mjs'
+// Preloading never populates the live model cache until a renderer
+// claims the asset. Limit speculative retention across scene changes.
+const staged=new Map()
+let stagedBytes=0
+function claim(url){
+ const entry=staged.get(url)
+ if(!entry)return
+ stagedBytes-=entry.weight
+ staged.delete(url)
+ return entry
+}
+export async function stageAsset(url){
+ if(staged.has(url))return staged.get(url).promise
+ if(cache.has(url)||maps.has(url))return
+ const entry={size:0,weight:0}
+ const model=/[.]glb$/i.test(url)
+ staged.set(url,entry)
+ entry.promise=bounded((signal,touch)=>model?load(url,entry,signal,touch):readTexture(url,signal,touch)).catch(()=>null)
+ const asset=await entry.promise
+ if(staged.get(url)!==entry)return
+ if(!asset){claim(url);return}
+ entry.weight=model?entry.size:asset.image.width*asset.image.height*4
+ stagedBytes+=entry.weight
+ for(const [path,item] of staged){
+  if(stagedBytes<=96*1024*1024&&staged.size<=96)break
+  if(item.weight)claim(path)
+ }
+}
+export function sceneDownloads(entries,figures){
+ const paths=new Set()
+ function add(url){
+  if(url&&/[.]glb$/i.test(url)&&!cache.has(url))paths.add(url)
+ }
+ for(const entry of entries)add(modelURL(entry))
+ for(const model of figures){
+  const url=file(miniaturePath(model?.asset))
+  add(url)
+  if(!url||url===defaultMini)continue
+  const path=model?.texture
+  if(local(path)&&/[.](png|jpe?g|webp)$/i.test(path)&&!maps.has(path))paths.add(path)
+ }
+ return paths
+}
 function override(path){
  if(!local(path)||!/[.](png|jpe?g|webp)$/i.test(path))return null
- if(!maps.has(path))maps.set(path,bounded(async (signal,touch)=>{
+ if(!maps.has(path)){
+  const prior=claim(path)
+  const read=()=>bounded((signal,touch)=>readTexture(path,signal,touch))
+  maps.set(path,(prior?prior.promise.then(data=>data??read()):read()).catch(()=>{maps.delete(path);return null}))
+ }
+ return maps.get(path)
+}
+async function readTexture(path,signal,touch){
   const image=await download(path,signal,touch,16777216)
   if(image.size>16777216||!/^image\/(png|jpeg|webp)$/i.test(image.type))throw Error('Unsupported texture')
   const data=await createImageBitmap(image,{colorSpaceConversion:'none',premultiplyAlpha:'none'})
@@ -21,8 +71,6 @@ function override(path){
   const tex=new T.Texture(data)
   tex.flipY=false;tex.colorSpace=T.SRGBColorSpace;tex.needsUpdate=true
   return tex
- }).catch(()=>{maps.delete(path);return null}))
- return maps.get(path)
 }
 export function assetStats(){
  const list=Array.from(cache.values())
@@ -66,9 +114,10 @@ async function load(url,entry,signal,touch){
 }
 function get(url){
  if(!cache.has(url)||cache.get(url).retryAt<performance.now()){
-  const entry={size:0}
+  const prior=claim(url),entry=prior??{size:0}
   cache.set(url,entry)
-  entry.promise=bounded((signal,touch)=>load(url,entry,signal,touch)).catch(error=>{
+  const read=()=>bounded((signal,touch)=>load(url,entry,signal,touch))
+  entry.promise=(prior?prior.promise.then(asset=>asset??read()):read()).catch(error=>{
    entry.failed=true;entry.retryAt=performance.now()+5000
    console.warn('Kars model unavailable',url,error)
    return null

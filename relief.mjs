@@ -156,6 +156,36 @@ export function leaded(shader){
   roughnessFactor=mix(.24,.68,lead);
  `)
 }
+function textures(family,winter=false,frost=false,legacy=false){
+ const key=frost?'krezk:frost':(winter?'krezk:':'')+(legacy?'classicLand':family)
+ let set=sets.get(key)
+ if(!set||set.retryAt<performance.now()){
+  set={snow:{value:false},tintBase:{value:frost?.11:.16},base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
+  sets.set(key,set)
+  set.promise=load(set,frost?['frost']:legacy?soils.slice(0,3):catalog[family],winter).catch(()=>set.ready.value.fill(0)).finally(()=>{
+   set.pending=false
+   if(set.users)set.changed?.()
+   set.changed=null
+  })
+ }
+ return set
+}
+// Use the same bounded texture families as Play. No materials, camera,
+// WebGL renderer or visible-scene population counters are created here.
+export function prepareSurfaces(map){
+ const jobs=new Set(),pack=globalThis.game?.modules?.has('kars-strahd-environments')
+ const add=(...args)=>jobs.add(textures(...args).promise)
+ const t=map.terrain
+ if(t&&landIndex(t)>=0)add('land',pack&&t.biome==='krezk',false,landIndex(t)<3&&!t.layers?.some(l=>l?.tool==='Paint'))
+ if(map.doors.length)add('join')
+ for(const o of map.objects){
+  if(o.kind==='Wall'||o.kind==='Gable')add('wall')
+  if(o.kind==='Wall'||o.kind==='Stairs'||o.roof)add('join')
+  if((o.kind==='Floor'||o.kind==='Foundation')&&deckIndex(o)>=0)add('deck')
+  if(o.roof)add('roof',false,pack&&o.roof.surface==='frost')
+ }
+ return Promise.allSettled(jobs)
+}
 export function relief(mat,kind,index,changed){
  const family=kind==='plinth'?'deck':kind==='flat'?'land':kind==='gable'||kind==='stack'?'wall':['door','timber','fascia','stepStone','stepWood','beam'].includes(kind)?'join':kind
  const mapped=['stack','door','join','roof','gable','timber','fascia','stepStone','stepWood','beam'].includes(kind)
@@ -163,16 +193,8 @@ export function relief(mat,kind,index,changed){
  const winter=family==='land'&&mat.userData.biome==='krezk'&&globalThis.game?.modules?.has('kars-strahd-environments')
  const frost=kind==='roof'&&mat.userData.frost&&globalThis.game?.modules?.has('kars-strahd-environments')
  if(frost)index=0
- const key=frost?'krezk:frost':(winter?'krezk:':'')+(legacy?'classicLand':family)
- let set=sets.get(key)
- if(!set||set.retryAt<performance.now()){
-  set={snow:{value:false},tintBase:{value:frost?.11:.16},base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
-  sets.set(key,set)
-  load(set,frost?['frost']:legacy?soils.slice(0,3):catalog[family],winter).catch(()=>set.ready.value.fill(0)).finally(()=>{
-   set.pending=false
-   if(set.users)changed()
-  })
- }
+ const set=textures(family,winter,frost,legacy)
+ if(set.pending)set.changed=changed
  set.users++
  mat.addEventListener('dispose',function drop(){
   mat.removeEventListener('dispose',drop);set.users--

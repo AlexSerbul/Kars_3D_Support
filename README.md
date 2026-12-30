@@ -1,4 +1,14 @@
-# Kars 3D Support 0.4.47
+# Kars 3D Support
+
+## World shaders and scene changes
+
+The GM selects **3D shader style** in the Kars 3D Support settings. Core is the default. Grim adds cool shadows, warm firelight and pale blue fog around terrain edges. The world choice applies in Play and Build. It does not modify the scene.
+
+Use Foundry's **Preload Scene** before moving the group. Foundry handles the broadcast and its usual sounds and textures. Each client with 3D enabled also prepares scenery, surface maps and eligible figures from the published 3D scene in the background. Players only preload their own non-hidden figures. Other figures wait for normal Play visibility. The cache is local and bounded, so a large scene or a changed asset can still require loading on entry. Preloading does not open the map or run a fog transition.
+
+When leaving Grim Play for a different scene, mist gathers over the old view for about one second. A new 3D view stays covered until its visibility check and first rendered frame are ready. Reduced motion skips the animated transition. Redrawing the same scene does not trigger the closing effect.
+
+## Kars 3D Support 0.4.47
 
 Camera movement now fades roofs during adaptive rendering. Trees up to 40 feet tall retain their crowns in close views. Slow loads use the Foundry progress bar alone. Recovery links appear if loading is interrupted.
 

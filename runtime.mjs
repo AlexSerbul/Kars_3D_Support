@@ -1,3 +1,5 @@
+import {installDeparture} from './departure.mjs'
+import {installPreload} from './preload.mjs'
 import {environmentProps,prepareProps} from './environment.mjs'
 import {modelFor} from './forms.mjs'
 import {installModelActions} from './forms-ui.mjs'
@@ -462,7 +464,7 @@ function coverStage(){
 
 // Gate the compositor, not just the PIXI stage. canvasInit precedes the
 // first native draw. A callback from the actual masked render releases it.
-let curtain,epoch=0
+let takeDeparture,curtain,epoch=0
 let wasPlaying=false
 const inPlay=()=>!!(visible&&!editing&&!curtain&&!root?.hidden&&sceneOK())
 function announcePlay(){
@@ -495,11 +497,11 @@ function recovery(){
   curtain.element.append(a)
  }
 }
-function protect(scene,quick=false){
+function protect(scene,quick=false,incoming){
  // Keep the existing board visible only across the same GM's local mode swap.
  quick=!!(quick&&game.user.isGM&&!previewing()&&scene===canvas.scene&&!curtain&&loaded?.startsWith(scene.id+':'))
  uncover()
- const element=document.createElement('div')
+ const element=incoming?.element??document.createElement('div')
  element.id='kars-loading'
  element.style.cssText='position:fixed;inset:0;z-index:calc(var(--z-index-canvas, 0) + 2);background:black;color:white;display:flex;align-items:center;justify-content:center'
  if(quick)element.style.background='transparent'
@@ -514,7 +516,8 @@ function protect(scene,quick=false){
  }
  document.body.append(element)
  curtain={scene,element,quick,progress:quick?null:sceneProgress()}
- if(!quick&&game.settings.get(recipe.id,'shaderStyle')==='grim'){
+ if(incoming)curtain.fog=incoming.fog
+ else if(!quick&&game.settings.get(recipe.id,'shaderStyle')==='grim'){
   try{curtain.fog=fogCurtain(element)}catch{element.replaceChildren()}
  }
 }
@@ -615,7 +618,8 @@ function stop(keepShield=false,returning=false){
 Hooks.on('canvasInit',board=>{
  ++epoch
  if(supported()&&board.scene?.grid.isGridless&&board.scene.getFlag(recipe.id,'scene')?.version===1&&game.settings.get(recipe.id,'enabled')){
-  if(walk?.transfer()!==board.scene||curtain)protect(board.scene)
+  const incoming=game.settings.get(recipe.id,'shaderStyle')==='grim'?takeDeparture?.():null
+  if(incoming||walk?.transfer()!==board.scene||curtain)protect(board.scene,false,incoming)
  }else uncover()
  if(!supported()||board.ready||editing||!board.scene?.grid.isGridless||
     board.scene.getFlag(recipe.id,'scene')?.version!==1||!game.settings.get(recipe.id,'enabled'))return
@@ -720,6 +724,8 @@ Hooks.once('init',()=>{
 })
 Hooks.once('ready',()=>{if(!supported())return
  nativeFog()
+ installPreload(game.scenes)
+ takeDeparture=installDeparture(globalThis.canvas,()=>inPlay()&&game.settings.get(recipe.id,'shaderStyle')==='grim')
  Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,undergroundAt,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,propLights:1,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
  const api=game.modules.get(recipe.id).api
  Object.defineProperty(api,'playing',{enumerable:true,get:inPlay})

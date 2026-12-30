@@ -1552,3 +1552,41 @@ import {playElevations} from './rooms.mjs'
  assert(!g.flight().free(p(0,-8),p(0,4),1,3,[]))
  console.log('PASS tunnel below intact terrain, independent surface, ceiling and flight')
 }
+
+// Native local and broadcast preloads share a single 3D task. Use invalid
+// local responses so these permission and retry checks never need a server.
+{
+ const {installPreload}=await import('./preload.mjs')
+ const savedGame=globalThis.game,savedFetch=globalThis.fetch,savedUI=globalThis.ui
+ const requested=[],native=[],bars=[]
+ const map={version:1,revision:1,origin:{x:0,z:0},objects:[],fixtures:[],doors:[]}
+ const token=(name,isOwner,hidden=false)=>({isOwner,hidden,flags:{'kars-3d-support':{miniature:{asset:'assets/'+name+'.glb'}}}})
+ const target={getFlag:()=>map,grid:{isGridless:true},levels:new Map([['first',{}]]),
+  tokens:[token('mine',true),token('mine',true),token('hidden',true,true),token('other',false)]}
+ const scenes=new Map([['kars',target],['plain',{...target,getFlag:()=>null}]])
+ const output=['native']
+ scenes.preload=async function(...args){assert.equal(this,scenes);native.push(args);if(args[0]==='reject')throw Error('native error');return output}
+ try{
+  let enabled=true
+  globalThis.game={user:{isGM:false},settings:{get:()=>enabled}}
+  globalThis.ui={notifications:{info:()=>({update:({pct})=>bars.push(pct)})}}
+  globalThis.fetch=async url=>{requested.push(url);return new Response('',{status:404})}
+  installPreload(scenes);installPreload(scenes)
+  assert.equal(await scenes.preload('plain'),output)
+  await scenes.preload('kars',{level:'missing'})
+  enabled=false;await scenes.preload('kars');enabled=true
+  await assert.rejects(scenes.preload('reject'),/native error/)
+  assert.equal(requested.length,0)
+  const options={level:'first',broadcast:true}
+  const both=await Promise.all([scenes.preload('kars',options),scenes.preload('kars')])
+  assert.equal(native.length,6);assert.equal(native[4][1],options)
+  assert.ok(both.every(x=>x===output))
+  assert.equal(requested.length,1);assert.ok(requested[0].endsWith('assets/mine.glb'))
+  assert.equal(bars.at(-1),1)
+  game.user.isGM=true;await scenes.preload('kars')
+  assert.equal(requested.length,4)
+  assert.ok(requested.some(x=>x.endsWith('assets/hidden.glb')))
+  assert.ok(requested.some(x=>x.endsWith('assets/other.glb')))
+ }finally{globalThis.game=savedGame;globalThis.fetch=savedFetch;globalThis.ui=savedUI}
+ console.log('PASS native preload forwarding, exclusions, retries and deduplication')
+}
