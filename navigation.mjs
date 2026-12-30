@@ -169,7 +169,10 @@ export function geometry(map){
  function doors(list){
   for(let i=edges.length-1;i>=0;i--)if(edges[i].type==='door')edges.splice(i,1)
   for(const group of bins.values())for(let i=group.length-1;i>=0;i--)if(group[i].type==='door')group.splice(i,1)
-  for(const d of list)if(!d.open)edge(d.hinge,d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
+  for(const d of list)if(!d.open){
+   edge(d.hinge,d.closed,0,d.hinge.y,d.hinge.y+d.height,'door')
+   if(d.bars===true)edges.at(-1).bars=true
+  }
  }
  doors(map.doors)
  for(const f of map.fixtures){
@@ -215,7 +218,7 @@ export function geometry(map){
    if(Math.max(u,v)>=-limit&&Math.min(u,v)<=limit)near.push(e)
   }
   const fn=(u,v,sight)=>test(u,v,sight,near)
-  fn.glass=!!lids.length||near.some(e=>e.type==='glass')
+  fn.glass=!!lids.length||near.some(e=>e.type==='glass'||e.bars)
   return fn
  }
  clear.plan=plan
@@ -243,7 +246,7 @@ export function geometry(map){
    if(inside(hit,lid.poly)&&!lid.holes.some(poly=>inside(hit,poly)))return false
   }
   for(const e of near){
-   if(e.type==='void'||(sight&&e.type==='glass'))continue
+   if(e.type==='void'||(sight&&(e.type==='glass'||e.bars)))continue
    const dy=b.y-a.y
    if(Math.min(a.y,b.y)>e.top||Math.max(a.y,b.y)<e.base)continue
    if(Math.min(a.x,b.x)>e.right||Math.max(a.x,b.x)<e.left||Math.min(a.z,b.z)>e.back||Math.max(a.z,b.z)<e.front)continue

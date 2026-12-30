@@ -1470,3 +1470,39 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS breach sight, depth, swept walking, flying, sill, reversed stack and invalid profiles')
 }
+
+{
+ const {grille}=await import('./joinery.mjs')
+ const T=await import('./three.module.js')
+ for(const arch of [true,false])for(const double of [true,false]){
+  const mesh=grille(5,10,arch,double)
+  mesh.computeBoundingBox()
+  assert(mesh.boundingBox.min.x>=-.5&&mesh.boundingBox.max.x<=.5)
+  assert(mesh.boundingBox.min.y>=-.5&&mesh.boundingBox.max.y<=.5)
+  assert(mesh.attributes.normal.array.every(Number.isFinite))
+  const leaf=new T.Mesh(mesh,new T.MeshBasicMaterial())
+  const openGap=x=>new T.Raycaster(new T.Vector3(x,-.19,3),new T.Vector3(0,0,-1)).intersectObject(leaf).length===0
+  assert(Array.from({length:41},(_,i)=>openGap(i/50-.4)).some(Boolean))
+  assert(!openGap(-.462))
+  mesh.dispose();leaf.material.dispose()
+ }
+ const doors=[-5,5].map(z=>({id:String(z),double:true,opening:'ab',open:false,bars:true,height:10,
+  hinge:p(10,0,z),closed:p(10),swung:p(15,0,z)}))
+ const map={...landing(),objects:[],rooms:hall.rooms,doors,fixtures:[],portals:[aperture('a','b',10)],
+  terrain:{w:60,h:60,west:-30,south:-30,surface:'grass'}}
+ const g=geometry(map),start=p(4),end=p(16),eye=p(4,5),target=p(16,5)
+ for(const [bars,open] of [[true,false],[true,true],[true,false],[false,false],[false,true]]){
+  map.doors=doors.map(d=>({...d,bars,open}))
+  g.doors(map.doors)
+  assert.equal(g.walk(start,end,2.5,5),open)
+  assert.equal(g.flight().free(eye,target,1,3,[]),open)
+  assert.equal(g.clear(eye,target,true),bars||open)
+  assert.equal(g.clear(eye,target,false),open)
+  assert.equal(discover(map,observer,g.clear).has('b'),bars||open)
+  const bundle=g.clear.bundle(cylinder(4),cylinder(16))
+  const observation=math.observe(cylinder(4),cylinder(16),bundle,[])
+  assert.equal(observation.visible,(bars||open)?25:0)
+  assert.equal(observation.effect,open?25:0)
+ }
+ console.log('PASS iron grille gaps and posts, arched and flat, paired passage, light, discovery, sight and effect')
+}

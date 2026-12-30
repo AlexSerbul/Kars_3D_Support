@@ -159,3 +159,53 @@ export function fittings(width,height,arch,double,tint){
  }
  return g
 }
+// One normalized mesh per leaf. Local -X is always the hinge, including
+// the right-hand leaf whose entire coordinate frame is rotated by pi.
+export function grille(width,height,arch,double,tint){
+ const out=batch(),w=width/2,h=height/2
+ const unit=Math.min(1.45,width/2.5,height/6),gap=.035*unit
+ const color=new T.Color(tint??0x474449)
+ const shade=f=>[color.r*f,color.g*f,color.b*f]
+ const rise=arch?Math.min(double?width:w,height*.4):0,spring=height-rise
+ const top=x=>{
+  const u=double?(x-w)/width:x/w
+  return spring+rise*Math.sqrt(Math.max(0,1-u*u))-gap
+ }
+ const pin=.12*unit,frame=.21*unit,rail=.155*unit
+ const n=Math.max(2,Math.min(64,Math.ceil((width-frame)/(.76*unit))))
+ const extent=w-gap-frame/2
+ const courses=[.09,.49,.89].map(t=>t*spring)
+ for(let i=0;i<=n;i++){
+  const x=extent*(2*i/n-1),post=i===0||i===n,b=post?frame:pin
+  const a=x-b/2,c=x+b/2
+  out.panel([[a,gap],[c,gap],[c,top(c)],[a,top(a)]],-b/2,b/2,shade(post?.77:1+.12*Math.sin(i*13)),-1)
+  for(const y of courses){
+   const s=post?.092*unit:.057*unit
+   for(const side of [1,-1]){
+    const z=side*.158*unit
+    out.panel([[x-s,y],[x,y-s],[x+s,y],[x,y+s]],z,z+side*.035*unit,shade(2.15),-1)
+   }
+  }
+ }
+ for(const y of courses)out.rect(-w+gap,y-rail/2,width-2*gap,rail,-.16*unit,.16*unit,shade(.87),-1)
+ // The arch follows the opening and meets its mate at the centre.
+ const steps=arch?(double?12:24):1
+ const station=i=>arch?(double?w:0)-(double?width:w)*Math.cos(Math.PI*i/24):i?w:-w
+ for(let i=0;i<steps;i++){
+  const a=Math.max(-w+gap,station(i)),b=Math.min(w-gap,station(i+1))
+  if(b<=a)continue
+  out.panel([[a,top(a)-rail],[b,top(b)-rail],[b,top(b)],[a,top(a)]],-.129*unit,.129*unit,shade(1.26),-1)
+ }
+ // A riveted lock plate and hanging pull, readable from either side.
+ const r=.185*unit,x=w-gap-r*1.55,y=Math.min(spring*.49,3.8)
+ out.rect(x-r*1.42,y-r*1.5,r*2.84,r*3,-.2*unit,.2*unit,shade(.68),-1)
+ const ring=new T.TorusGeometry(r,.044*unit,5,16)
+ const v=ring.attributes.position
+ for(const s of [-1,1]){
+  out.rect(x-r*.37,y-r*.37,r*.74,r*.74,s*.198*unit,s*.31*unit,shade(2.5),-1)
+  const at=k=>{const j=ring.index.getX(k);return [x+v.getX(j),y-r+v.getY(j),s*.257*unit+v.getZ(j)]}
+  for(let k=0;k<ring.index.count;k+=3)out.triangle(at(k),at(k+1),at(k+2),shade(2.1),-1)
+ }
+ ring.dispose()
+ return out.finish().translate(0,-h,0).scale(1/width,1/height,1/.18)
+}

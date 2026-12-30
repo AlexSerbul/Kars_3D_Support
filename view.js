@@ -5,7 +5,7 @@ export {indexTerrain}
 import {paintField,paintMap,updatePaintMap} from './paint.mjs'
 import {roadMap} from './roads.mjs'
 import {legacyName} from './legacy.mjs'
-import {surround as openingTrim,fittings} from './joinery.mjs'
+import {surround as openingTrim,fittings,grille} from './joinery.mjs'
 import {rgb,leaded,readySurfaces,relief,deckIndex,landIndex} from './relief.mjs'
 import {preparePreviews} from './preview.mjs'
 import {shadowCache} from './shadow-cache.mjs'
@@ -1065,8 +1065,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const base=.5,top=.42,panel=H-base-top
  const lip=butt?Math.min(.02,w/2):0
  timber(0x462b24,mid+lip/2,top,w-lip,1.04,H-top)
- const footStart=(o.openings??[]).some(op=>op.type!=="breach"&&!op.window&&Math.abs(op.distance-at+op.width/2-a)<.0001)?.095:lip
- const footEnd=(o.openings??[]).some(op=>op.type!=="breach"&&!op.window&&Math.abs(op.distance-at-op.width/2-b)<.0001)?.095:0
+ const footStart=(o.openings??[]).some(op=>op.type!=="breach"&&!op.bars&&!op.window&&Math.abs(op.distance-at+op.width/2-a)<.0001)?.095:lip
+ const footEnd=(o.openings??[]).some(op=>op.type!=="breach"&&!op.bars&&!op.window&&Math.abs(op.distance-at-op.width/2-b)<.0001)?.095:0
  if(w>footStart+footEnd)timber(0x65402c,mid+(footStart-footEnd)/2,base,w-footStart-footEnd,1.04)
  let cursor
  if(joinedLeft||joinedRight){
@@ -1137,36 +1137,38 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  if(op.window)joinery(t,.18,op.width+.19,1.12,sill-.09)
  if(!op.arch){
    if(head<H)line(plaster,t,H-head,op.width,1,head,0,"finish")
-   for(const sign of [-1,1])if(head-.09>bottom)joinery(t+sign*half,head-.09-bottom,.19,1.12,bottom)
-   joinery(t,.18,op.width+.19,1.12,head-.09)
+   if(!op.bars)for(const sign of [-1,1])if(head-.09>bottom)joinery(t+sign*half,head-.09-bottom,.19,1.12,bottom)
+   if(!op.bars)joinery(t,.18,op.width+.19,1.12,head-.09)
  }else{
    sides=pair(t)
    const shape=new T.Shape()
    shape.moveTo(-half,H)
-   const frame=new T.Shape()
-   const inset=Math.min(.095,half*.45)
-   frame.moveTo(-half-inset,bottom)
-   for(let j=0;j<=24;j++){
-    const angle=j*Math.PI/24
-    frame.lineTo(-(half+inset)*Math.cos(angle),crownAt(-Math.cos(angle))+inset*Math.sin(angle))
+   if(!op.bars){
+    const frame=new T.Shape()
+    const inset=Math.min(.095,half*.45)
+    frame.moveTo(-half-inset,bottom)
+    for(let j=0;j<=24;j++){
+     const angle=j*Math.PI/24
+     frame.lineTo(-(half+inset)*Math.cos(angle),crownAt(-Math.cos(angle))+inset*Math.sin(angle))
+    }
+    frame.lineTo(half+inset,bottom);frame.lineTo(half-inset,bottom)
+    for(let j=24;j>=0;j--){
+     const angle=j*Math.PI/24
+     frame.lineTo(-(half-inset)*Math.cos(angle),crownAt(-Math.cos(angle))-inset*Math.sin(angle))
+    }
+    frame.lineTo(-half+inset,bottom)
+    const surround=new T.Mesh(new T.ExtrudeGeometry(frame,{depth:1.12,bevelEnabled:false}).translate(0,0,-.56),
+      edge?sectionMaterial(masonry?'stone-frame':'frame',{color:trim,roughness:.87}):new T.MeshStandardMaterial({color:trim,roughness:.87}))
+    if(masonry){
+     const g=surround.geometry,info=paintInfo(frameStyle,edge,at+t,bond)
+     panelData(g,info)
+    }
+    surround.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
+    surround.rotation.y=r
+    surround.castShadow=surround.receiveShadow=surround.userData.arch=true
+    tagZone(surround,zone);trackEdge(surround,edge);trackPartition(surround)
+    levels[level].add(surround)
    }
-   frame.lineTo(half+inset,bottom);frame.lineTo(half-inset,bottom)
-   for(let j=24;j>=0;j--){
-    const angle=j*Math.PI/24
-    frame.lineTo(-(half-inset)*Math.cos(angle),crownAt(-Math.cos(angle))-inset*Math.sin(angle))
-   }
-   frame.lineTo(-half+inset,bottom)
-   const surround=new T.Mesh(new T.ExtrudeGeometry(frame,{depth:1.12,bevelEnabled:false}).translate(0,0,-.56),
-     edge?sectionMaterial(masonry?'stone-frame':'frame',{color:trim,roughness:.87}):new T.MeshStandardMaterial({color:trim,roughness:.87}))
-   if(masonry){
-    const g=surround.geometry,info=paintInfo(frameStyle,edge,at+t,bond)
-    panelData(g,info)
-   }
-   surround.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
-   surround.rotation.y=r
-   surround.castShadow=surround.receiveShadow=surround.userData.arch=true
-   tagZone(surround,zone);trackEdge(surround,edge);trackPartition(surround)
-   levels[level].add(surround)
    shape.lineTo(-half,crownAt(-1))
    for(let i=1;i<=24;i++){
      const u=-Math.cos(Math.PI*i/24),x=half*u,y=crownAt(u)
@@ -1190,7 +1192,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  for(const neighbor of o.openings)if(neighbor!==op){
   margin=Math.min(margin,(Math.abs(neighbor.distance-op.distance)-half-neighbor.width/2)/2-.01)
  }
- const trimGeometry=openingTrim(op,section,sill,head,H,margin)
+ const trimGeometry=!op.bars&&openingTrim(op,section,sill,head,H,margin)
  if(trimGeometry){
   const material=edge?sectionMaterial('joinery-'+rgb(op.colors?.frame),{vertexColors:true}):new T.MeshStandardMaterial({vertexColors:true})
   material.userData.detail='join';material.userData.paint=rgb(op.colors?.frame)
@@ -2275,6 +2277,10 @@ export function highlightDoor(id,group){
  invalidate()
 }
 
+function doorMesh(d,w,h,paint){
+ if(d.bars===true)return new T.Mesh(grille(w,h,d.arch,d.double,rgb(paint?.hardware)),ironwork.clone())
+ return new T.Mesh(doorGeometry(d,w,h),doorFinish(paint))
+}
 function doorFinish(paint){
  const mat=new T.MeshStandardMaterial({color:0x783f28})
  Object.assign(mat.userData,{detail:'door',paint:rgb(paint?.door)})
@@ -2329,17 +2335,19 @@ export function doors(states){
     let leaf=leaves.get(id)
     if(!leaf){
       const paint=openingPaint.get(state.opening)
-      leaf=new T.Mesh(doorGeometry(state,width,height),doorFinish(paint))
+      leaf=doorMesh(state,width,height,paint)
       leaf.userData.paint=paint
       const mat=leaf.material
       leaf.geometry.addEventListener('dispose',()=>retireArchitecture(mat))
       const leafZone=newZone()
       tagZone(leaf,leafZone)
       leaf.castShadow=leaf.receiveShadow=true
-      const band=new T.Mesh(fittings(width,height,state.arch,state.double,rgb(paint?.hardware)),ironwork)
-      tagZone(band,leafZone)
-      leaf.geometry.addEventListener('dispose',()=>band.geometry.dispose())
-      leaf.add(band)
+      if(!state.bars){
+       const band=new T.Mesh(fittings(width,height,state.arch,state.double,rgb(paint?.hardware)),ironwork)
+       tagZone(band,leafZone)
+       leaf.geometry.addEventListener('dispose',()=>band.geometry.dispose())
+       leaf.add(band)
+      }
       leaf.traverse(applyReveal)
       levels[storeyGroup(a.y,state.opening)].add(leaf)
       if(leaf.parent.userData.cutaway)cutaway(leaf,true)
@@ -2952,10 +2960,11 @@ export function ghost(data,map){
    const a=d.hinge,b=d.tip??(d.open?d.swung:d.closed)
    const w=Math.hypot(a.x-b.x,a.z-b.z),h=d.height??8
    const color=paints({objects}).get(d.opening)??openingPaint.get(d.opening)
-   const leaf=new T.Mesh(doorGeometry(d,w,h),doorFinish(color))
+   const leaf=doorMesh(d,w,h,color)
    leaf.position.set((a.x+b.x)/2,a.y+h/2,-(a.z+b.z)/2)
    leaf.rotation.y=Math.atan2(b.z-a.z,b.x-a.x)
    leaf.scale.set(w,h,.18);levels[0].add(leaf)
+   if(d.bars)continue
    const fittingsPreview=new T.Mesh(fittings(w,h,d.arch,d.double,rgb(color?.hardware)),ironwork.clone())
    fittingsPreview.position.copy(leaf.position);fittingsPreview.rotation.copy(leaf.rotation)
    fittingsPreview.scale.copy(leaf.scale);levels[0].add(fittingsPreview)

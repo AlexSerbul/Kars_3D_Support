@@ -53,7 +53,7 @@ export function portalGraph(map){
  return (map.portals??[]).filter(p=>!p.orphan&&!p.disabled).map(p=>{
   const from=resolve(p.fromOverride??p.from),to=resolve(p.toOverride??p.to)
   const leaves=p.opening?map.doors.filter(d=>d.opening===p.opening):[]
-  const closed=leaves.length>0&&leaves.every(d=>!d.open)
+  const closed=leaves.length>0&&leaves.every(d=>!d.open&&d.bars!==true)
   return {id:p.id,from,to,ambiguous:!from||!to||from===to,transmitsLight:!closed,window:!!p.window}
  })
 }

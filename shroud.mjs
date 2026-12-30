@@ -293,7 +293,7 @@ function blockWalls(ctx,map,y,width){
  for(const d of map.doors??[]){
   // A swung leaf already occludes through ordinary depth testing.
   // It must not seal the open threshold or stop the floor gradient.
-  if(d.open)continue
+  if(d.open||d.bars===true)continue
   const a=d.hinge,b=d.closed
   if(!a||!b||y<a.y-.025||y>=a.y+(d.height??8))continue
   segment(a.x,a.z,b.x,b.z)
