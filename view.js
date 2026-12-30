@@ -246,6 +246,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
+import {atmosphere,environmentShader} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -1385,6 +1386,7 @@ function visibleFlames(){
 
 function lightFrame(now){
  const night=skyLight(sky,sun,demoDarkness??globalThis.canvas?.darknessLevel??0)
+ atmosphere(setting('shaderStyle','core'),sky,sun,night)
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
@@ -2908,6 +2910,7 @@ function applyReveal(mesh){
    if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
    materialContact(shader)
+   environmentShader(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsFloorFade={value:floorFade}
    shader.uniforms.karsMini={value:miniRect}
