@@ -50,7 +50,7 @@ export function environmentShader(shader){
 // Use the authored terrain rectangle in feet. Scenery shares the ground
 // fade per fragment. Miniatures and overlays have separate materials.
 const boundary={value:new T.Vector4()},mist={value:new T.Color()}
-const dawn=new T.Color(0xb3bcbc),midnight=new T.Color(0x475569)
+const dawn=new T.Color(0xa3bada),midnight=new T.Color(0x435a82)
 // A static, world-anchored wisp pattern, shared by the terrain blend and
 // the empty space beyond it. No time input, sampler or framebuffer copy.
 const wisps=`
@@ -72,7 +72,10 @@ const wisps=`
   vec2 q=mat2(.051,.023,-.025,.081)*p;
   float mass=vapour(q);
   float softness=vapour(mat2(2.1,-1.5,1.5,2.1)*q+mass*.72);
-  return tint*(1.+weight*(.115*mass+.056*softness));
+  // Broad blue hollows with paler crests. Both sides of the map
+  // boundary use this same ray and the same two noise samples.
+  vec3 bank=vec3(.49,.275,.102)*mass+vec3(.097,.085,.059)*softness;
+  return tint*(1.+weight*bank);
  }
 `
 // Draw last among opaque surfaces, at clear depth. Visible terrain,

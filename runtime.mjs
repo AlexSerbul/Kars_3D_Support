@@ -1,6 +1,7 @@
 import {environmentProps,prepareProps} from './environment.mjs'
 import {modelFor} from './forms.mjs'
 import {installModelActions} from './forms-ui.mjs'
+import {fogCurtain} from './fog-curtain.mjs'
 import {sceneProgress} from './loading.mjs'
 import {installBaseShape} from './base-choice.mjs'
 import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
@@ -474,13 +475,17 @@ function uncover(completed=false){
  if(completed)curtain.progress?.finish();else curtain.progress?.cancel()
  curtain.resolve?.(completed)
  curtain.fade?.cancel()
+ curtain.fog?.dispose()
  if(root)root.inert=false
  curtain.element.remove()
  curtain=null
  queueMicrotask(announcePlay)
 }
 function recovery(){
- if(!curtain||curtain.element.childElementCount)return
+ if(!curtain)return
+ curtain.fog?.dispose();curtain.fog=null
+ curtain.element.style.background='black'
+ if(curtain.element.childElementCount)return
  const note=document.createElement('span')
  note.textContent='3D scene loading was interrupted.'
  curtain.element.append(note)
@@ -509,6 +514,9 @@ function protect(scene,quick=false){
  }
  document.body.append(element)
  curtain={scene,element,quick,progress:quick?null:sceneProgress()}
+ if(!quick&&game.settings.get(recipe.id,'shaderStyle')==='grim'){
+  try{curtain.fog=fogCurtain(element)}catch{element.replaceChildren()}
+ }
 }
 function releaseAfterPaint(){
  if(!curtain||curtain.scene!==canvas.scene)return
@@ -524,11 +532,11 @@ function releaseAfterPaint(){
      !canvas.ready||!visible||root.hidden||!editing&&!visionReady()||v.surface.getContext('webgl2').isContextLost())return
   if(!editing&&queued)return // queued sync will re-arm on current permissions
   if(!editing&&!ticket.quick)v.releasePrograms()
-  ticket.element.replaceChildren()
+  if(!ticket.fog)ticket.element.replaceChildren()
   ticket.progress?.finish()
   if(ticket.quick||matchMedia('(prefers-reduced-motion: reduce)').matches)return uncover(true)
-  // The black layer alone animates. A new scene replaces it synchronously.
-  const fade=ticket.fade=ticket.element.animate([{opacity:1},{opacity:0}],{duration:1000,easing:'ease-in-out',fill:'forwards'})
+  // No pixels are exposed until the current vision and render ticket passes.
+  const fade=ticket.fade=ticket.fog?.disperse()??ticket.element.animate([{opacity:1},{opacity:0}],{duration:1000,easing:'ease-in-out',fill:'forwards'})
   fade.onfinish=()=>{
    if(curtain!==ticket||ticket.fade!==fade)return
    if(epoch===serial&&canvas.scene===ticket.scene&&canvas.ready&&visible&&!root.hidden)uncover(true)

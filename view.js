@@ -144,7 +144,7 @@ function completedFrame(){
   const done=painted;painted=null;done?.()
   // First use can compile a browser compositor filter. Let the populated
   // canvas come into focus once during the dark start of the loading fade.
-  if(initialFocus&&document.getElementById('kars-loading')?.getAnimations().length){
+  if(initialFocus&&document.getElementById('kars-loading')?.getAnimations({subtree:true}).length){
    initialFocus=false
    if(!reduced&&!entering)easeDetail(false)
   }
