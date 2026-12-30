@@ -189,6 +189,9 @@ export const roadShader=`
    float rut=1.-smoothstep(.03,.145,abs(field.g-.56+grit*.08));
    vec3 roadDirt=mix(soil*vec3(1.32,1.05,.85),vec3(.36,.21,.104),.28)*(.98-.23*rut+.14*grit);
    vec3 roadGrain=reliefReady[1]>.5?textureGrad(reliefData,vec3(roadUV,1.),dxRoad*.105,dyRoad*.105).rgb:vec3(.5,.5,.94);
+   #ifdef GRIM_SURFACES
+   if(grimActive)roadDirt=roadDirt*vec3(1.27,1.46,1.56);
+   #endif
    diffuseColor.rgb=mix(diffuseColor.rgb,roadDirt,weight);
    grainData=mix(grainData,roadGrain,weight);
    coat=true;

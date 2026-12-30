@@ -1386,7 +1386,7 @@ function visibleFlames(){
 
 function lightFrame(now){
  const night=skyLight(sky,sun,demoDarkness??globalThis.canvas?.darknessLevel??0)
- atmosphere(setting('shaderStyle','core'),sky,sun,night)
+ const ember=atmosphere(setting('shaderStyle','core'),sky,sun,night,controls.getDistance())
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
@@ -1408,6 +1408,7 @@ function lightFrame(now){
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
   if(source.blaze){
    fireLamp(lamp,source,night,slot.gain)
+   lamp.intensity*=ember
    if(lamp.castShadow&&lamp.userData.range!==lamp.distance){lamp.userData.range=lamp.distance;cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true}
   }
  }
@@ -2909,8 +2910,8 @@ function applyReveal(mesh){
    // Keep ground-facing light on both sides of thin leaf blades.
    if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
-   materialContact(shader)
    environmentShader(shader)
+   materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsFloorFade={value:floorFade}
    shader.uniforms.karsMini={value:miniRect}
