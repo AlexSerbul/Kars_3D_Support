@@ -1786,6 +1786,10 @@ import {playElevations} from './rooms.mjs'
  const stack=chimney({asset:'Open hearth',chimney:{height:9}},root,false)
  const surface={uniforms:{},fragmentShader:T.ShaderLib.standard.fragmentShader}
  environmentShader(surface);terrainMist(surface)
+ const mistShader=surface.fragmentShader
+ assert.equal(mistShader.split('float weatherExposure=0.').length,2)
+ assert.ok(mistShader.indexOf('float weatherExposure=0.')<mistShader.indexOf('farDepth>42.&&weatherExposure>0.'))
+ assert.ok(mistShader.includes('weatherExposure*weatherState.x'))
  for(const {mesh} of [fire,stack]){
   for(const key of ['grimActive','grimTerrain','grimFirst','grimCount','grimCuts']){
    assert.ok(surface.uniforms[key])

@@ -256,7 +256,7 @@ resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
-import {prepareWeather,setWeather,weatherFrame,weatherShader,releaseWeather} from './weather.mjs'
+import {prepareWeather,setWeather,weatherFrame,releaseWeather} from './weather.mjs'
 export {releaseWeather,prepareWeather}
 export function previewWeather(weather){setWeather(weather);invalidate()}
 import {figureFinish,prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
@@ -3015,7 +3015,6 @@ function applyReveal(mesh,architecture=true){
    if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
    environmentShader(shader)
-   weatherShader(shader)
    terrainMist(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))

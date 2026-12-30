@@ -214,6 +214,9 @@ export const particleMist=`
  }
 `
 export function terrainMist(shader){
+ // The distant veil reads the same wall-aware exposure as the local
+ // banks. Compose them in this order to avoid a second texture lookup.
+ weatherShader(shader)
  shader.uniforms.grimTerrain=boundary
  shader.uniforms.grimMist=mist
  shader.fragmentShader=`
@@ -225,6 +228,15 @@ export function terrainMist(shader){
  if(grimActive && !grimCellar && grimTerrain.z>grimTerrain.x){
   vec2 at=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz*vec2(1.,-1.);
   float density=mistAmount(at);
+  // At a grazing angle a whole 15 ft strip can project to less
+  // than a pixel, or be hidden by the last ridge. Soften distant
+  // silhouettes beyond the focus while retaining tactical contrast.
+  float farDepth=vViewPosition.z-grimFocus;
+  if(farDepth>42.&&weatherExposure>0.){
+   float skySlope=dot(viewMatrix[1].xyz,vViewPosition)/length(vViewPosition);
+   float distant=smoothstep(42.,144.,farDepth)*(1.-smoothstep(.035,.26,skySlope));
+   density=max(density,.88*distant*weatherExposure*weatherState.x);
+  }
   if(density>0.){
    vec3 haze=paleMist(grimMist,-vViewPosition*mat3(viewMatrix));
    outgoingLight=mix(outgoingLight,haze,density);

@@ -243,7 +243,7 @@ export function weatherShader(shader,figure=false){
   return mix(mix(bankHash(i),bankHash(i+vec2(1,0)),u.x),
    mix(bankHash(i+vec2(0,1)),bankHash(i+1.),u.x),u.y);
  }
- vec3 bankMist(vec3 c,vec3 world,float distanceToEye){
+ vec3 bankMist(vec3 c,vec3 world,float distanceToEye,out float outside){
   vec2 uv=(world.xz-weatherBounds.xy)*weatherBounds.zw;
   float ground=0.,exposure=1.;
   if(weatherBounds.z>0.&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
@@ -256,6 +256,7 @@ export function weatherShader(shader,figure=false){
    if(layer>0&&layer<weatherCount)
     exposure=smoothstep(0.,1.,textureLod(weatherMap,vec3(uv,float(layer)),0.).r);
   }
+  outside=exposure;
   float h=max(0.,world.y-ground);
   vec3 result=c;
   if(h<22.&&exposure>0.){
@@ -273,8 +274,9 @@ export function weatherShader(shader,figure=false){
   return result;
  }
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
+ float weatherExposure=0.;
  if(weatherState.x>0.){
-  if(!grimBelow(outdoorPoint.y))outgoingLight=bankMist(outgoingLight,outdoorPoint,length(vViewPosition));
+  if(!grimBelow(outdoorPoint.y))outgoingLight=bankMist(outgoingLight,outdoorPoint,length(vViewPosition),weatherExposure);
  }
  #include <opaque_fragment>`)
 }
