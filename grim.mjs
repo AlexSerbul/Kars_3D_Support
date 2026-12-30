@@ -51,14 +51,72 @@ export function environmentShader(shader){
 // (flat and sampled) and grass generated from it get this shader.
 const boundary={value:new T.Vector4()},mist={value:new T.Color()}
 const dawn=new T.Color(0xb3bcbc),midnight=new T.Color(0x475569)
-let clear=null
+// A static, world-anchored wisp pattern, shared by the terrain blend and
+// the empty space beyond it. No time input, sampler or framebuffer copy.
+const wisps=`
+ float vapour(vec2 p){
+  vec2 i=floor(p),s=fract(p);
+  s=s*s*(3.-2.*s);
+  vec4 a=i.x+vec4(0.,1.,0.,1.);
+  vec4 b=i.y+vec4(0.,0.,1.,1.);
+  a=fract(a*.1031);
+  b=fract(b*.0973);
+  vec4 k=(a+b)*(a+b+31.32);
+  vec4 h=fract((a+k)*(b+k)*1.713);
+  return mix(mix(h.x,h.y,s.x),mix(h.z,h.w,s.x),s.y)-.5;
+ }
+ vec3 paleMist(vec3 tint,vec3 ray){
+  float down=-ray.y*inversesqrt(max(.0001,dot(ray,ray)));
+  float weight=smoothstep(.055,.24,down)*smoothstep(.2,3.,cameraPosition.y);
+  vec2 p=cameraPosition.xz+ray.xz*(cameraPosition.y/max(.0001,-ray.y));
+  vec2 q=mat2(.051,.023,-.025,.081)*p;
+  float mass=vapour(q);
+  float softness=vapour(mat2(2.1,-1.5,1.5,2.1)*q+mass*.72);
+  return tint*(1.+weight*(.115*mass+.056*softness));
+ }
+`
+// Draw last among opaque surfaces, at clear depth. Visible terrain,
+// props, pawns, roofs and walls reject these fragments before shading.
+function beyondTerrain(){
+ const geo=new T.BufferGeometry()
+ geo.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3))
+ const mat=new T.ShaderMaterial({
+  uniforms:{grimMist:mist},depthWrite:false,toneMapped:false,
+  vertexShader:`
+   varying vec3 sightline;
+   void main(){
+    sightline=vec3(position.xy/vec2(projectionMatrix[0][0],projectionMatrix[1][1]),-1.)*mat3(viewMatrix);
+    gl_Position=vec4(position.xy,1.,1.);
+   }`,
+  fragmentShader:`
+   uniform vec3 grimMist;
+   varying vec3 sightline;
+   ${wisps}
+   void main(){
+    gl_FragColor=vec4(paleMist(grimMist,sightline),1.);
+    #include <colorspace_fragment>
+   }`
+ })
+ const mesh=new T.Mesh(geo,mat)
+ mesh.frustumCulled=false
+ mesh.renderOrder=9999
+ mesh.raycast=()=>{}
+ mesh.name='Terrain mist'
+ return mesh
+}
+let clear=null,backdrop
 export function horizon(t,limit,scene){
  if(enabled.value&&t&&limit>0&&Number.isFinite(t.west)&&Number.isFinite(t.south)&&t.w>0&&t.h>0){
   boundary.value.set(t.west,t.south,t.west+t.w,t.south+t.h)
   mist.value.copy(dawn).lerp(midnight,dusk.value)
   if(scene.background!==mist.value)clear=scene.background
   scene.background=mist.value
+  if(scene.isScene){
+   if(!backdrop){backdrop=beyondTerrain();scene.add(backdrop)}
+   backdrop.visible=true
+  }
  }else{
+  if(backdrop)backdrop.visible=false
   boundary.value.set(0,0,0,0)
   if(scene.background===mist.value)scene.background=clear
  }
@@ -67,6 +125,7 @@ export function terrainMist(shader){
  shader.uniforms.grimTerrain=boundary
  shader.uniforms.grimMist=mist
  shader.fragmentShader=`
+ ${wisps}
  uniform vec4 grimTerrain;
  uniform vec3 grimMist;
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
@@ -79,7 +138,8 @@ export function terrainMist(shader){
    float band=12.5+1.5*sin(q.x+.85*sin(q.y))+.94*sin(2.7*q.y+.58*q.x);
    band=min(band,.45*min(grimTerrain.z-grimTerrain.x,grimTerrain.w-grimTerrain.y));
    float density=1.-smoothstep(.015*band,band,depth);
-   outgoingLight=mix(outgoingLight,grimMist,density);
+   vec3 haze=paleMist(grimMist,-vViewPosition*mat3(viewMatrix));
+   outgoingLight=mix(outgoingLight,haze,density);
   }
  }
  #include <opaque_fragment>`)
