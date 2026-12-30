@@ -1887,3 +1887,25 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS retained grass program, winter palette isolation and missing-pack fallback')
 }
+
+{
+ const {meadowMesh}=await import('./meadow.mjs')
+ const {roadField}=await import('./roads.mjs')
+ const layers=[[1,0],[0,1]].map(([x,y])=>({tool:'Road',surface:'dirt',radius:10,
+  points:[{x:-38*x,y:-38*y},{x:38*x,y:38*y}]}))
+ const t={west:-40,south:-40,w:80,h:80,surface:'grass',layers,meadowSeed:734,meadowDensity:3}
+ const m={terrain:t,objects:[],fixtures:[]}
+ const roads=roadField(t),cache={}
+ const render=meadowMesh(m,true,null,cache,roads)
+ const direct=meadowMesh(m)
+ assert.deepEqual(render.geometry.attributes.position.array,direct.geometry.attributes.position.array)
+ assert.ok(cache.all.patches.length>5000)
+ for(const {x,z} of cache.all.patches){
+  const col=Math.floor((x+40)*roads.width/80),row=Math.floor((z+40)*roads.height/80)
+  assert.ok(roads.data[2*(row*roads.width+col)]<128)
+ }
+ const plain=meadowMesh(m,true,null,cache,null)
+ assert.ok(plain.geometry.attributes.position.count>render.geometry.attributes.position.count)
+ for(const mesh of [render,direct,plain]){mesh.geometry.dispose();mesh.material.dispose()}
+ console.log('PASS meadow roots stay off rounded intersections with existing or recomputed mask')
+}
