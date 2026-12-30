@@ -50,11 +50,12 @@ export function framing(wall){
  if(wall.closed)while(start<n&&aligned(parts[(start+n-1)%n],parts[start]))start++
  let chain=[],length=0
  function flush(){
-  const openings=[]
+  const openings=[],frames=[]
   for(const s of chain)for(const op of wall.openings??[]){
    const t=op.distance-s.start
    if(t<0||t>=s.length)continue
    const margin=op.type==='breach'?.65:0
+   frames.push(op)
    openings.push([s.offset+t-op.width/2-margin,s.offset+t+op.width/2+margin])
   }
   openings.sort((a,b)=>a[0]-b[0])
@@ -87,27 +88,50 @@ export function framing(wall){
   // Use the whole elevation to set the rhythm, never individual sampled spans.
   const hall=length>=30&&openings.length>=2
   const upper=(wall.y??0)>=height*.75
-  let last=-2
-  for(let i=1;i<boundaries.length;i++){
-   const left=boundaries[i-1]+.275,right=boundaries[i]-.275,width=right-left
-   if(width<3.9||width>11||height-.42-.5>2.35*width||height<6||i===last+1)continue
-   if(openings.some(([a,b])=>a<right+.2&&b>left-.2))continue
+  // Frame intermediate panels independently of the structural post grid.
+  function accent(left,right,kind,direction=1){
    const pieces=chain.filter(s=>s.offset+s.length>left+1e-6&&s.offset<right-1e-6)
    const plaster=side=>pieces.every(s=>(s.section?.[side]??'house')==='house')
    const front=plaster('front'),back=plaster('back')
-   if(!front&&!back)continue
-   last=i
-   const end=i===1||i===boundaries.length-1
-   const kind=hall&&end?(upper?'studs':'curve'):width>=6.5&&length>=27?'cross':'single'
-   const direction=(left+right)<length?-1:1
+   if(!front&&!back)return
    for(const s of pieces)s.braces.push({kind,direction,left:left-s.offset,right:right-s.offset,front,back})
   }
+  const clear=frames.every(op=>op.type!=='breach')
+  if(clear&&height>=6){
+   for(let i=1;i<openings.length;i++){
+    const left=openings[i-1][1],right=openings[i][0],gap=right-left
+    if(gap>=2.4&&gap<6.75)accent(left,right,'pier')
+   }
+   // Window groups leave a deep unframed end next to the outermost post.
+   if(openings.length)for(const side of [-1,1]){
+    const jamb=side<0?openings[0][0]:openings.at(-1)[1]
+    const post=side<0?(centers.filter(x=>x<jamb).at(-1)??.275)+.275:
+     (centers.find(x=>x>jamb)??length-.275)-.275
+    const span=Math.abs(jamb-post)
+    if(span>=4.2&&span<=10)
+     accent(Math.min(post,jamb+side*.55),Math.max(post,jamb+side*.55),'knee',side)
+   }
+  }
+  let last=-2
+  for(let i=1;i<boundaries.length;i++){
+   const left=boundaries[i-1]+.275,right=boundaries[i]-.275,width=right-left
+   if(width<3.9||width>11||height-.42-.5>2.35*width||height<6)continue
+   if(openings.some(([a,b])=>a<right+.2&&b>left-.2))continue
+   if(i===last+1){
+    if(width>=5.2)accent(left,right,'studs')
+    continue
+   }
+   const end=i===1||i===boundaries.length-1
+   const kind=hall&&end?(upper?'cross':'curve'):width>=6.5&&length>=27?'cross':'single'
+   accent(left,right,kind,(left+right)<length?-1:1)
+   last=i
+  }
   for(const s of chain){
-   // One spandrel accent per elevation, only beneath a central window.
-   if(height>=6&&(!hall||upper))for(const op of wall.openings??[]){
+   // Reserve a whole panel beneath the sill, with room for adjacent trim.
+   if(height>=6)for(const op of wall.openings??[]){
     if(!op.window||op.bars||op.type==='breach'||op.width<3||op.width>5.5)continue
     const at=op.distance-s.start
-    if(at-op.width/2<.65||at+op.width/2>s.length-.65||Math.abs(at+s.offset-length/2)>.5)continue
+    if(at-op.width/2<.65||at+op.width/2>s.length-.65)continue
     const front=(s.section?.front??'house')==='house',back=(s.section?.back??'house')==='house'
     if(front||back)s.braces.push({kind:'sill',left:at-op.width/2,right:at+op.width/2,front,back})
    }

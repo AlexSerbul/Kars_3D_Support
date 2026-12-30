@@ -1092,8 +1092,18 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   const sill=b.kind==='sill',rise=sill?2.41:panel
   function stud(x,w){strip(x-w/2,x+w/2,base+rise/2,base+rise/2,rise,.044)}
   if(b.kind==='studs'){
-   const count=Math.max(2,Math.round(width/1.6))
-   for(let k=1;k<count;k++)stud(b.left+k*width/count,.31)
+   for(const u of [1/3,2/3])stud(b.left+u*width,.32)
+   return
+  }
+  if(b.kind==='pier'){
+   stud((b.left+b.right)/2,.38)
+   return
+  }
+  if(b.kind==='knee'){
+   const h=Math.min(panel*.4,width*.95),topY=base+panel-.24
+   const a=b.direction<0?topY-h:topY
+   const z=b.direction<0?topY:topY-h
+   strip(b.left,b.right,a,z,.48,.04)
    return
   }
   if(sill){stud(b.left+.13,.26);stud(b.right-.13,.26)}
