@@ -1813,3 +1813,30 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(seen,['b',null])
  console.log('PASS only final native draw settles scene protection, including rejected and blank draws')
 }
+
+{
+ const {meadowMesh}=await import('./meadow.mjs')
+ const {pasture,growthAt}=await import('./growth.mjs')
+ const field=pasture()
+ for(let i=0;i<512;i+=17)for(let j=0;j<512;j+=13){
+  assert.equal(growthAt(i+.5,j+.5),field[j*512+i]/255)
+  assert.equal(growthAt(i-512.25,j+.75),growthAt(i-.25,j-511.25))
+ }
+ const t={west:-28,south:-6,w:40,h:32,surface:'grass',meadowSeed:734,layers:[]}
+ const m={terrain:t,objects:[],fixtures:[]}
+ const cache={}
+ let original,last=0
+ for(const d of [undefined,1.5,2,3,0,100]){
+  t.meadowDensity=d
+  const play=meadowMesh(m),draft=meadowMesh(m,true,undefined,cache)
+  for(const k of ['position','color','normal'])assert.deepEqual(play.geometry.attributes[k].array,draft.geometry.attributes[k].array)
+  const pos=play.geometry.attributes.position.array
+  original??=pos
+  assert.deepEqual(pos.subarray(0,original.length),original)
+  if(!d||d>3)assert.equal(pos.length,original.length)
+  else assert.ok(pos.length>last)
+  last=pos.length
+  for(const mesh of [play,draft]){mesh.geometry.dispose();mesh.material.dispose()}
+ }
+ console.log('PASS shared grass coordinates, stable additive scatter, density bounds and cached editor parity')
+}
