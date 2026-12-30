@@ -76,6 +76,29 @@ function groundHeights(t,ground,x0,z0,dx,dz,nx,nz){
   }
  }
 }
+function falloff(bounds,block,cover,dist,first){
+ const {nx,nz,xMin,xMax,zMin,zMax,dx,dz,diag}=bounds
+ const half=T.DataUtils.toHalfFloat
+ // Freestanding posts are not indoors. Only inaccessible air counts.
+ // Fade outward by a wall thickness so interpolated samples stay dry.
+ const slice=new Uint16Array(block.length).fill(half(1))
+ let enclosed=false
+ for(let j=zMin;j<zMax;j++)for(let i=xMin;i<xMax;i++){
+  const k=i+j*nx
+  if(cover[k]===2||cover[k]===1&&block[k]===0){dist[k]=0;enclosed=true;continue}
+  dist[k]=Math.min(3,i?dist[k-1]+dx:3,j?dist[k-nx]+dz:3,
+   j&&i?dist[k-nx-1]+diag:3,j&&i+1<nx?dist[k-nx+1]+diag:3)
+ }
+ if(!enclosed&&first)return null
+ for(let j=zMax-1;j>=zMin;j--)for(let i=xMax-1;i>=xMin;i--){
+  const k=i+j*nx
+  if(!dist[k]){slice[k]=0;continue}
+  dist[k]=Math.min(dist[k],i+1<nx?dist[k+1]+dx:3,j+1<nz?dist[k+nx]+dz:3,
+   j+1<nz&&i?dist[k+nx-1]+diag:3,j+1<nz&&i+1<nx?dist[k+nx+1]+diag:3)
+  if(dist[k]<2.3)slice[k]=half(Math.max(0,(dist[k]-.5)/1.8))
+ }
+ return slice
+}
 function different(a,b){
  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return true
  return false
@@ -104,7 +127,7 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
  const steps=levels.filter((y,i)=>!i||levels[i-1]<maxGround+22).slice(0,64)
  const cap=Math.min(1024,Math.floor(Math.sqrt(4194304/(steps.length+1))))
  const nx=Math.min(cap,w*3),nz=Math.min(cap,h*3),dx=w/nx,dz=h/nz,size=nx*nz
- const half=T.DataUtils.toHalfFloat,ground=new Uint16Array(size)
+ const ground=new Uint16Array(size)
  if(t)groundHeights(t,ground,x0,z0,dx,dz,nx,nz)
  if(steps.length<2)return t?{data:ground,nx,nz,x0,z0,w,h,heights:[],depth:1}:null
  // No covered pixel exists outside the lid and room bounds. Preserve
@@ -112,7 +135,8 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
  const xMin=Math.max(0,Math.floor((left-3-x0)/dx)-1),xMax=Math.min(nx,Math.ceil((right+3-x0)/dx)+1)
  const zMin=Math.max(0,Math.floor((bottom-3-z0)/dz)-1),zMax=Math.min(nz,Math.ceil((top+3-z0)/dz)+1)
  const block=new Uint8Array(size),cover=new Uint8Array(size),queue=new Int32Array(size)
- const dist=new Float32Array(size).fill(3),diag=Math.hypot(dx,dz),clear=half(1)
+ const dist=new Float32Array(size).fill(3)
+ const bounds={nx,nz,xMin,xMax,zMin,zMax,dx,dz,diag:Math.hypot(dx,dz)}
  function fill(points,value){
   let lo=nz,hi=0
   for(const p of points){const j=(p.y-z0)/dz;lo=Math.min(lo,Math.floor(j));hi=Math.max(hi,Math.ceil(j))}
@@ -144,24 +168,8 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
    if(closed)trace(points.at(-1),points[0])
   }
   exterior(block,nx,queue)
-  // Freestanding posts are not indoors. Only inaccessible air counts.
-  // Fade outward by a wall thickness so interpolated samples stay dry.
-  const slice=new Uint16Array(size).fill(clear)
-  let enclosed=false
-  for(let j=zMin;j<zMax;j++)for(let i=xMin;i<xMax;i++){
-   const k=i+j*nx
-   if(cover[k]===2||cover[k]===1&&block[k]===0){dist[k]=0;enclosed=true;continue}
-   dist[k]=Math.min(3,i?dist[k-1]+dx:3,j?dist[k-nx]+dz:3,
-    j&&i?dist[k-nx-1]+diag:3,j&&i+1<nx?dist[k-nx+1]+diag:3)
-  }
-  if(!enclosed&&!heights.length)continue
-  for(let j=zMax-1;j>=zMin;j--)for(let i=xMax-1;i>=xMin;i--){
-   const k=i+j*nx
-   if(!dist[k]){slice[k]=0;continue}
-   dist[k]=Math.min(dist[k],i+1<nx?dist[k+1]+dx:3,j+1<nz?dist[k+nx]+dz:3,
-    j+1<nz&&i?dist[k+nx-1]+diag:3,j+1<nz&&i+1<nx?dist[k+nx+1]+diag:3)
-   if(dist[k]<2.3)slice[k]=half(Math.max(0,(dist[k]-.5)/1.8))
-  }
+  const slice=falloff(bounds,block,cover,dist,!heights.length)
+  if(!slice)continue
   if(heights.length&&!different(slice,layers.at(-1)))continue
   heights.push(y);layers.push(slice)
  }
