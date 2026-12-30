@@ -1,3 +1,4 @@
+import {aperture} from './breach.mjs'
 import {makeAtlas,discardAtlas,markBand} from './fog-atlas.mjs'
 import * as T from './three.module.js'
 import {roomAt,portalGraph,roomState,hasUnderground,undergroundAt,floorChanges} from './rooms.mjs'
@@ -256,11 +257,11 @@ function blockWalls(ctx,map,y,width){
  const walls=new Path2D()
  // Pad ends by the jamb, independently of softness. Round caps would
  // close narrow open thresholds when width exceeds half the doorway.
- function segment(x,z,u,v){
+ function segment(x,z,u,v,padStart=true,padEnd=true){
   const len=Math.hypot(u-x,v-z)
   if(!len)return
   const dx=.6*(u-x)/len,dz=.6*(v-z)/len
-  walls.moveTo(x-dx,z-dz);walls.lineTo(u+dx,v+dz)
+  walls.moveTo(padStart?x-dx:x,padStart?z-dz:z);walls.lineTo(padEnd?u+dx:u,padEnd?v+dz:v)
  }
  for(const o of map.objects??[]){
   if(o.kind!=='Wall'||y<o.y-.025||y>=o.y+(o.rise??10)-.025)continue
@@ -271,15 +272,20 @@ function blockWalls(ctx,map,y,width){
    if(!b)break
    const dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz)
    if(!len)continue
-   let start=0
-   const solid=end=>{
+   let start=0,padStart=true
+   const solid=(end,padEnd=true)=>{
     if(end<=start)return
-    segment(a.x+dx*start/len,a.y+dz*start/len,a.x+dx*end/len,a.y+dz*end/len)
+    segment(a.x+dx*start/len,a.y+dz*start/len,a.x+dx*end/len,a.y+dz*end/len,padStart,padEnd)
    }
    for(const p of openings){
     const mid=p.distance-offset
     if(mid<0||mid>=len)continue
-    solid(mid-p.width/2);start=Math.max(start,mid+p.width/2)
+    if(p.type==='breach'){
+     const [l,r]=aperture(p,y-o.y)
+     if(r>l){solid(l-offset,false);start=Math.max(start,r-offset);padStart=false}
+     continue
+    }
+    solid(mid-p.width/2);start=Math.max(start,mid+p.width/2);padStart=true
    }
    solid(len);offset+=len
   }

@@ -1,3 +1,4 @@
+import {validCut} from './breach.mjs'
 import {plan,syncLights} from './prop-light.mjs'
 import {floorChanges} from './rooms.mjs'
 import {applyDoors} from './door-state.mjs'
@@ -58,7 +59,7 @@ export function validate(s){
      !['Floor','Foundation','FloorCut','Stairs','Wall','Gable','Patch','Flat','Shed'].includes(o.kind))errors.push('Invalid object '+o?.id)
   if(o?.kind==='Stairs'&&(!Array.isArray(o.stairs?.stops)||!Array.isArray(o.stairs?.steps)||!o.stairs.steps.length||o.stairs.steps.length!==o.stairs.stops?.length||!o.stairs.stops.every(point)))errors.push('Invalid stair stops')
   if(o?.roof?.openingPath&&(!Array.isArray(o.roof.openingPath)||o.roof.openingPath.length<3||!o.roof.openingPath.every(p=>number(p?.x)&&number(p?.y))))errors.push('Invalid infill path')
-  if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)||!o.openings.every(x=>number(x?.distance)&&number(x.width)&&number(x.height)&&x.width>0&&x.height>0)))errors.push('Invalid wall')
+  if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)||!o.openings.every(x=>number(x?.distance)&&number(x.width)&&number(x.height)&&x.width>0&&x.height>0&&(x.type!=="breach"||validCut(o,x)))))errors.push('Invalid wall')
  }
  for(const o of s.objects)if(o?.kind==='FloorCut'&&!s.objects.some(f=>f?.kind==='Floor'&&f.id===o.floorOwner))errors.push('Orphan opening')
  if(!Array.isArray(s.fixtures)||s.fixtures.length>8192||!s.fixtures.every(f=>f&&(!f.mount||point(f.mount.center)&&number(f.mount.heading)&&number(f.mount.scale))))errors.push('Invalid fixtures')

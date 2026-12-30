@@ -1,3 +1,4 @@
+import {breachHit} from './breach.mjs'
 import {makeRoof} from './roofs.js'
 
 // Clip the sweep to the interval in which the moving body overlaps a blocker.
@@ -66,7 +67,7 @@ export function airspace(map,edges,floors,terrain,{inside,mix,gap,length}){
    const range=interval(a,b,e.base-h+.0005,e.top-.0005)
    return range&&gap(mix(a,b,range[0]),mix(a,b,range[1]),p,q)<r+e.r
   }
-  for(const e of edges)if(e.type!=='seat'&&e.type!=='void'&&!far(e)&&hits(e,e.a,e.b))return false
+  for(const e of edges)if(e.type!=='seat'&&e.type!=='void'&&!far(e)&&(e.cut?breachHit(e,a,b,Math.max(0,r),h):hits(e,e.a,e.b)))return false
   for(const o of others)if(hits({base:o.y,top:o.y+o.height,r:o.radius},o,o))return false
   for(const f of solids){
    if(far(f))continue

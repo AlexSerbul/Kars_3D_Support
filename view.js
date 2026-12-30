@@ -1,3 +1,5 @@
+import {cutWidth} from './breach.mjs'
+import {breachMesh} from './breach-mesh.mjs'
 import {indexTerrain} from './terrain-index.mjs'
 export {indexTerrain}
 import {paintField,paintMap,updatePaintMap} from './paint.mjs'
@@ -746,7 +748,7 @@ function finishShader(shader){
  bool stone=karsFinish.x==1.||karsFinish.y==1.||max(karsFinish.x,karsFinish.y)>2.;
  capSide=position.z;
  bool splitCap=stone&&normal.y>.99&&(karsFinish.x==2.||karsFinish.y==2.||min(karsFinish.x,karsFinish.y)==0.);
- faceStyle=splitCap?vec2(-1.,karsFinish.x==1.||karsFinish.x>2.?1.:-1.):abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
+ faceStyle=karsFinish.x==5.?vec2(-2.,0.):splitCap?vec2(-1.,karsFinish.x==1.||karsFinish.x>2.?1.:-1.):abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
  `)
  shader.fragmentShader=`
  varying vec2 wallUV;
@@ -758,7 +760,14 @@ function finishShader(shader){
  #include <color_fragment>
  vec2 uvWall=wallUV;
  vec2 fw=max(fwidth(uvWall),vec2(.001));
- if(faceStyle.x<0.)diffuseColor.rgb=capSide*faceStyle.y>0.?vec3(.305,.237,.154):vec3(.061,.024,.018);
+ if(faceStyle.x< -1.5){
+  vec2 fault=vec2(uvWall.x+.71*capSide,uvWall.y-.36*capSide);
+  float shard=wallNoise(floor(fault*vec2(1.72,3.4)));
+  float grain=wallNoise(floor(fault*11.));
+  float ridge=smoothstep(.47,.71,abs(capSide));
+  diffuseColor.rgb=mix(vec3(.068,.049,.035),vec3(.24,.175,.12),.45*shard+.15*grain+.40*ridge);
+ }
+ else if(faceStyle.x<0.)diffuseColor.rgb=capSide*faceStyle.y>0.?vec3(.305,.237,.154):vec3(.061,.024,.018);
  else if(faceStyle.x>.5){
   if(faceStyle.x>2.5){
    float course=faceStyle.x>3.5?2.58:1.72;
@@ -1056,8 +1065,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const base=.5,top=.42,panel=H-base-top
  const lip=butt?Math.min(.02,w/2):0
  timber(0x462b24,mid+lip/2,top,w-lip,1.04,H-top)
- const footStart=(o.openings??[]).some(op=>!op.window&&Math.abs(op.distance-at+op.width/2-a)<.0001)?.095:lip
- const footEnd=(o.openings??[]).some(op=>!op.window&&Math.abs(op.distance-at-op.width/2-b)<.0001)?.095:0
+ const footStart=(o.openings??[]).some(op=>op.type!=="breach"&&!op.window&&Math.abs(op.distance-at+op.width/2-a)<.0001)?.095:lip
+ const footEnd=(o.openings??[]).some(op=>op.type!=="breach"&&!op.window&&Math.abs(op.distance-at-op.width/2-b)<.0001)?.095:0
  if(w>footStart+footEnd)timber(0x65402c,mid+(footStart-footEnd)/2,base,w-footStart-footEnd,1.04)
  let cursor
  if(joinedLeft||joinedRight){
@@ -1091,7 +1100,24 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  if(b>lastStart)timber(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
  }
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
- const t=op.distance-at;run(last,t-op.width/2);last=t+op.width/2
+ const t=op.distance-at
+ if(op.type==='breach')op={...op,width:cutWidth(o,op,at,L)}
+ run(last,t-op.width/2);last=t+op.width/2
+ if(op.type==='breach'){
+  const g=breachMesh(op,o.y)
+  if(!g.attributes.position.count){g.dispose();continue}
+  sides=pair(t)
+  panelData(g,paintInfo(section,edge,at+t,bond))
+  for(const first of g.userData.broken)for(let k=first;k<first+3;k++)g.attributes.karsFinish.setX(k,5)
+  delete g.userData.broken
+  const color=o.tint??(qa?0x897e70:0xd6bb90),opts={color,roughness:.87}
+  const mesh=new T.Mesh(g,edge?sectionMaterial('breach-'+color,opts):new T.MeshStandardMaterial(opts))
+  mesh.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
+  mesh.rotation.y=r;mesh.castShadow=mesh.receiveShadow=mesh.userData.arch=true
+  tagZone(mesh,zone);trackEdge(mesh,edge);trackPartition(mesh);levels[level].add(mesh)
+  sides=null
+  continue
+ }
  openingSides.set(op.id,pair(t))
  const sill=op.window?Math.min(3,H):0
  const head=Math.min(H,sill+(op.height??(op.window?4:8)))

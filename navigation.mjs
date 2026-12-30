@@ -1,3 +1,4 @@
+import {breachHit,cutWidth} from './breach.mjs'
 import {catalog} from './environment.mjs'
 import {legacyName} from './legacy.mjs'
 import {crossesLocked,undergroundAt} from './rooms.mjs'
@@ -145,9 +146,17 @@ export function geometry(map){
     edge(at(lo+(lo>0?r:0)),at(hi-(hi<len?r:0)),r,o.y,o.y+o.rise)
    }
    for(const opening of [...o.openings].sort((u,v)=>u.distance-v.distance)){
-    const lo=opening.distance-offset-opening.width/2,hi=lo+opening.width
-    if(lo<last||hi>len)continue
+    const cut=opening.type==='breach'
+    const width=cut?cutWidth(o,opening,offset,len):opening.width
+    const lo=opening.distance-offset-width/2,hi=lo+width
+    if(lo<last-(cut?1e-6:0)||hi>len)continue
     solid(last,lo)
+    if(cut){
+     edge(at(lo),at(hi),.5,o.y,o.y+o.rise,'breach')
+     edges.at(-1).cut={rows:opening.breach.profile,lo:opening.distance-width/2,width}
+     last=hi
+     continue
+    }
     const sill=opening.window?3:0
     if(sill)edge(at(lo),at(hi),0,o.y,o.y+sill)
     if(opening.window)edge(at(lo),at(hi),0,o.y+sill,o.y+sill+opening.height,'glass')
@@ -238,6 +247,7 @@ export function geometry(map){
    const dy=b.y-a.y
    if(Math.min(a.y,b.y)>e.top||Math.max(a.y,b.y)<e.base)continue
    if(Math.min(a.x,b.x)>e.right||Math.max(a.x,b.x)<e.left||Math.min(a.z,b.z)>e.back||Math.max(a.z,b.z)<e.front)continue
+   if(e.cut){if(breachHit(e,a,b))return false;continue}
    const t=dy?(e.base-a.y)/dy:0,u=dy?(e.top-a.y)/dy:1
    if(blocks(a,b,Math.max(0,Math.min(t,u)),Math.min(1,Math.max(t,u)),e))return false
   }
@@ -276,6 +286,8 @@ export function geometry(map){
     for(const e of bins.get(key)??[])if(e.type!=='seat'&&e.right>=left&&e.left<=right&&e.front<=back&&e.back>=front)nearby.add(e)
    }
   }
+  let prior
+  const cuts=follows?[...nearby].filter(e=>e.cut):[]
   for(let i=0;i<=n;i++){
    const p=mix(a,b,n?i/n:0),y=surface(p)
    if(y===null||!follows&&Math.abs(y-p.y)>1.01)return false
@@ -283,6 +295,8 @@ export function geometry(map){
    if(follows){
     if(terrain==null||Math.abs(y-terrain)>.01)return false
     p.y=y
+    for(const e of cuts)if(breachHit(e,prior??p,p,Math.max(0,r-eps),h))return false
+    prior=p
    }
    low=Math.min(low,p.y);high=Math.max(high,p.y+h)
    for(const box of boxes)if(overlaps(box,p,box.step?r:Math.max(0,r-.01),h))return false
@@ -295,6 +309,7 @@ export function geometry(map){
   }
   for(const e of nearby){
    if(e.base>=high||e.top<=low)continue
+   if(e.cut){if(!follows&&breachHit(e,a,b,Math.max(0,r-eps),h))return false;continue}
    // Furniture transforms from Unity can drift by fractions of a board pixel.
    if(segmentGap(a,b,e.a,e.b)<r+e.r-(e.type==='prop'?.01:eps))return false
   }
@@ -331,6 +346,7 @@ export function geometry(map){
    if(e.type==='seat'||e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
    if(e.type==='foundation'&&entries.get(stops)?.stairs.slab===e.foundation)continue
    if(e.right<Math.min(a.x,b.x)-r||e.left>Math.max(a.x,b.x)+r||e.front>Math.max(a.z,b.z)+r||e.back<Math.min(a.z,b.z)-r)continue
+   if(e.cut){if(breachHit(e,a,b,Math.max(0,r-eps),h))return false;continue}
    const gap=segmentGap(a,b,e.a,e.b)
    if(gap>=r+e.r-eps)continue
    if(e.type==='solid'){

@@ -1434,3 +1434,39 @@ import {playElevations} from './rooms.mjs'
  workerProps([])
  console.log('PASS optional prop validation, missing library lights, Core isolation and worker footprint')
 }
+{
+ const profile=[{y:0,left:8,right:12},{y:6,left:6,right:14},{y:10,left:6,right:14}]
+ const op={type:'breach',distance:10,width:8,height:10,breach:{id:'gap',seed:19,profile}}
+ const wall={id:'wall',kind:'Wall',y:0,rise:10,points:[{x:-10,y:0},{x:10,y:0}],openings:[op]}
+ const map={...landing(),objects:[wall],fixtures:[],doors:[],terrain:{w:40,h:40,west:-20,south:-20,surface:'grass'}}
+ assert.deepEqual(validate(map),[])
+ const g=geometry(map),a=p(0,0,-4),b=p(0,0,4)
+ assert(g.walk(a,b,1.95,5))
+ assert(!g.walk(a,b,2.1,5))
+ assert(g.clear(p(3,5,-4),p(3,5,4),true))
+ assert(!g.clear(p(3,1,-4),p(3,1,4),true))
+ assert(!g.clear(p(-4,2,-.6),p(4,2,.6),true))
+ assert(g.flight().free(p(0,6,-4),p(0,6,4),3.8,2,[]))
+ assert(!g.flight().free(p(0,6,-4),p(0,0,4),3.8,2,[]))
+ const raised=structuredClone(map)
+ raised.objects[0].openings[0].breach.profile.splice(0,1,{y:0,left:10,right:10},{y:2,left:10,right:10})
+ const sill=geometry(raised)
+ assert(!sill.walk(a,b,.5,4))
+ assert(!sill.clear(p(0,1,-4),p(0,1,4),true))
+ assert(sill.clear(p(0,4,-4),p(0,4,4),true))
+ assert(sill.flight().free(p(0,4,-4),p(0,4,4),1,2,[]))
+ const reversed=structuredClone(wall)
+ reversed.y=10;reversed.id='upper';reversed.points.reverse()
+ reversed.openings[0].breach.profile=[{y:0,left:6,right:14},{y:6,left:10,right:10},{y:10,left:10,right:10}]
+ const stack=geometry({...map,objects:[wall,reversed]})
+ assert(stack.flight().free(p(0,8,-4),p(0,8,4),1,4,[]))
+ assert(!stack.flight().free(p(0,8,-4),p(0,8,4),1,8,[]))
+ assert(stack.clear(p(0,9,-4),p(0,11,4),true))
+ assert(!stack.clear(p(0,17,-4),p(0,17,4),true))
+ for(const bad of [{y:1,left:15,right:16},{y:1,left:11,right:9},{y:6,left:9,right:10}]){
+  const invalid=structuredClone(map)
+  invalid.objects[0].openings[0].breach.profile.splice(1,0,bad)
+  assert(validate(invalid).includes('Invalid wall'))
+ }
+ console.log('PASS breach sight, depth, swept walking, flying, sill, reversed stack and invalid profiles')
+}
