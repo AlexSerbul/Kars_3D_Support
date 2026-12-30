@@ -55,7 +55,7 @@ function lookup(name,texture,side,rows){return `
    uv=vec2(-sign(d.z)*d.x,d.y)/a.z;
   }
   vec3 viewRay=vec3(uv,-1.)*max(max(a.x,a.y),a.z);
-  uv=clamp(uv*.5+.5,vec2(.5/${side}.),vec2(1.-.5/${side}.));
+  uv=clamp(uv*.5+.5,vec2(.5/${side}),vec2(1.-.5/${side}));
   uv=(uv+vec2(mod(face,3.),floor(face/3.)+float(i)*2.))/vec2(3.,${rows});
   vec4 plane=texture2D(${texture},uv);
   if(plane.r>.99)return 1.;
@@ -69,7 +69,7 @@ const visibility=`
  uniform int areaCount;
  uniform vec4 areaCenters[${slots}];
  uniform vec4 areaAxes[${slots}];
- ${lookup('transmission','areaDepth',side,slots*2+'.')}
+ ${lookup('transmission','areaDepth',side+'.',slots*2+'.')}
 `
 export function materialContact(shader){
  Object.assign(shader.uniforms,uniforms)
@@ -197,7 +197,7 @@ export function lampShader(shader){
  uniform sampler2D karsLampDepth;
  uniform int karsLampRows;
  uniform int karsLampIndex[${lampCapacity+2}];
- ${lookup('lampReach','karsLampDepth',lampSide,'float(karsLampRows)*2.')}
+ ${lookup('lampReach','karsLampDepth','(float(textureSize(karsLampDepth,0).x)/3.)','float(karsLampRows)*2.')}
  `+shader.fragmentShader
 }
 export function releaseLampAtlas(){
@@ -224,7 +224,8 @@ export function projectLamps(renderer,scene,lamps,active){
   if(!lamp.intensity||lamp.distance<0)continue
   lampIndex.value[index]=++slot
   if(!lampAtlas){
-   lampAtlas=new T.WebGLRenderTarget(lampSide*3,lampSide*2*rows,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,generateMipmaps:false})
+   const size=Math.min(lampSide,Math.floor(renderer.capabilities.maxTextureSize/(rows*2)))
+   lampAtlas=new T.WebGLRenderTarget(size*3,size*2*rows,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,generateMipmaps:false})
    lampAtlas.scissorTest=true
    lampDepth.value=lampAtlas.texture
    lampRows.value=rows
@@ -232,7 +233,7 @@ export function projectLamps(renderer,scene,lamps,active){
   const p=lamp.position,r=lamp.distance||650
   const key=[revision,p.x,p.y,p.z,r].join(':')
   if(lampKeys[slot]===key)continue
-  drawFaces(renderer,scene,slot,p,r,lampSide,lampAtlas,lampLayer)
+  drawFaces(renderer,scene,slot,p,r,lampAtlas.width/3,lampAtlas,lampLayer)
   lampKeys[slot]=key
  }
 }

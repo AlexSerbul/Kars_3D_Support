@@ -1352,7 +1352,7 @@ function releasePreviews(){
 }
 const props=propLayer({scene,invalidate,tagZone,retirePreview,editing:()=>!!draftWalls,
  limit:()=>storeyLimit,eye:()=>cam.position.y,
- dirty:()=>{selection.changed();populationVersion++;dirtyShadows()},apply:applyReveal,visible:visibleProp,
+ dirty:()=>{selection.changed();populationVersion++;dirtyShadows()},apply:m=>applyReveal(m,false),visible:visibleProp,
  visibleFire:s=>!s.sides||!wallStatus||s.sides.some(k=>!wallStatus.has(k)||wallStatus.get(k)===2)})
 const selection=selectionLayer(scene,cam,()=>levels.flatMap(g=>g.children.filter(m=>m.isMesh&&
  (m.userData.editorId||m.userData.editorIds||m.userData.hosts))).concat(props.targets()),invalidate)
@@ -2272,7 +2272,12 @@ export function render(){
  cachedSun.draw(scene,cam,pawns,leaves,lamps)
  if(prepareUpper&&painted&&!localSwap&&populated())primeUpper()
  if(draftWalls)selection.paint()
- renderer.render(scene,cam)
+ // Keep shadow-only shells for shadow refreshes. Neither color nor depth
+ // receives these materials, so skip their ordinary draws on cached frames.
+ const skip=!renderer.shadowMap.enabled||(!renderer.shadowMap.autoUpdate&&!renderer.shadowMap.needsUpdate)
+ if(skip)for(const mask of masks.values())mask.visible=false
+ try{renderer.render(scene,cam)}
+ finally{if(skip)for(const mask of masks.values())mask.visible=true}
  glow(renderer,cam,setting('shaderStyle','core')==='grim',controls.getDistance())
  releaseGround()
  if(targeted)figureEdges(renderer,cam,pawns)
@@ -2912,11 +2917,11 @@ function surfaceShader(mat,finish){
   coat(shader)
  }
 }
-function applyReveal(mesh){
+function applyReveal(mesh,architecture=true){
   if(mesh.isMesh&&!mesh.userData.ground)blocker(mesh)
  if(!mesh.isMesh)return
  const originalMat=original.get(mesh)??mesh.material
- if(mesh.userData.propHost==null&&!mesh.userData.ground&&!mesh.userData.terrain&&!mesh.userData.meadow&&mesh.castShadow&&!originalMat?.transparent)barrier(mesh)
+ if(architecture&&mesh.userData.propHost==null&&!mesh.userData.ground&&!mesh.userData.terrain&&!mesh.userData.meadow&&mesh.castShadow&&!originalMat?.transparent)barrier(mesh)
  for(const mat of [originalMat].flat()){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true

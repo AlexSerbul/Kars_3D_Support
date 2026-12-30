@@ -1656,6 +1656,12 @@ import {playElevations} from './rooms.mjs'
  geometryChanged();project();assert.equal(draws,36)
  lights[18].castShadow=lights[19].castShadow=false
  project();assert.equal(draws,60);assert.equal(slots.value[19],3)
+ // Even a full pool with hardware shadows off fits the texture limit.
+ for(const l of lights)l.intensity=1
+ project()
+ assert.equal(rows.value,20)
+ assert.ok(depth.value.image.height<=renderer.capabilities.maxTextureSize)
+ assert.equal(slots.value[19],19)
  releaseLampAtlas()
  assert.equal(rows.value,0);assert.equal(depth.value,null)
  console.log('PASS Grim unshadowed lamps, six faces per source, packed Build slots, cached brightness and geometry invalidation')
