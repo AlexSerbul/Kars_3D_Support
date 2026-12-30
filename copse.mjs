@@ -102,7 +102,9 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
       material.customProgramCacheKey=()=> 'kars-forest-range-leader-1'
      }
      else if(upper)cell.upper.push(part)
-     const depth=coverage(part)
+     // In forest batches, coverage earns its cost on alpha-tested leaves.
+     // Keep the full pass for other scenery, including dense interiors.
+     const depth=spec.category==='forest'&&!material.alphaTest?null:coverage(part)
      if(depth){part.userData.preDepth=depth;scene.add(depth)}
      if(!src.geometry.boundingBox)src.geometry.computeBoundingBox()
      const box=src.geometry.boundingBox
