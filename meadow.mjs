@@ -1,6 +1,6 @@
 import {growthAt} from './growth.mjs'
 import {paintField} from './paint.mjs'
-import {continued} from './roads.mjs'
+import {continued,roadField} from './roads.mjs'
 import * as T from './three.module.js'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
 import {catalog} from './environment.mjs'
@@ -29,7 +29,7 @@ function flatHeight(t){
  for(let i=1;i<t.samples.length;i++)if(t.samples[i]!==y)return null
  return y
 }
-function plantingArea(m,flat){
+function plantingArea(m,flat,roads){
  const t=m.terrain,faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const bins=new Map(),key=(x,z)=>x+','+z,cell=x=>Math.floor(x/10)
  function insert(x,z,X,Z,hit){
@@ -56,7 +56,14 @@ function plantingArea(m,flat){
   }
   for(let i=o.closed?0:1;i<pts.length;i++)line(pts[(i+pts.length-1)%pts.length],pts[i],r)
  }
- for(const l of Array.isArray(t.layers)?t.layers:[])if(l?.tool==='Road')path(continued(t,l),l.radius*1.35+.7)
+ let roadCount=0
+ for(const l of Array.isArray(t.layers)?t.layers:[])if(l?.tool==='Road'){
+  path(continued(t,l),l.radius*1.35+.7)
+  roadCount++
+ }
+ // Rounded junctions can extend past both individual verge strips. Use
+ // the same coverage as the ground shader. The second channel is tire wear.
+ const mask=roadCount>1?(roads===undefined?roadField(t):roads):null
  for(const o of m.objects)path(o,o.stairs?(o.width??6)/2+1.5:1.6)
  for(const r of m.rooms??[])if(!r.orphan&&!r.openTop)path({...r,closed:true},1)
  for(const f of m.fixtures){
@@ -68,6 +75,10 @@ function plantingArea(m,flat){
  return (x,z)=>{
   if(x<t.west+1.3||z<t.south+1.3||x>t.west+t.w-1.3||z>t.south+t.h-1.3)return
   for(const hit of bins.get(key(cell(x),cell(z)))??[])if(hit(x,z))return
+  if(mask){
+   const col=Math.floor((x-t.west)*mask.width/t.w),row=Math.floor((z-t.south)*mask.height/t.h)
+   if(mask.data[2*(row*mask.width+col)]>=128)return
+  }
   if(flat!=null)return flat
   const y=terrainHeight(t,{x,z},faces)
   if(!Number.isFinite(y))return
@@ -94,10 +105,10 @@ function patch(x,z,seed){
  return (1-v)*((1-u)*noise(i,j)+u*noise(i+1,j))+v*((1-u)*noise(i,j+1)+u*noise(i+1,j+1))
 }
 
-export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain):null,cache){
+export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain):null,cache,roads){
  const t=m.terrain
  if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(!field&&(t.surface??'grass')!=='grass'))return null
- const {pos,rgb,n,patches}=cache&&editing?paintedBlades(m,field,cache):blades(m,editing,field,false)
+ const {pos,rgb,n,patches}=cache&&editing?paintedBlades(m,field,cache,roads):blades(m,editing,field,false,roads)
  if(!n)return null
  const g=new T.BufferGeometry()
  g.setAttribute('position',new T.BufferAttribute(pos.length===n?pos:pos.slice(0,n),3))
@@ -149,10 +160,10 @@ export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain)
  return mesh
 }
 
-function blades(m,editing,field,complete){
+function blades(m,editing,field,complete,roads){
  const t=m.terrain
  const flat=flatHeight(t)
- const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m,flat),faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m,flat,roads),faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
  const winter=t.biome==='krezk'
  const densityScale=!winter&&[1.5,2,3].includes(t.meadowDensity)?t.meadowDensity:1
@@ -227,11 +238,12 @@ function blades(m,editing,field,complete){
 // Only the editing mesh owns this cache. The seed resets per cell, so
 // removing a whole tuft cannot affect the random sequence of another.
 // Keep ordered, compact buffers for the same bounds and shadow behavior.
-function paintedBlades(m,field,cache){
- const key=JSON.stringify([m.objects,m.rooms,m.terrain.meadowSeed,m.terrain.meadowDensity])
- if(cache.layout!==key){
-  const all=blades(m,true,null,true)
-  cache.layout=key
+function paintedBlades(m,field,cache,roads){
+ const key=JSON.stringify([m.objects,m.rooms,m.terrain.meadowSeed,m.terrain.meadowDensity,m.terrain.biome,
+  roads===undefined?m.terrain.layers?.filter(l=>l?.tool==='Road'):null])
+ if(cache.layout!==key||cache.roads!==roads){
+  const all=blades(m,true,null,true,roads)
+  cache.layout=key;cache.roads=roads
   cache.all={pos:all.pos.slice(0,all.n),rgb:all.rgb.slice(0,all.n),patches:all.patches}
  }
  const all=cache.all,patches=[]

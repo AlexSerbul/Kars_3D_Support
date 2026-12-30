@@ -1869,7 +1869,7 @@ export function patchPaint(data){
  const changed=updatePaintMap(mat.paintMap,field)
  if(changed&&t.meadowSeed!=null){
   const group=mesh.parent,old=group.children.find(m=>m.userData.meadow)
-  const next=meadowMesh(data,true,field,cache.meadow??={})
+  const next=meadowMesh(data,true,field,cache.meadow??={},mat.roadMap?.roadMask.value.image??null)
   if(old){
    group.remove(old);old.geometry.dispose()
    if(renderer.properties.get(old.material).currentProgram)pendingGround.add(old.material)
@@ -1912,6 +1912,7 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(ground){
  const cache=(draftWalls||standalonePaint)?(paintCaches.get(reuse.land)??{}):undefined
  const field=reuse.land&&reuse.grass?null:paintField(ground,cache)
+ let roadPixels=reuse.land?.material.roadMap?.roadMask.value.image??null
  const decks=cellarDecks(a)
  if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples||field||decks.length){
  const t=ground.samples?ground:{...ground,samples:new Float32Array((ground.w+1)*(ground.h+1))},faces=new Map(t.faces?.map(f=>[f.cell,f]))
@@ -1956,12 +1957,13 @@ export function build(a,qa,retainCamera=false,reuse={}){
   if(cache)paintCaches.set(mesh,cache)
   mesh.material.paintMap=paintMap(t,field,mesh.material)
   mesh.material.roadMap=roadMap(t,mesh.material)
+  roadPixels=mesh.material.roadMap?.roadMask.value.image??null
  }
  mesh.userData.terrain=true
  indexTerrain(mesh)
  levels[level].add(mesh);surfaces.push(mesh)
  }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'plainEarth',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
- const grass=reuse.grass??meadowMesh(a,true,field)
+ const grass=reuse.grass??meadowMesh(a,true,field,undefined,roadPixels)
  if(grass)levels[level].add(grass)
  if(qa){
  const t=a.terrain,g=new T.PlaneGeometry(t.w,t.h,t.w,t.h);g.rotateX(-Math.PI/2)
