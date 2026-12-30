@@ -9,7 +9,7 @@ export function prepareClimate(map){
  count.value=Math.min(64,changes.length)
  cuts.value.set(changes.slice(0,64))
 }
-import {fireWidths} from './daylight.mjs'
+import {fireBowls,fireWidths} from './daylight.mjs'
 import * as T from './three.module.js'
 
 // Share a switch between all scene materials, including deferred prop loads.
@@ -34,12 +34,14 @@ export function atmosphere(style,sky,sun,n,distance){
 // including when the GM cuts away the roof or views a tunnel from above.
 function climate(shader){
  lampShader(shader)
+ shader.uniforms.grimBowls={value:fireBowls}
  shader.uniforms.grimFirst=firstFloor
  shader.uniforms.grimCount=count
  shader.uniforms.grimCuts=cuts
  shader.uniforms.grimActive=enabled
  shader.fragmentShader=`
  #define GRIM_CLIMATE
+ uniform float grimBowls[${fireBowls.length}];
  uniform bool grimActive;
  uniform bool grimFirst;
  uniform int grimCount;
@@ -199,6 +201,7 @@ export function shapeFire(lamp,source,night,gain){
  const scale=Math.min(2.5,Math.max(.15,source.height||1))
  // A small flame on a table should illuminate the table, not both walls.
  // Positive decay uses Three's distance falloff.
+ lamp.userData.beacon=source.beacon===true
  const well=source.mouth!=null
  const small=well?0:1-T.MathUtils.smoothstep(scale,.43,.83)
  const reach=(well?11:6)+7*scale

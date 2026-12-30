@@ -3,10 +3,12 @@ import {lampCapacity} from './light-pool.mjs'
 // Three sorts shadow casters first and keeps insertion order within each
 // group. The same uniform array backs every built-in lit material.
 const bands=new Float32Array((lampCapacity+2)*2)
+export const fireBowls=new Float32Array(lampCapacity+2)
 export const fireWidths=new Float32Array(lampCapacity+2)
 export function lampFloors(lamps){
  let index=0
  for(const shadow of [true,false])for(const l of lamps)if(l.castShadow===shadow){
+  fireBowls[index>>1]=l.userData.beacon?1:0
   fireWidths[index>>1]=l.userData.fireWidth??0
   bands[index++]=l.userData.low??-1e7
   bands[index++]=l.userData.high??1e7
@@ -103,6 +105,17 @@ export function fireCurve(){
    vec3 karsDelta=pointLight.position-geometryPosition;
    if((pointLight.distance==0.||dot(karsDelta,karsDelta)<pointLight.distance*pointLight.distance)
      && karsY>=karsRange.x && karsY<karsRange.y && any(notEqual(pointLight.color,vec3(0.)))){
+    #ifdef GRIM_CLIMATE
+    if(grimActive&&grimBowls[ ${index} ]>0.){
+     // Soft downward cone in world space. Works at any fixture scale.
+     float down=dot(karsDelta,viewMatrix[1].xyz);
+     if(down>0.){
+      float lateral2=max(0.,dot(karsDelta,karsDelta)-down*down);
+      float gap=sqrt(lateral2)/max(down,.001);
+      pointLight.color*=.035+.965*smoothstep(.115,.655,gap);
+     }
+    }
+    #endif
     ${code}
    }`
  }

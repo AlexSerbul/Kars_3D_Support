@@ -1404,6 +1404,7 @@ function lightFrame(now){
  for(const lamp of lamps.children){
   lamp.intensity=0
   lamp.userData.fireWidth=0
+  lamp.userData.beacon=false
   // The two casters sort first when shadows are enabled. Mark the
   // unused tail so empty Build slots cost no additional shading.
   if(packedLights&&!lamp.userData.flame)lamp.distance=sun.castShadow?-1:0
@@ -1419,7 +1420,12 @@ function lightFrame(now){
   if(source.blaze){
    fireLamp(lamp,source,night,slot.gain)
    if(grim)shapeFire(lamp,source,night,slot.gain)
-   if(lamp.castShadow&&lamp.userData.range!==lamp.distance){lamp.userData.range=lamp.distance;cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true}
+   // A linked light can have the same radius in both styles. Rebuild
+   // its housing shadow on a style change even when range stays fixed.
+   if(lamp.castShadow&&(lamp.userData.range!==lamp.distance||lamp.userData.grim!==grim)){
+    lamp.userData.range=lamp.distance;lamp.userData.grim=grim
+    cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true
+   }
   }
  }
  lampFloors(lamps.children)

@@ -12,11 +12,15 @@ import {attachFire} from './fire.mjs'
 
 import {woodland} from './copse.mjs'
 import {crownLine} from './tree-size.mjs'
+// The Beacon's broad bed of coals lights from above its entire rim.
+// Its own point shadow would project a hard disk many feet across.
+// Apply its soft falloff in the light function. Keep all other occluders.
+const beacon=spec=>spec?.id==='kars-scene-editor:object-beacon-brazier'
 // A translucent lantern cage cannot be represented by an opaque point
 // shadow at the flame. Skip just that emitter's cube faces. Three builds
 // modelViewMatrix per draw, including cached shadow passes. Keep shared
 // geometry, world transforms, sun and neighbouring lights untouched.
-function lanternHousing(a,m){
+function sourceHousing(a,m){
  let z
  m.onBeforeShadow=(_r,_object,_eye,camera)=>{
   if(!a.lights.some(s=>s.fixedLamp?.shadow.camera===camera&&s.fixedLamp.userData.fireWidth>0))return
@@ -176,6 +180,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   }
   const lights=ghost?[]:sources(f).map(s=>({...s,level,sides,position:new T.Vector3(s.point.x,s.point.y,-s.point.z),
    on:true,pigment:s.color,color:new T.Color(s.color),distance:s.range,intensity:s.power}))
+  if(beacon(spec))for(const light of lights)light.beacon=true
   emitters.push(...lights)
   const editorTree=!!spec?.tree&&editing()
   const signature=!ghost&&f.id&&spec&&(!spec.tree||editorTree)?JSON.stringify(f):null
@@ -234,7 +239,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
     }else{
      m.castShadow=!flat;m.receiveShadow=true;m.userData.propHost=f.id
      // Every physical fixture can obstruct a pawn, regardless of its catalog revision.
-     if(a.lights.length&&spec.tags?.includes('lamp'))lanternHousing(a,m)
+     if(a.lights.length&&(spec.tags?.includes('lamp')||beacon(spec)))sourceHousing(a,m)
      a.parts.push(m);bindPart(a,m);apply(m)
     }
    })

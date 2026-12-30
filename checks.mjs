@@ -1712,3 +1712,24 @@ import {playElevations} from './rooms.mjs'
  assert.equal(calls,3)
  console.log('PASS entry shader queue, visible materials, interrupted double-sided disposal, context loss and fallback')
 }
+
+{
+ const {lampFloors,fireBowls}=await import('./daylight.mjs')
+ const {shapeFire}=await import('./grim.mjs')
+ const T=await import('./three.module.js')
+ const lamps=[false,true,true,false].map(castShadow=>{
+  const l=new T.PointLight(0xffb365,1,25)
+  l.castShadow=castShadow
+  return l
+ })
+ const source={beacon:true,strength:1,height:2.04,distance:40}
+ shapeFire(lamps[0],source,0,1)
+ shapeFire(lamps[2],source,1,1)
+ lampFloors(lamps)
+ assert.deepEqual(Array.from(fireBowls.slice(0,4)),[0,1,1,0])
+ shapeFire(lamps[0],{...source,beacon:undefined},1,1)
+ lamps.forEach(l=>l.castShadow=false)
+ lampFloors(lamps)
+ assert.deepEqual(Array.from(fireBowls.slice(0,4)),[0,0,1,0])
+ console.log('PASS Grim brazier cone follows sorted and reassigned sources with and without shadows')
+}
