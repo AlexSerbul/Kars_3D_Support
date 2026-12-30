@@ -246,7 +246,8 @@ function miniatureCoat(shader){
   float edge=grazing*grazing;
   float cap=sky*sky;
   vec3 lift=.115*diffuseColor.rgb*(.13+.87*cap)+vec3(.022*edge+.0012)*cap;
-  lift+=deep*edge*grazing*(.067*min(sky,.72)+.008);
+  float sheen=1.-.39*roughnessFactor*(1.-metalnessFactor);
+  lift+=deep*edge*grazing*(.067*min(sky,.72)+.008)*sheen;
   outgoingLight+=vec3(.69,.825,1.)*lift*shadow;
  }
  #include <opaque_fragment>`)
