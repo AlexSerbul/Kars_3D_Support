@@ -3,9 +3,11 @@ import {lampCapacity} from './light-pool.mjs'
 // Three sorts shadow casters first and keeps insertion order within each
 // group. The same uniform array backs every built-in lit material.
 const bands=new Float32Array((lampCapacity+2)*2)
+export const fireWidths=new Float32Array(lampCapacity+2)
 export function lampFloors(lamps){
  let index=0
  for(const shadow of [true,false])for(const l of lamps)if(l.castShadow===shadow){
+  fireWidths[index>>1]=l.userData.fireWidth??0
   bands[index++]=l.userData.low??-1e7
   bands[index++]=l.userData.high??1e7
  }
@@ -56,7 +58,12 @@ export function fireCurve(){
   float rim=1.-smoothstep(outer*.94,outer,lightDistance);
   light.color*=(.44*core+.56*dim*mix(dim,1.,.36))*rim;
  }else{${old}}`)
- const direct=chunks.lights_fragment_begin
+ const sun='getDirectionalLightInfo( directionalLight, directLight );'
+ const direct=chunks.lights_fragment_begin.replace(sun,sun+`
+ #ifdef GRIM_SURFACES
+ if(grimCellar){directLight.visible=false;directLight.color=vec3(0.);}
+ #endif
+ `)
  const start=direct.indexOf(point),end=direct.indexOf(';',direct.indexOf('RE_Direct(',start))+1
  const first=direct.lastIndexOf('#pragma unroll_loop_start',start)
  const lastLoop=direct.indexOf('#pragma unroll_loop_end',end)
@@ -71,6 +78,25 @@ export function fireCurve(){
  // share one short loop, including on devices with many local emitters.
  const plain=body.slice(0,body.indexOf('#if'))+body.slice(body.indexOf('RE_Direct('))
  function shade(code,index){
+  // Approximate lit air only at surfaces receiving this exact light.
+  // The direct color already carries slot fade, radial cutoff and shadow.
+  code=code.replace('RE_Direct(', `
+   #ifdef GRIM_SURFACES
+    float width=grimWidths[ ${index} ];
+    if(grimActive&&width>0.){
+     float d2=dot(karsDelta,karsDelta);
+     float front=max(0.,dot(karsDelta,geometryViewDir));
+     float miss=max(0.,d2-front*front);
+     float width2=width*width;
+     float halo=width2/(width2+miss);
+     // Undo the inverse square only for integrated air light. The
+     // shader already applied the distance cutoff and occlusion.
+     float mist=halo*d2/(1.+d2*.036);
+     reflectedLight.directDiffuse+=directLight.color*mist*vec3(.00078,.00069,.00045);
+    }
+   #endif
+   RE_Direct(`)
+
   return `
    float karsY=cameraPosition.y+dot(viewMatrix[1].xyz,geometryPosition);
    vec2 karsRange=karsBands[ ${index} ];

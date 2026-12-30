@@ -1,3 +1,14 @@
+import {undergroundAt,floorChanges} from './rooms.mjs'
+const firstFloor={value:false},count={value:0},cuts={value:new Float32Array(64)}
+// These bands describe physical cover even in GM cutaways and Build,
+// independently of the player-only exploration atlas.
+export function prepareClimate(map){
+ const changes=floorChanges(map?.undergroundFloors)
+ firstFloor.value=undergroundAt(map,-Infinity)
+ count.value=Math.min(64,changes.length)
+ cuts.value.set(changes.slice(0,64))
+}
+import {fireWidths} from './daylight.mjs'
 import * as T from './three.module.js'
 
 // Share a switch between all scene materials, including deferred prop loads.
@@ -19,31 +30,54 @@ export function atmosphere(style,sky,sun,n,distance){
  return true
 }
 export function environmentShader(shader){
+ shader.uniforms.grimFirst=firstFloor
+ shader.uniforms.grimCount=count
+ shader.uniforms.grimCuts=cuts
  shader.uniforms.grimActive=enabled
  shader.uniforms.grimNight=dusk
+ shader.uniforms.grimWidths={value:fireWidths}
  shader.uniforms.grimFocus=focus
  shader.fragmentShader=`
  #define GRIM_SURFACES
+ uniform float grimWidths[${fireWidths.length}];
+ uniform bool grimFirst;
+ uniform int grimCount;
+ uniform vec4 grimCuts[16];
+ bool grimBelow(float y){
+  bool below=grimFirst;
+  for(int k=0;k<grimCount;k++){
+   if(y<grimCuts[k/4][k%4]-.0005)break;
+   below=!below;
+  }
+  return below;
+ }
  uniform float grimFocus;
  uniform bool grimActive;
  uniform float grimNight;
- vec3 grimLight(vec3 src,vec3 eye){
+ vec3 grimLight(vec3 src,vec3 eye,float night){
   float l=dot(src,vec3(.2126,.7152,.0722));
   float light=smoothstep(.045,.275,l);
   float fire=smoothstep(.1,.6,src.r-src.b)*smoothstep(.08,.55,l);
   vec3 pigment=mix(vec3(l),src,.71+.18*fire);
-  vec3 shadows=vec3(.63,.78,.94);
+  vec3 shadows=vec3(.75,.79,.86);
   vec3 lights=vec3(1.03,.95,.83);
   vec3 result=pigment*mix(shadows,lights,light);
-  result*=mix(.62+.27*grimNight,1.08,light);
-  result=result/(1.+.38*result);
-  vec3 veil=mix(vec3(.075,.109,.13),vec3(.022,.035,.065),grimNight);
+  result*=mix(.69+.32*night,1.08,light);
+  vec3 hot=max(vec3(0.),result-.215);
+  result=min(result,vec3(.215))+hot/(1.+1.31*hot);
+  vec3 veil=mix(vec3(.075,.109,.13),vec3(.022,.035,.065),night);
   float depth=max(0.,eye.z-.76*grimFocus);
   float amount=.56*smoothstep(6.,94.,depth);
   return mix(result+vec3(.001,.0018,.003),veil,amount);
  }
- `+shader.fragmentShader.replace('#include <opaque_fragment>',`
- if(grimActive)outgoingLight=grimLight(outgoingLight,vViewPosition);
+ `+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
+ bool grimCellar=grimActive&&grimBelow(cameraPosition.y-dot(viewMatrix[1].xyz,vViewPosition));
+ #include <lights_fragment_begin>
+ #if defined(RE_IndirectDiffuse)
+ if(grimCellar)irradiance=mix(vec3(.185,.165,.17),vec3(.385,.433,.48),.5+.5*dot(viewMatrix[1].xyz,geometryNormal));
+ #endif
+ `).replace('#include <opaque_fragment>',`
+ if(grimActive)outgoingLight=grimLight(outgoingLight,vViewPosition,grimCellar?.67:grimNight);
  #include <opaque_fragment>`)
 }
 
@@ -132,7 +166,7 @@ export function terrainMist(shader){
  uniform vec4 grimTerrain;
  uniform vec3 grimMist;
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
- if(grimActive && grimTerrain.z>grimTerrain.x){
+ if(grimActive && !grimCellar && grimTerrain.z>grimTerrain.x){
   vec2 at=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz*vec2(1.,-1.);
   vec2 toEdge=min(at-grimTerrain.xy,grimTerrain.zw-at);
   float depth=min(toEdge.x,toEdge.y);
@@ -154,14 +188,27 @@ export function terrainMist(shader){
 export function shapeFire(lamp,source,night,gain){
  const scale=Math.min(2.5,Math.max(.15,source.height||1))
  // A small flame on a table should illuminate the table, not both walls.
- // Positive decay selects Three's inverse square response.
+ // Positive decay uses Three's distance falloff.
  const well=source.mouth!=null
+ const small=well?0:1-T.MathUtils.smoothstep(scale,.43,.83)
  const reach=(well?11:6)+7*scale
+ if(small>0)lamp.position.y=Math.min(lamp.position.y+.44*small,(source.high??1e7)-.003)
  lamp.distance=Math.min(source.distance,reach)
- lamp.decay=2
- const strength=well?57:10+8*scale
+ lamp.decay=well?1.65:2-.40*small
+ lamp.userData.fireWidth=well?5.5:1.9*scale+small*.58
+ const strength=well?86:27+22*scale+10*small
  const exposure=source.sheltered?1:.55+.45*night
  lamp.intensity=strength*scale*source.strength*gain*exposure
- lamp.color.g*=.87
+ lamp.color.g*=.78
  lamp.color.b*=.78
+}
+
+// A wick cluster is mounted just above the wax. Represent the diffuse
+// flame envelope slightly higher without moving the particle or document.
+export function shapeWick(lamp,source){
+ const lift=1.17
+ lamp.position.y=Math.min(lamp.position.y+lift,(source.high??1e7)-.003)
+ lamp.intensity*=7.05
+ lamp.color.g*=.91
+ lamp.decay=1.43
 }

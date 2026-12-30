@@ -246,8 +246,9 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
+import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
-import {atmosphere,environmentShader,horizon,terrainMist,shapeFire} from './grim.mjs'
+import {prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -1398,6 +1399,7 @@ function lightFrame(now){
  let plain=0
  for(const lamp of lamps.children){
   lamp.intensity=0
+  lamp.userData.fireWidth=0
   // The two casters sort first when shadows are enabled. Mark the
   // unused tail so empty Build slots cost no additional shading.
   if(packedLights&&!lamp.userData.flame)lamp.distance=sun.castShadow?-1:0
@@ -1409,6 +1411,7 @@ function lightFrame(now){
   lamp.position.copy(source.position);lamp.color.copy(source.color)
   lamp.userData.low=source.low;lamp.userData.high=source.high
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
+  if(grim&&source.kind==='wick')shapeWick(lamp,source)
   if(source.blaze){
    fireLamp(lamp,source,night,slot.gain)
    if(grim)shapeFire(lamp,source,night,slot.gain)
@@ -1834,6 +1837,7 @@ export function patchPaint(data){
 }
 export function build(a,qa,retainCamera=false,reuse={}){
  standalonePaint=reuse.paintable===true
+ prepareClimate(a)
  frameBounds=mapFrame(a)
  playMap=a;prepareUpper=!draftWalls&&!reuse.shell
  pinned=new Map()
@@ -2268,6 +2272,7 @@ export function render(){
  if(prepareUpper&&painted&&!localSwap&&populated())primeUpper()
  if(draftWalls)selection.paint()
  renderer.render(scene,cam)
+ glow(renderer,cam,setting('shaderStyle','core')==='grim',controls.getDistance())
  releaseGround()
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
@@ -2700,7 +2705,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){clearGlow();dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
