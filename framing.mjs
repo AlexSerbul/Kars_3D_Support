@@ -1,3 +1,18 @@
+// The surround and its supports use the same clearance, including narrow
+// returns and closely spaced openings. All measurements are in feet.
+export function trimMargin(openings,op,t,length){
+ const half=op.width/2
+ let margin=Math.min(.85,t-half-.01,length-t-half-.01)
+ for(const other of openings)if(other!==op)
+  margin=Math.min(margin,(Math.abs(other.distance-op.distance)-half-other.width/2)/2-.01)
+ return margin
+}
+export function jambWidth(half,style,margin){
+ const w=Math.min(margin,style==='stone'?.67:style==='log'?.42:.31,half*.43)
+ return w<.09?0:w
+}
+export const sillDrop=.225
+
 // Circle drafts, including older saves, only store sampled points.
 // Require a consistent winding and a common radius. A shallow turn alone
 // is insufficient: it could belong to an ordinary polygonal building.
@@ -157,7 +172,9 @@ export function framing(wall){
     const at=op.distance-s.start
     if(at-op.width/2<.65||at+op.width/2>s.length-.65)continue
     const front=(s.section?.front??'house')==='house',back=(s.section?.back??'house')==='house'
-    if(front||back)s.braces.push({kind:'sill',pattern:Math.abs(at+s.offset-length/2)<.55?'cross':upper?'v':'apron',left:at-op.width/2,right:at+op.width/2,front,back})
+    const trim=jambWidth(op.width/2,'house',trimMargin(wall.openings,op,at,s.length))
+    const overhang=Math.max(.095,trim)
+    if(front||back)s.braces.push({kind:'sill',inset:overhang+.095,drop:trim?sillDrop:.09,pattern:Math.abs(at+s.offset-length/2)<.55?'cross':upper?'v':'apron',left:at-op.width/2-overhang,right:at+op.width/2+overhang,front,back})
    }
    for(const c of centers){
     const a=Math.max(0,c-.275-s.offset),b=Math.min(s.length,c+.275-s.offset)

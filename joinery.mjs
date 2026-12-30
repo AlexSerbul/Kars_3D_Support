@@ -1,3 +1,4 @@
+import {jambWidth,sillDrop} from './framing.mjs'
 import * as T from './three.module.js'
 
 // Decorative work is batched per opening. Dimensions here are feet in a
@@ -66,7 +67,7 @@ export function surround(op,section,sill,head,limit,margin){
  for(const sign of [1,-1]){
   const style=sign===1?section?.front:section?.back
   const stone=style==='stone',log=style==='log'
-  const w=Math.min(margin,stone?.67:log?.42:.31,half*.43),layer=stone?2:1
+  const w=jambWidth(half,style,margin),layer=stone?2:1
   if(w<.09)continue
   const front=stone?.75:log?.69:.65,back=sign*.51
   const color=stone?light:log?[.64,.49,.36]:oak
@@ -101,7 +102,7 @@ export function surround(op,section,sill,head,limit,margin){
       sign*(front+(key?.09:stone?.013*Math.cos(i):0)),key?light:variation(stone?i:1),layer)
    }
   }
-  if(op.window&&sill>.24)out.rect(-half-w,sill-.225,2*(half+w),.231,sign*.495,sign*(front+.18),color,layer)
+  if(op.window&&sill>.24)out.rect(-half-w,sill-sillDrop,2*(half+w),sillDrop+.006,sign*.495,sign*(front+.18),color,layer)
  }
  if(op.window){
   const b=Math.min(.105,half*.14)

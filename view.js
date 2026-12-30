@@ -1,4 +1,4 @@
-import {framing} from './framing.mjs'
+import {framing,trimMargin} from './framing.mjs'
 import {excavate} from './cellar.mjs'
 import {cutWidth} from './breach.mjs'
 import {breachMesh} from './breach-mesh.mjs'
@@ -1089,7 +1089,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    }
    sides=null
   }
-  const sill=b.kind==='sill',rise=sill?2.41:panel
+  const sill=b.kind==='sill',rise=sill?3-b.drop-base:panel
   function stud(x,w){strip(x-w/2,x+w/2,base+rise/2,base+rise/2,rise,.044)}
   if(b.kind==='paired'){
    strip(b.left,b.right,2.94,2.94,.29,.028,at+b.left)
@@ -1115,8 +1115,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    strip(b.left+(b.direction>0?.32:0),b.right-(b.direction<0?.32:0),a,z,.48,.04)
    return
   }
-  if(sill){stud(b.left+.13,.26);stud(b.right-.13,.26)}
-  const inset=sill?.26:0,run=width-2*inset
+  const inset=sill?b.inset:0,run=width-2*inset
+  if(sill){stud(b.left+inset/2,inset);stud(b.right-inset/2,inset)}
   const thick=(sill?.26:.37)*Math.hypot(1,rise/run)
   if(sill&&b.pattern==='apron'){
    stud((b.left+b.right)/2,.23)
@@ -1302,10 +1302,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  }
  // A shallow decorative surround is owned by the same section, room
  // partition and cutaway as the opening. Keep its overrun inside the span.
- let margin=Math.min(.85,t-half-.01,L-t-half-.01)
- for(const neighbor of o.openings)if(neighbor!==op){
-  margin=Math.min(margin,(Math.abs(neighbor.distance-op.distance)-half-neighbor.width/2)/2-.01)
- }
+ const margin=trimMargin(o.openings,op,t,L)
  const trimGeometry=!op.bars&&openingTrim(op,section,sill,head,H,margin)
  if(trimGeometry){
   const material=edge?sectionMaterial('joinery-'+rgb(op.colors?.frame),{vertexColors:true}):new T.MeshStandardMaterial({vertexColors:true})
