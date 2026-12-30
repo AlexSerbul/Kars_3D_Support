@@ -130,6 +130,53 @@ export function makeRoof(objects,collision=false,seams){
  if(!count)return null
  const geometry=new T.BufferGeometry()
  const trim=[],uv=[]
+ // Timber only on intact rectangular gables. Build in the existing fascia
+ // batch after the collision return so the roof keeps its original hull.
+ for(const o of objects){
+  if(o.kind!=='Gable'||o.points.length!==4||o.openings?.length||o.roof?.holes?.length||!o.roof||o.roof.cone||o.rise<3||o.roof.overhang<.6)continue
+  const p=o.points.map(point),i=o.roof.direction%2?3:1
+  const u=p[i].clone().sub(p[0]),v=p[4-i].clone().sub(p[0])
+  const half=u.length()/2,depth=v.length(),slope=o.rise/(half+o.roof.overhang)
+  u.normalize();v.normalize()
+  if(half<4||depth<3||slope<.28||slope>2||Math.abs(u.dot(v))>.001)continue
+  for(const sign of [-1,1]){
+   if(seams?.size&&faces(o).some(f=>f.p.some((q,j)=>{
+    const next=f.p[(j+1)%f.p.length]
+    return seams.has(edgeKey(vertex(q,f.y(q)),vertex(next,f.y(next))))
+   })))continue
+   const origin=p[0].clone().addScaledVector(u,half).addScaledVector(v,sign>0?depth:0)
+   function board(a,b,c,d,w,extension){
+    const len=Math.hypot(c-a,d-b),dx=-(d-b)*w/(2*len),dy=(c-a)*w/(2*len)
+    const quad=[[a-dx,b-dy],[c-dx,d-dy],[c+dx,d+dy],[a+dx,b+dy]]
+    const coords=[[0,0],[len,0],[len,w],[0,w]]
+    function push(k,t){
+     const [x,h]=quad[k]
+     trim.push(...vertex(origin.clone().addScaledVector(u,x).addScaledVector(v,sign*t),o.y+h))
+     uv.push(...coords[k])
+    }
+    for(const k of [0,1,2,0,2,3])push(k,extension)
+    for(let k=0;k<4;k++){
+     const j=(k+1)%4
+     push(k,.47);push(j,.47);push(j,extension)
+     push(k,.47);push(j,extension);push(k,extension)
+    }
+   }
+   const r=half-.28,high=o.rise-.2*slope
+   board(-half,.16,half,.16,.32,.57)
+   board(0,0,0,high,.39,.56)
+   for(const side of [-1,1]){
+    const x=r*side
+    board(x,.17,0,o.rise*.62,.28,.523)
+    const n=Math.min(5,Math.max(1,Math.round(r/3)-1))
+    for(let k=1;k<=n;k++){
+     const a=x*k/(n+1)
+     board(a,0,a,o.rise-(Math.abs(a)+.13)*slope,.26,.504)
+    }
+   }
+   const span=(o.rise*.38-.14)/slope
+   if(span>.7&&span<half)board(-span,o.rise*.62,span,o.rise*.62,.28,.54)
+  }
+ }
  for(const {a,b,o,shared} of edges3D.values()){
   const len=Math.hypot(b[0]-a[0],b[2]-a[2])
   const x=(b[2]-a[2])/len,z=(a[0]-b[0])/len

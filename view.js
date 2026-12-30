@@ -1081,7 +1081,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
     const lo=Math.max(0,x0,span.from),hi=Math.min(L,x1,span.to)
     if(hi-lo<1e-5)continue
     const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
-    const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?1:-2,bond.paint[2],bond.paint[3]]
+    const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?(thick<.4&&x1-x0>.6?0:1):-2,bond.paint[2],bond.paint[3]]
     sides=span.sides
     emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
      o.y+y0+(mid-x0)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
@@ -1091,24 +1091,43 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   }
   const sill=b.kind==='sill',rise=sill?2.41:panel
   function stud(x,w){strip(x-w/2,x+w/2,base+rise/2,base+rise/2,rise,.044)}
+  if(b.kind==='paired'){
+   strip(b.left,b.right,2.94,2.94,.29,.028,at+b.left)
+   stud((b.left+b.right)/2,.3)
+  }
   if(b.kind==='studs'){
    for(const u of [1/3,2/3])stud(b.left+u*width,.32)
    return
   }
+  if(b.kind==='rail'){
+   strip(b.left,b.right,2.94,2.94,.29,.032,at+b.left)
+   return
+  }
   if(b.kind==='pier'){
-   stud((b.left+b.right)/2,.38)
+   stud((b.left+b.right)/2,width)
    return
   }
   if(b.kind==='knee'){
-   const h=Math.min(panel*.4,width*.95),topY=base+panel-.24
+   const h=Math.min(panel*.45,width*.98),topY=base+panel-.24
+   stud(b.direction<0?b.right-.16:b.left+.16,.32)
    const a=b.direction<0?topY-h:topY
    const z=b.direction<0?topY:topY-h
-   strip(b.left,b.right,a,z,.48,.04)
+   strip(b.left+(b.direction>0?.32:0),b.right-(b.direction<0?.32:0),a,z,.48,.04)
    return
   }
   if(sill){stud(b.left+.13,.26);stud(b.right-.13,.26)}
   const inset=sill?.26:0,run=width-2*inset
   const thick=(sill?.26:.37)*Math.hypot(1,rise/run)
+  if(sill&&b.pattern==='apron'){
+   stud((b.left+b.right)/2,.23)
+   return
+  }
+  if(sill&&b.pattern==='v'){
+   const mid=(b.left+b.right)/2,h=.26*Math.hypot(1,2*rise/run)
+   strip(b.left+inset,mid,base+rise-h/2,base+h/2,h)
+   strip(mid,b.right-inset,base+h/2,base+rise-h/2,h)
+   return
+  }
   const curve=b.kind==='curve',steps=curve?6:1
   for(const dir of (sill||b.kind==='cross'?[1,-1]:[b.direction])){
    function y(t){

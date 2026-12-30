@@ -55,7 +55,7 @@ export function framing(wall){
    const t=op.distance-s.start
    if(t<0||t>=s.length)continue
    const margin=op.type==='breach'?.65:0
-   frames.push(op)
+   frames.push({op,x:s.offset+t})
    openings.push([s.offset+t-op.width/2-margin,s.offset+t+op.width/2+margin])
   }
   openings.sort((a,b)=>a[0]-b[0])
@@ -96,11 +96,31 @@ export function framing(wall){
    if(!front&&!back)return
    for(const s of pieces)s.braces.push({kind,direction,left:left-s.offset,right:right-s.offset,front,back})
   }
-  const clear=frames.every(op=>op.type!=='breach')
+  const clear=frames.every(({op})=>op.type!=='breach')
   if(clear&&height>=6){
+   const piers=[]
    for(let i=1;i<openings.length;i++){
     const left=openings[i-1][1],right=openings[i][0],gap=right-left
-    if(gap>=2.4&&gap<6.75)accent(left,right,'pier')
+    if(gap<2.4||gap>=6.75)continue
+    // Snap near-centred piers to a shared half-bay grid across storeys.
+    const mid=(left+right)/2,unit=(length-.55)/(2*bays)
+    const grid=.275+Math.round((mid-.275)/unit)*unit
+    const x=Math.abs(grid-mid)<=.48&&Math.min(right-grid,grid-left)>=1.12?grid:mid
+    accent(x-.21,x+.21,'pier')
+    piers.push([x-.21,x+.21])
+   }
+   // Continue the sill only as far as the next post, never through a doorway.
+   const stops=[...boundaries.map(x=>[x-.275,x+.275]),...piers,...openings]
+   for(const {op,x} of frames){
+    if(!op.window||op.bars)continue
+    const a=x-op.width/2,b=x+op.width/2
+    let left,right
+    for(const span of stops){
+     if(span[1]<=a&&(!left||left[1]<span[1]))left=span
+     if(span[0]>=b&&(!right||right[0]>span[0]))right=span
+    }
+    if(left&&!openings.includes(left)&&a-left[1]>.75)accent(left[1],a,'rail')
+    if(right&&!openings.includes(right)&&right[0]-b>.75)accent(b,right[0],'rail')
    }
    // Window groups leave a deep unframed end next to the outermost post.
    if(openings.length)for(const side of [-1,1]){
@@ -109,7 +129,7 @@ export function framing(wall){
      (centers.find(x=>x>jamb)??length-.275)-.275
     const span=Math.abs(jamb-post)
     if(span>=4.2&&span<=10)
-     accent(Math.min(post,jamb+side*.55),Math.max(post,jamb+side*.55),'knee',side)
+     accent(Math.min(post,jamb+side*1.15),Math.max(post,jamb+side*1.15),'knee',side)
    }
   }
   let last=-2
@@ -117,6 +137,10 @@ export function framing(wall){
    const left=boundaries[i-1]+.275,right=boundaries[i]-.275,width=right-left
    if(width<3.9||width>11||height-.42-.5>2.35*width||height<6)continue
    if(openings.some(([a,b])=>a<right+.2&&b>left-.2))continue
+   if(!openings.length&&boundaries.length===3){
+    accent(left,right,'paired',i===1?-1:1)
+    continue
+   }
    if(i===last+1){
     if(width>=5.2)accent(left,right,'studs')
     continue
@@ -133,7 +157,7 @@ export function framing(wall){
     const at=op.distance-s.start
     if(at-op.width/2<.65||at+op.width/2>s.length-.65)continue
     const front=(s.section?.front??'house')==='house',back=(s.section?.back??'house')==='house'
-    if(front||back)s.braces.push({kind:'sill',left:at-op.width/2,right:at+op.width/2,front,back})
+    if(front||back)s.braces.push({kind:'sill',pattern:Math.abs(at+s.offset-length/2)<.55?'cross':upper?'v':'apron',left:at-op.width/2,right:at+op.width/2,front,back})
    }
    for(const c of centers){
     const a=Math.max(0,c-.275-s.offset),b=Math.min(s.length,c+.275-s.offset)
