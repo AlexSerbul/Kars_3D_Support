@@ -592,7 +592,8 @@ async function start(fromBuilder=false){if(editing)return
     }
     Hooks.callAll('kars3dReady',{sceneId:canvas.scene.id,revision:map.revision})
   }
-  if(!wasLoaded)v.floorAt(0)
+  v.prepareWeather(map)
+   if(!wasLoaded)v.floorAt(0)
   visible=true;root.hidden=false;coverStage();queueMicrotask(announcePlay)
   refreshLights()
   prepareDoors()
@@ -608,7 +609,7 @@ async function start(fromBuilder=false){if(editing)return
 }
 function stop(keepShield=false,returning=false){
  if(!returning)v?.dropParked()
- if(!returning)v?.releasePrograms()
+ if(!returning){v?.releasePrograms();v?.releaseWeather()}
  placementGhost?.clear()
  lightButtons?.clear()
  for(const btn of restores.values())btn.remove()
@@ -830,6 +831,7 @@ function draftKey({buildHierarchy,objects,rooms,terrain,underground,undergroundF
  return JSON.stringify([buildHierarchy?.floors?.map(f=>[f.id,f.y]),objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
+ weather:1,previewWeather(weather){if(!editing)return false;v.previewWeather(weather);return true},
  cellar:1,bars:1,breach:1,terrainBiome:1,terrainPaint:1,terrainHit:e=>editing?v.terrainHit(e):null,
  meadow:1,meadowDensity:1,surfaceMaterials:1,materialColors:1,get roofSurfaces(){return globalThis.game?.modules?.has("kars-strahd-environments")?6:5},chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
@@ -892,6 +894,7 @@ const authoring={
   }
   priorDraft={key,paint,signatures,fixtures,unique:fixtures.size===data.fixtures.length,pinKey,doors}
   map=data
+  if(fast)v.previewWeather(data.weather)
   if(fast&&!lightsChanged)return
   if(!fast)v.refreshDraft({...map,native:true,storeys:draftBands(map)},retain,true)
   if(map.linkedLights===true){

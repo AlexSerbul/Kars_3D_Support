@@ -1929,3 +1929,33 @@ import {playElevations} from './rooms.mjs'
  for(const mesh of [render,direct,plain]){mesh.geometry.dispose();mesh.material.dispose()}
  console.log('PASS meadow roots stay off rounded intersections with existing or recomputed mask')
 }
+
+{
+ const {weatherField}=await import('./weather.mjs')
+ const {publish,snapshot}=await import('./scene.mjs')
+ const {DataUtils}=await import('./three.module.js')
+ const savedGame=globalThis.game
+ try{
+  const user={id:'gm',isGM:true}
+  globalThis.game={user,users:{activeGM:user}}
+  let flag=landing()
+  const scene={walls:[],getFlag:()=>flag,update:patch=>{flag=Object.values(patch)[0]}}
+  await publish(scene,{...flag,weather:{mist:.83}},1)
+  assert.equal(snapshot(scene).weather.mist,.83)
+  await publish(scene,landing(),2)
+  assert.equal(snapshot(scene).weather,null)
+ }finally{globalThis.game=savedGame}
+ for(const mist of [-1,NaN,1.001,'0',false])assert.ok(validate({...landing(),weather:{mist}}).includes('Invalid weather'))
+ const square=(x,y,d)=>[{x,y},{x:x+d,y},{x:x+d,y:y+d},{x,y:y+d}]
+ const field=weatherField({rooms:[
+  {points:square(-8,13,9),top:11},
+  {points:square(-5,16,3),top:11,openTop:true},
+  {points:square(7,7,4),top:7,orphan:true}
+ ],objects:[{roof:{},points:square(8,-23,6),y:18}]})
+ const cover=(x,z)=>DataUtils.fromHalfFloat(field.data[2*(Math.floor((x-field.x0)*field.nx/field.w)+field.nx*Math.floor((z-field.z0)*field.nz/field.h))+1])
+ assert.equal(cover(-7,14),1035)
+ assert.ok(cover(-4,17)<0)
+ assert.equal(cover(8,8),-6)
+ assert.equal(cover(10,-20),1042)
+ console.log('PASS outdoor mist scene save, clear, validation, roof, courtyard and room footprints')
+}

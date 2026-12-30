@@ -155,7 +155,7 @@ function completedFrame(){
 }
 export function frames(){return displayFrames}
 let wraithsActive=false
-let fireFrame=false,onlyFire=false,fence=null
+let mistFrame=false,fireFrame=false,onlyFire=false,fence=null
 const gpu=renderer.getContext()
 const entry=entryPrograms(renderer,scene,cam)
 function dropFence(){
@@ -194,7 +194,7 @@ function draw(time){
   priorFrame=time
   pending=false
   if(turnMarker.visible||again||continuous)invalidate()
-  else if(fireFrame&&(wraithsActive||visibleFlames())){
+  else if(mistFrame||fireFrame&&(wraithsActive||visibleFlames())){
    onlyFire=true
    if(!moving)fence=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
    requestFrame()
@@ -252,6 +252,9 @@ resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
+import {prepareWeather,setWeather,weatherFrame,weatherShader,releaseWeather} from './weather.mjs'
+export {releaseWeather,prepareWeather}
+export function previewWeather(weather){setWeather(weather);invalidate()}
 import {figureFinish,prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
@@ -1427,6 +1430,7 @@ function lightFrame(now){
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
+ mistFrame=weatherFrame(now,night)&&!document.querySelector('#kars3d')?.hidden
  fireFrame=(props.frame(now)||wraithsActive)&&!document.querySelector('#kars3d')?.hidden
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
  let plain=0
@@ -1886,6 +1890,7 @@ export function patchPaint(data){
 export function build(a,qa,retainCamera=false,reuse={}){
  standalonePaint=reuse.paintable===true
  prepareClimate(a)
+ prepareWeather(a)
  frameBounds=mapFrame(a)
  playMap=a;prepareUpper=!draftWalls&&!reuse.shell
  pinned=new Map()
@@ -3005,6 +3010,7 @@ function applyReveal(mesh,architecture=true){
    if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
    environmentShader(shader)
+   weatherShader(shader)
    terrainMist(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
@@ -3020,7 +3026,7 @@ function applyReveal(mesh,architecture=true){
    `+shader.vertexShader.replace('#include <begin_vertex>',`
     #include <begin_vertex>
     karsActive=0.;
-    if(karsTiles>0.&&karsGroup>0.){
+    if(${mesh.userData.terrain?'false':'karsTiles>0.&&karsGroup>0.'}){
      ivec2 p=2*ivec2(mod(karsGroup,karsTiles),floor(karsGroup/karsTiles));
      karsActive=texelFetch(karsHits,p,3).r+texelFetch(karsHits,p+ivec2(1,0),3).r+
       texelFetch(karsHits,p+ivec2(0,1),3).r+texelFetch(karsHits,p+ivec2(1),3).r;

@@ -40,6 +40,8 @@ export function validate(s){
  if(!Number.isSafeInteger(s.revision)||s.revision<1)errors.push('Invalid revision')
  if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
  if(s.underground!=null&&typeof s.underground!=='boolean')errors.push('Invalid underground mode')
+ if(s.weather!=null&&(!s.weather||typeof s.weather!=='object'||Array.isArray(s.weather)||
+   (s.weather.mist!==undefined&&(!Number.isFinite(s.weather.mist)||s.weather.mist<0||s.weather.mist>1))))errors.push('Invalid weather')
  const floors=s.undergroundFloors
  if(floors!=null&&(!Array.isArray(floors)||floors.some((f,i)=>!number(f?.y)||typeof f.underground!=='boolean'||i>0&&f.y<=floors[i-1].y)||
     floorChanges(floors).length>64))errors.push('Invalid Underground floors or more than 64 changes between modes')

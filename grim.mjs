@@ -1,3 +1,4 @@
+import {weatherShader} from './weather.mjs'
 import {lampShader} from './area-light.mjs'
 import {undergroundAt,floorChanges} from './rooms.mjs'
 const firstFloor={value:false},count={value:0},cuts={value:new Float32Array(64)}
@@ -276,6 +277,7 @@ function miniatureCoat(shader){
   outgoingLight+=vec3(.69,.825,1.)*lift*shadow;
  }
  #include <opaque_fragment>`)
+ weatherShader(shader,true)
 }
 export function figureFinish(material,owned=false){
  if(!material?.isMeshStandardMaterial)return material
