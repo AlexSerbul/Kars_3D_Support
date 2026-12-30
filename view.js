@@ -246,6 +246,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
+import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
 import {prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
@@ -2271,6 +2272,7 @@ export function render(){
  if(prepareUpper&&painted&&!localSwap&&populated())primeUpper()
  if(draftWalls)selection.paint()
  renderer.render(scene,cam)
+ glow(renderer,cam,setting('shaderStyle','core')==='grim',controls.getDistance())
  releaseGround()
  if(targeted)figureEdges(renderer,cam,pawns)
  else clearEdges()
@@ -2703,7 +2705,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){clearGlow();dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
