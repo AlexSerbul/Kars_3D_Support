@@ -1590,3 +1590,32 @@ import {playElevations} from './rooms.mjs'
  }finally{globalThis.game=savedGame;globalThis.fetch=savedFetch;globalThis.ui=savedUI}
  console.log('PASS native preload forwarding, exclusions, retries and deduplication')
 }
+
+{
+ const T=await import('./three.module.js')
+ const {figureFinish,environmentShader}=await import('./grim.mjs')
+ const shader=()=>({uniforms:{},fragmentShader:T.ShaderLib.standard.fragmentShader})
+ const floor=shader()
+ environmentShader(floor)
+ const original=new T.MeshStandardMaterial({map:new T.Texture()})
+ const coat=figureFinish(original)
+ assert.notEqual(coat,original)
+ assert.equal(figureFinish(original),coat)
+ assert.equal(coat.map,original.map)
+ assert.notEqual(original.onBeforeCompile,coat.onBeforeCompile)
+ const ghost=original.clone(),basic=new T.MeshBasicMaterial()
+ assert.equal(figureFinish(ghost,true),ghost)
+ assert.equal(figureFinish(basic),basic)
+ for(const m of [coat,ghost]){
+  const s=shader()
+  m.onBeforeCompile(s)
+  for(const k of ['grimActive','grimFirst','grimCount','grimCuts']){
+   assert.ok(s.uniforms[k])
+   assert.equal(s.uniforms[k],floor.uniforms[k])
+  }
+  assert.equal(s.fragmentShader.split('bool grimCellar=').length,2)
+  assert.equal(s.fragmentShader.split('#include <opaque_fragment>').length,2)
+  assert.ok(s.fragmentShader.includes('if(grimActive){'))
+ }
+ console.log('PASS shared climate, independent pawn shader, texture reuse and owned ghost')
+}

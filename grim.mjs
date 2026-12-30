@@ -230,9 +230,10 @@ function miniatureCoat(shader){
  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(grimActive){
   float sky=clamp(.5+.5*dot(viewMatrix[1].xyz,normal),0.,1.);
-  float grazing=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+  float grazing=1.-abs(clamp(dot(normal,normalize(vViewPosition)),-1.,1.));
   float shadow=1.-smoothstep(.018,.22,dot(outgoingLight,vec3(.2126,.7152,.0722)));
-  vec3 lift=.115*diffuseColor.rgb*(.18+.82*sky)+vec3(.019*grazing*grazing+.0035)*sky;
+  float cap=sky*sky;
+  vec3 lift=.115*diffuseColor.rgb*(.13+.87*cap)+vec3(.022*grazing*grazing+.0012)*cap;
   outgoingLight+=vec3(.69,.825,1.)*lift*shadow;
  }
  #include <opaque_fragment>`)
