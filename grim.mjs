@@ -59,11 +59,12 @@ export function environmentShader(shader){
   float light=smoothstep(.045,.275,l);
   float fire=smoothstep(.1,.6,src.r-src.b)*smoothstep(.08,.55,l);
   vec3 pigment=mix(vec3(l),src,.71+.18*fire);
-  vec3 shadows=vec3(.63,.78,.94);
+  vec3 shadows=vec3(.75,.79,.86);
   vec3 lights=vec3(1.03,.95,.83);
   vec3 result=pigment*mix(shadows,lights,light);
-  result*=mix(.62+.27*night,1.08,light);
-  result=result/(1.+.38*result);
+  result*=mix(.69+.32*night,1.08,light);
+  vec3 hot=max(vec3(0.),result-.215);
+  result=min(result,vec3(.215))+hot/(1.+1.31*hot);
   vec3 veil=mix(vec3(.075,.109,.13),vec3(.022,.035,.065),night);
   float depth=max(0.,eye.z-.76*grimFocus);
   float amount=.56*smoothstep(6.,94.,depth);
@@ -189,8 +190,8 @@ export function shapeFire(lamp,source,night,gain){
  const reach=(well?11:6)+7*scale
  lamp.distance=Math.min(source.distance,reach)
  lamp.decay=2
- lamp.userData.fireWidth=well?4.4:1.4*scale
- const strength=well?143:24+18*scale
+ lamp.userData.fireWidth=well?5.5:1.9*scale
+ const strength=well?166:27+22*scale
  const exposure=source.sheltered?1:.55+.45*night
  lamp.intensity=strength*scale*source.strength*gain*exposure
  lamp.color.g*=.78

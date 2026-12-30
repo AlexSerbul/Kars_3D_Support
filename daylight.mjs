@@ -89,8 +89,10 @@ export function fireCurve(){
      float miss=max(0.,d2-front*front);
      float width2=width*width;
      float halo=width2/(width2+miss);
-     float mist=halo*min(d2,1.)/(1.+d2*.10);
-     reflectedLight.directDiffuse+=directLight.color*mist*vec3(.0046,.0034,.0026);
+     // Undo the inverse square only for integrated air light. The
+     // shader already applied the distance cutoff and occlusion.
+     float mist=halo*d2/(1.+d2*.036);
+     reflectedLight.directDiffuse+=directLight.color*mist*vec3(.00078,.00069,.00045);
     }
    #endif
    RE_Direct(`)
