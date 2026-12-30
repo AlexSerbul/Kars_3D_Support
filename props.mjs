@@ -12,6 +12,21 @@ import {attachFire} from './fire.mjs'
 
 import {woodland} from './copse.mjs'
 import {crownLine} from './tree-size.mjs'
+// A translucent lantern cage cannot be represented by an opaque point
+// shadow at the flame. Skip just that emitter's cube faces. Three builds
+// modelViewMatrix per draw, including cached shadow passes. Keep shared
+// geometry, world transforms, sun and neighbouring lights untouched.
+function lanternHousing(a,m){
+ let z
+ m.onBeforeShadow=(_r,_object,_eye,camera)=>{
+  if(!a.lights.some(s=>s.fixedLamp?.shadow.camera===camera&&s.fixedLamp.userData.fireWidth>0))return
+  z=m.modelViewMatrix.elements[14]
+  m.modelViewMatrix.elements[14]=camera.far+100
+ }
+ m.onAfterShadow=()=>{
+  if(z!==undefined){m.modelViewMatrix.elements[14]=z;z=undefined}
+ }
+}
 export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,editing,eye,retirePreview,limit=()=>Infinity,tagZone}){
  let groveKey,forest
  const grove=woodland({scene,dirty,apply,invalidate,visible})
@@ -219,6 +234,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
     }else{
      m.castShadow=!flat;m.receiveShadow=true;m.userData.propHost=f.id
      // Every physical fixture can obstruct a pawn, regardless of its catalog revision.
+     if(a.lights.length&&spec.tags?.includes('lamp'))lanternHousing(a,m)
      a.parts.push(m);bindPart(a,m);apply(m)
     }
    })
