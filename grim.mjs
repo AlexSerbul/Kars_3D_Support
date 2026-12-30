@@ -116,8 +116,21 @@ const wisps=`
   return mix(mix(h.x,h.y,s.x),mix(h.z,h.w,s.x),s.y)-.5;
  }
  vec3 paleMist(vec3 tint,vec3 ray){
-  float down=-ray.y*inversesqrt(max(.0001,dot(ray,ray)));
+  vec3 dir=normalize(ray);
+  float down=-dir.y;
   float weight=smoothstep(.055,.24,down)*smoothstep(.2,3.,cameraPosition.y);
+  // When the ground is edge-on its projected texture would shimmer.
+  // Continue the bank into the distance using a seam-free sky direction.
+  vec3 farBank=vec3(0.);
+  if(down<.24){
+   vec2 cloud=mat2(4.6,2.2,-2.1,3.7)*dir.xz+dir.y*vec2(1.3,13.);
+   float wash=vapour(cloud);
+   float threads=vapour(cloud*vec2(2.75,3.83)+wash*.61);
+   float high=smoothstep(-.025,.38,dir.y+.082*wash);
+   farBank=(vec3(.075,.064,.042)-vec3(.46,.414,.305)*high
+           +vec3(.43,.302,.16)*(wash+.26*threads))*(1.-smoothstep(.055,.24,down));
+  }
+  if(weight==0.)return tint*(1.+farBank);
   vec2 p=cameraPosition.xz+ray.xz*(cameraPosition.y/max(.0001,-ray.y));
   vec2 q=mat2(.051,.023,-.025,.081)*p;
   float mass=vapour(q);
@@ -125,7 +138,7 @@ const wisps=`
   // Broad blue hollows with paler crests. Both sides of the map
   // boundary use this same ray and the same two noise samples.
   vec3 bank=vec3(.49,.275,.102)*mass+vec3(.097,.085,.059)*softness;
-  return tint*(1.+weight*bank);
+  return tint*(1.+weight*bank+farBank);
  }
 `
 // Draw last among opaque surfaces, at clear depth. Visible terrain,
