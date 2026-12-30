@@ -219,6 +219,10 @@ const {wallSections,covered,envelope}=await import('./partitions.mjs')
  assert.deepEqual(facade([...decks,roof]),[[20,false]])
  assert.deepEqual(facade([...decks,{...roof,y:30}]),[[8,false],[20,true]])
  assert.equal(wallSections({},pt(0,0),pt(20,0),15,envelope([roof],10,10))[0].outer,true)
+ const annex={...roof,id:'annex',points:rect('',20,0,30,20).points}
+ const twin=envelope([{...roof,id:'inn'},annex],10,10)
+ assert.deepEqual(wallSections({},pt(0,0),pt(30,0),15,twin).map(s=>s.outer),['inn','annex'])
+ assert.equal(wallSections({},pt(20,0),pt(20,20),15,twin)[0].outer,undefined)
  assert.deepEqual(facade([]),[[20,false]])
  console.log('PASS upper facade follows deck union, reversed runs and double-height roof')
  const house={rooms:[rect('hall',0,0,20,10),rect('left',0,10,8,20),rect('right',8,10,20,20),rect('upper',0,0,20,20,10)]}

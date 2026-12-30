@@ -425,6 +425,9 @@ function fadeRoofs(now){
   again=true
  }
 }
+// A character on stairs can still be downstairs after the lens has
+// crossed the cut plane. Keep just the enclosing connected roof skin.
+const overheadRooms=new Set()
 function ceiling(){
  const p=pawns.get(observed)
  const at=p?.visible?p.position:controls.target
@@ -433,6 +436,10 @@ function ceiling(){
  roofSignature=signature
  const roofs=levels[2].children
  const hide=new Set()
+ const within=new Set()
+ overheadRooms.clear()
+ const eye=cam.position.y+cam.near
+ const transition=!draftWalls&&eye>=storeyLimit
  const ray=new T.Raycaster()
  for(const [x,y,z] of [[0,2,0],[3,.4,0],[-3,.4,0],[0,.4,3],[0,.4,-3]]){
   const delta=at.clone().add(new V(x,y,z)).sub(cam.position)
@@ -443,16 +450,19 @@ function ceiling(){
  // An owner aiming down into an exposed floor needs to see the origin.
  // This changes the camera mask only, never sight or targeting eligibility.
  for(const m of roofs){
+  if(transition&&eye<m.geometry.boundingBox.min.y&&covers(m,cam.position))within.add(m.userData.group)
   if(m.userData.base>at.y+.2&&covers(m,at)||
      areaFocus&&m.userData.base>areaFocus.y+.2&&covers(m,areaFocus))hide.add(m.userData.group)
  }
  for(const m of roofs){
-  const below=!draftWalls&&cam.position.y+cam.near<Math.min(storeyLimit,m.geometry.boundingBox.min.y)
+  const below=!draftWalls&&eye<m.geometry.boundingBox.min.y&&(eye<storeyLimit||within.has(m.userData.group))
+  if(transition&&below)overheadRooms.add(m.userData.editorId)
   const hidden=!roofEnabled||!below&&(m.userData.base>=storeyLimit-.0005||!forceRoof&&hide.has(m.userData.group))
   roofMask(m,hidden,!!draftWalls||!roofEnabled||forceRoof||m.userData.base>=storeyLimit-.0005||!!document.getElementById("kars-loading"))
  }
 }
 function roofParts(objects){
+ roofSignature=''
  fadingRoofs.clear()
  const parts=[],seams=roofSeams(objects)
  for(const o of objects.filter(o=>o.roof)){
@@ -497,7 +507,7 @@ let openingPaint=new Map()
 const paints=a=>new Map(a.objects.flatMap(o=>(o.openings??[]).map(op=>[op.id,op.colors])))
 let partitions=[],openingSides=new Map(),wallRuns=new Map()
 function trackPartition(mesh){
- if(outerSkin)mesh.userData.overhead=true
+ if(outerSkin){mesh.userData.overhead=true;mesh.userData.eave=outerSkin}
  if(!sides)return
  mesh.userData.sides=sides
  partitions.push(mesh)
@@ -541,7 +551,7 @@ function inside(map,x,y,z){
 function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
  if(finish)type=finish.timber?'timber':'panel'
  const railBatch=!!buildHost&&type==='timber'&&!previewGroup&&!ghostBuilding
- const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch+(outerSkin?'_outer':'')
+ const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch+(outerSkin?'_outer'+outerSkin:'')
  if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,outerSkin,edge,railBatch,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
@@ -586,7 +596,7 @@ function flush(){
  if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
  if(transforms.some(m=>m.buildHost))b.userData.editorIds=transforms.map(m=>m.buildHost)
  if(railBatch)b.userData.draftRail=true
- if(outerSkin)b.userData.overhead=true
+ if(outerSkin){b.userData.overhead=true;b.userData.eave=outerSkin}
  b.userData.ground=groundBatch
  if(flat||type==='plainEarth')b.userData.terrainSkin=true
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
@@ -1014,7 +1024,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds,wallShell=null){
  zone=lastRun&&Math.abs(lastRun.r-r)<1e-6?lastRun.zone:newZone()
  const H=Math.max(1,o.rise??10)
  const spans=wallSections(map,p,q,o.y+H/2,wallShell)
- const skin=t=>!!spans.find(s=>s.to>=t)?.outer
+ const skin=t=>spans.find(s=>s.to>=t)?.outer
  outerSkin=skin(L/2)
  const pair=t=>spans.find(s=>s.to>=t)?.sides??null
  runs[i]={p,q,L,pair,zone,r}
@@ -1027,7 +1037,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds,wallShell=null){
    const lo=j===0?t-w/2:Math.max(t-w/2,s.from)
    const hi=j===spans.length-1?t+w/2:Math.min(t+w/2,s.to)
    if(hi<=lo)continue
-   sides=s.sides;outerSkin=!!s.outer
+   sides=s.sides;outerSkin=s.outer
    const mid=(lo+hi)/2
    const mitreA=left&&Math.abs(lo)<1e-5?left:0
    const mitreB=right&&Math.abs(hi-L)<1e-5?right:0
@@ -1096,7 +1106,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds,wallShell=null){
     if(hi-lo<1e-5)continue
     const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
     const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?(thick<.4&&x1-x0>.6?0:1):-2,frameTint??bond.paint[2],frameTint??bond.paint[3]]
-    sides=span.sides;outerSkin=!!span.outer
+    sides=span.sides;outerSkin=span.outer
     emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
      o.y+y0+(mid-x0)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
      hi-lo,thick,depth,r,{timber:true,paint},(hi-lo)*slope)
@@ -1545,6 +1555,7 @@ function swapShell(next,editing){
  return restore
 }
 function restoreShell(shell,a){
+ roofSignature=''
  ;({sectionMaterials,faceSerial,draftWalls,wallRuns,wallEnds,openingSides,partitions,treads,structureZones}=shell)
  for(const [index,m] of shell.nodes)levels[index].add(m)
  surfaces.push(...shell.slabs)
@@ -2277,12 +2288,14 @@ function primeUpper(){
 // shadow passes, raycasts, door controls and pawn selection on the active floor.
 const skinRestore=[]
 function showOverhead(){
- if(draftWalls||!Number.isFinite(storeyLimit)||cam.position.y+cam.near>=storeyLimit)return
+ const under=cam.position.y+cam.near<storeyLimit
+ if(draftWalls||!Number.isFinite(storeyLimit)||!under&&!overheadRooms.size)return
  for(let i=0;i<bands.length;i++){
   const group=levels[i?i+2:1]
   if(!group.userData.cutaway)continue
   for(const m of group.children){
-   if(!m.visible||!(m.userData.overhead||m.userData.soffit>cam.position.y+cam.near)||!original.has(m))continue
+   if(!m.visible||!original.has(m))continue
+   if(under?!(m.userData.overhead||m.userData.soffit>cam.position.y+cam.near):!overheadRooms.has(m.userData.eave))continue
    skinRestore.push(m,m.material)
    m.material=original.get(m)
   }

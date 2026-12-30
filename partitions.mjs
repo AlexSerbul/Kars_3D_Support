@@ -30,7 +30,7 @@ export function wallSections(map,a,b,y,shell){
   const sides=undergroundAt(map,y)||left&&right?[left,right]:null
   const outer=!!shell&&!(left&&right)&&boundary(shell,a.x+t*u,a.y+t*v,v,-u)
   const old=spans.at(-1)
-  if(old&&!!old.outer===outer&&old.sides?.[0]===sides?.[0]&&old.sides?.[1]===sides?.[1])old.to=to
+  if(old&&(old.outer??false)===outer&&old.sides?.[0]===sides?.[0]&&old.sides?.[1]===sides?.[1])old.to=to
   else spans.push(outer?{from,to,sides,outer}:{from,to,sides})
  }
  return spans
@@ -61,8 +61,9 @@ function boundary(shell,x,z,nx,nz){
   return hit
  }
  for(const group of [shell.roofs,shell.decks]){
-  const a=group.some(r=>has(r,.6)),b=group.some(r=>has(r,-.6))
-  if(a||b)return a!==b
+  const a=group.find(r=>has(r,.6)),b=group.find(r=>has(r,-.6))
+  if(a&&b)return false
+  if(a||b)return group===shell.roofs?((a||b).id??true):true
  }
  return false
 }
