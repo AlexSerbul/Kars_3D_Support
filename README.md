@@ -1,6 +1,14 @@
 # Kars 3D Support
 
-## World shaders and scene changes
+## Kars 3D Support 0.4.51
+
+Pair with Scene Editor 0.1.29 for outdoor mist, grass density, broken walls, barred gates, fitted pillars and cellars. The optional environment pack supplies additional scenery and winter materials. Players can use published scenes with the Editor disabled.
+
+In Build, open **Scene settings** and adjust **Outdoor mist**. Mist follows open air under balconies and walkways. Enclosed rooms stay clear. At zero, Grim still softens terrain edges. Generated grass follows the ground pattern and leaves road crossings clear. Changing density preserves the seed. Winter hides the blades while the winter textures are installed.
+
+In Play, the camera stays near the map. Below an overhead floor or roof you can see its underside and the upper exterior walls while upstairs contents remain hidden by the floor cutaway.
+
+### World shaders and scene changes
 
 The GM selects **3D shader style** in the Kars 3D Support settings. Core is the default. Grim adds cool shadows, warm firelight and pale blue fog around terrain edges. The world choice applies in Play and Build. It does not modify the scene.
 
