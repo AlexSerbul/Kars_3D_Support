@@ -1748,3 +1748,37 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(Array.from(fireBowls.slice(0,4)),[0,0,1,0])
  console.log('PASS Grim brazier cone follows sorted and reassigned sources with and without shadows')
 }
+
+{
+ const T=await import('./three.module.js')
+ const {attachFire}=await import('./fire.mjs')
+ const {chimney}=await import('./chimney.mjs')
+ const {terrainMist,environmentShader,horizon,prepareClimate,atmosphere}=await import('./grim.mjs')
+ const root=new T.Group(),scene=new T.Scene(),sky=new T.HemisphereLight(),sun=new T.DirectionalLight()
+ const fire=attachFire(T,root,{fire:[{kind:'wick',height:.2,position:[0,1,0]}]})
+ const stack=chimney({asset:'Open hearth',chimney:{height:9}},root,false)
+ const surface={uniforms:{},fragmentShader:T.ShaderLib.standard.fragmentShader}
+ environmentShader(surface);terrainMist(surface)
+ for(const {mesh} of [fire,stack]){
+  for(const key of ['grimActive','grimTerrain','grimFirst','grimCount','grimCuts']){
+   assert.ok(surface.uniforms[key])
+   assert.equal(mesh.material.uniforms[key],surface.uniforms[key])
+  }
+ }
+ const t={west:-12,south:-8,w:36,h:41}
+ const bounds=()=>fire.mesh.material.uniforms.grimTerrain.value.toArray()
+ prepareClimate({undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}]})
+ atmosphere('grim',sky,sun,.4,40);horizon(t,Infinity,scene)
+ assert.deepEqual(bounds(),[-12,-8,24,33])
+ assert.equal(stack.mesh.material.uniforms.grimFirst.value,true)
+ assert.equal(stack.mesh.material.uniforms.grimCount.value,1)
+ horizon(t,0,scene)
+ assert.deepEqual(bounds(),[0,0,0,0])
+ horizon(undefined,Infinity,scene)
+ assert.deepEqual(bounds(),[0,0,0,0])
+ atmosphere('core',sky,sun,.4,40);horizon(t,Infinity,scene)
+ assert.deepEqual(bounds(),[0,0,0,0])
+ assert.equal(fire.mesh.material.uniforms.grimActive.value,false)
+ prepareClimate({});fire.dispose();stack.dispose()
+ console.log('PASS fire and smoke track terrain edges, floor limits, climate and Core reset')
+}

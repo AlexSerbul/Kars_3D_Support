@@ -32,16 +32,7 @@ export function atmosphere(style,sky,sun,n,distance){
 }
 // A figure and the floor under it share the same daylight boundary,
 // including when the GM cuts away the roof or views a tunnel from above.
-function climate(shader){
- lampShader(shader)
- shader.uniforms.grimBowls={value:fireBowls}
- shader.uniforms.grimFirst=firstFloor
- shader.uniforms.grimCount=count
- shader.uniforms.grimCuts=cuts
- shader.uniforms.grimActive=enabled
- shader.fragmentShader=`
- #define GRIM_CLIMATE
- uniform float grimBowls[${fireBowls.length}];
+const climateLimits=`
  uniform bool grimActive;
  uniform bool grimFirst;
  uniform int grimCount;
@@ -54,6 +45,18 @@ function climate(shader){
   }
   return below;
  }
+`
+function climate(shader){
+ lampShader(shader)
+ shader.uniforms.grimBowls={value:fireBowls}
+ shader.uniforms.grimFirst=firstFloor
+ shader.uniforms.grimCount=count
+ shader.uniforms.grimCuts=cuts
+ shader.uniforms.grimActive=enabled
+ shader.fragmentShader=`
+ #define GRIM_CLIMATE
+ uniform float grimBowls[${fireBowls.length}];
+ ${climateLimits}
  `+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
  bool grimCellar=grimActive&&grimBelow(cameraPosition.y-dot(viewMatrix[1].xyz,vViewPosition));
  #include <lights_fragment_begin>
@@ -170,6 +173,32 @@ export function horizon(t,limit,scene){
   if(scene.background===mist.value)scene.background=clear
  }
 }
+const mistBand=`
+ float mistAmount(vec2 at){
+  vec2 toEdge=min(at-grimTerrain.xy,grimTerrain.zw-at);
+  float depth=min(toEdge.x,toEdge.y);
+  if(depth<15.){
+   vec2 q=at*mat2(.37,.19,-.19,.37);
+   float band=12.5+1.5*sin(q.x+.85*sin(q.y))+.94*sin(2.7*q.y+.58*q.x);
+   band=min(band,.45*min(grimTerrain.z-grimTerrain.x,grimTerrain.w-grimTerrain.y));
+   return 1.-smoothstep(.015*band,band,depth);
+  }
+  return 0.;
+ }
+`
+// Particle billboards blend over already fogged surfaces. Compute transmission
+// at each vertex so fragments never need another world-space noise lookup.
+export const particleWeather={grimActive:enabled,grimTerrain:boundary,grimFirst:firstFloor,grimCount:count,grimCuts:cuts}
+export const particleMist=`
+ ${climateLimits}
+ uniform vec4 grimTerrain;
+ ${mistBand}
+ varying float transmissionAtEdge;
+ float clearAir(vec3 world){
+  if(!grimActive||grimTerrain.z<=grimTerrain.x||grimBelow(world.y))return 1.;
+  return 1.-mistAmount(world.xz*vec2(1.,-1.));
+ }
+`
 export function terrainMist(shader){
  shader.uniforms.grimTerrain=boundary
  shader.uniforms.grimMist=mist
@@ -177,16 +206,12 @@ export function terrainMist(shader){
  ${wisps}
  uniform vec4 grimTerrain;
  uniform vec3 grimMist;
+ ${mistBand}
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(grimActive && !grimCellar && grimTerrain.z>grimTerrain.x){
   vec2 at=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz*vec2(1.,-1.);
-  vec2 toEdge=min(at-grimTerrain.xy,grimTerrain.zw-at);
-  float depth=min(toEdge.x,toEdge.y);
-  if(depth<15.){
-   vec2 q=at*mat2(.37,.19,-.19,.37);
-   float band=12.5+1.5*sin(q.x+.85*sin(q.y))+.94*sin(2.7*q.y+.58*q.x);
-   band=min(band,.45*min(grimTerrain.z-grimTerrain.x,grimTerrain.w-grimTerrain.y));
-   float density=1.-smoothstep(.015*band,band,depth);
+  float density=mistAmount(at);
+  if(density>0.){
    vec3 haze=paleMist(grimMist,-vViewPosition*mat3(viewMatrix));
    outgoingLight=mix(outgoingLight,haze,density);
   }

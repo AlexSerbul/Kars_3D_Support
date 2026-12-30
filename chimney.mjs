@@ -1,3 +1,4 @@
+import {particleWeather,particleMist} from './grim.mjs'
 import * as T from './three.module.js'
 import {shade} from './shroud.mjs'
 import {rgb} from './relief.mjs'
@@ -59,8 +60,9 @@ function plume(){
  g.boundingSphere=new T.Sphere(new T.Vector3(1,4,0),7)
  const mat=new T.ShaderMaterial({
   transparent:true,depthTest:true,depthWrite:false,toneMapped:false,
-  uniforms:{time:{value:0},phase:{value:(serial++*.382)%1}},
+  uniforms:{...particleWeather,time:{value:0},phase:{value:(serial++*.382)%1}},
   vertexShader:`
+ ${particleMist}
    attribute float sequence;
    uniform float time,phase;
    varying vec3 puff,world;
@@ -73,15 +75,18 @@ function plume(){
     mv.xy+=uv*radius*length(modelViewMatrix[0].xyz);
     puff=vec3(uv,t);
     world=cameraPosition+mv.xyz*mat3(viewMatrix);
+    transmissionAtEdge=clearAir(world);
     gl_Position=projectionMatrix*mv;
    }`,
   fragmentShader:`
+ varying float transmissionAtEdge;
    varying vec3 puff,world;
    void main(){
     float t=puff.z;
     vec2 p=puff.xy;
     float d=length(p)+.12*sin(p.x*5.+7.*t)*sin(p.y*6.-5.*t);
     float a=(1.-smoothstep(.17,.94,d))*smoothstep(0.,.06,t)*(1.-smoothstep(.18,1.,t));
+    a*=transmissionAtEdge;
     if(a<.01)discard;
     if((volumeCount>0||karsInterior)&&visibilityAt(world*vec3(1.,1.,-1.)).r<.5)discard;
     vec3 ash=mix(vec3(.118,.107,.099),vec3(.55,.54,.52),smoothstep(0.,.61,t+.12*p.y));

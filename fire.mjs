@@ -1,3 +1,4 @@
+import {particleWeather,particleMist} from './grim.mjs'
 // Each quad is one independently cycling world-space particle. All sources
 // on a prop share one draw. The render loop only updates the clock.
 const attached=new WeakMap()
@@ -41,9 +42,10 @@ export function attachFire(T,root,entry){
  const enabled=new T.Float32BufferAttribute(new Float32Array(pos.length/3).fill(1),1)
  geometry.setAttribute('burning',enabled)
  geometry.setIndex(ix)
- const uniforms={time:{value:0},offset:{value:(phase++*.733)%26},hue:{value:new T.Color('#ffa238')}}
+ const uniforms={...particleWeather,time:{value:0},offset:{value:(phase++*.733)%26},hue:{value:new T.Color('#ffa238')}}
  const material=new T.ShaderMaterial({transparent:true,premultipliedAlpha:true,depthTest:true,depthWrite:false,toneMapped:false,uniforms,
  vertexShader:`
+ ${particleMist}
  uniform float time,offset;
  attribute vec4 style,birth;
  attribute float burning;
@@ -70,11 +72,13 @@ export function attachFire(T,root,entry){
   float radius=mix(width*(1.11-.66*age)*(.95+.22*cos(id)),.018,spark);
   float stretch=1.+length(normalize(up).xy)*(.92+.4*sin(id*.73)+.86*spark);
   eye.xy+=h*radius*(uv.x*vec2(axis.y,-axis.x)+uv.y*axis*stretch);
+  transmissionAtEdge=clearAir(cameraPosition+eye.xyz*mat3(viewMatrix));
   gl_Position=projectionMatrix*eye;
   life=vec4(age,id,spark,wick);
   st=uv;
  }`,
  fragmentShader:`
+ varying float transmissionAtEdge;
  uniform vec3 hue;
  varying vec2 st;
  varying vec4 life;
@@ -92,6 +96,7 @@ export function attachFire(T,root,entry){
   float alpha=(1.-smoothstep(.23,.95,edge))*smoothstep(0.,.1,age)*(1.-smoothstep(.50,1.,age));
   alpha*=mix(1.-smoothstep(.73,1.19,age-.28*fold),.75+.25*sin(3.*flow),spark);
   alpha*=mix(.50+.21*life.w,.98,spark);
+  alpha*=transmissionAtEdge*transmissionAtEdge;
   if(alpha<.003)discard;
   float heat=1.-age-.35*edge+.10*fold+.063*sin(life.y);
   // Linear RGB. Keep pale yellow confined to the hottest parts of the fuel bed.
