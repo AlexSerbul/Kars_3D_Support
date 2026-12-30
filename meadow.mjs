@@ -177,21 +177,22 @@ function blades(m,editing,field,complete){
   const start=n
   const tone=winter?colors[Math.floor(random()*colors.length)]:summer[Math.floor(4*lush+random()*1.95)]
   const mass=winter?0:clump*(.3+.7*lush)
-  const h=(.23+.75*lush*lush)*(.75+.52*random())
+  const coverage=winter?0:Math.min(1,step*.46)*(.42+.58*mass)
+  const h=(.23+.75*lush*lush)*(.75+.52*random())*(1+.50*coverage)
   const angle=random()*6.283
   const sun=.86+random()*.28
   const blades=4+Math.floor(random()*4)
   for(let b=0;b<blades;b++){
-   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*(.21+.18*mass)
+   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*(.21+.18*mass+.16*coverage)
    const X=x+dx*spread,Z=z+dz*spread
-   const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random())
-   const width=(.036+rise*.032)*(1+.28*mass)
+   const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random()+.25*coverage)
+   const width=(.036+rise*.032)*(1+.28*mass+1.32*coverage)
    const Y=terrainHeight(t,{x:X,z:Z},faces)-.04
    const k=sun*(.84+.36*random())
    const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
-   vertex(X-dz*width,Y,Z+dx*width,tone,k*108)
-   vertex(X+dz*width,Y,Z-dx*width,tone,k*108)
-   vertex(bx,Y+rise,bz,random()<(winter?.28:.12+.12*clump)?(lush>.64?fresh:tip):tone,k*343)
+   vertex(X-dz*width,Y,Z+dx*width,tone,k*(108-37*coverage))
+   vertex(X+dz*width,Y,Z-dx*width,tone,k*(108-37*coverage))
+   vertex(bx,Y+rise,bz,random()<(winter?.28:.12+.12*clump)?(lush>.64?fresh:tip):tone,k*(343+51*coverage))
   }
   if(random()<(winter?.075:.007+.29*clump*clump*(1-Math.abs(2*lush-1)))){
    // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
