@@ -325,7 +325,7 @@ export function relief(mat,kind,index,changed){
   const place=wall?'if(faceStyle.x>=0.&&karsHover':'#include <roughnessmap_fragment>'
   shader.fragmentShader=`
    ${mat.paintMap?'uniform highp sampler2D soilMask,shaleMask; uniform vec4 soilBounds;':''}
-   ${mat.roadMap?'uniform highp sampler2D roadMask; uniform vec4 roadBounds;':''}
+   ${mat.roadMap?'uniform highp sampler2D roadMask,hoofMask; uniform float hoofCell; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
    ${family==='land'?grassFunctions:''}

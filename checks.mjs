@@ -942,7 +942,7 @@ import {playElevations} from './rooms.mjs'
 }
 
 {
- const {roadField,roadMap}=await import('./roads.mjs')
+ const {roadField,roadMap,hoofField}=await import('./roads.mjs')
  const T=await import('./three.module.js')
  const line=(surface,x,y,X,Y,radius=2)=>({tool:'Road',surface,radius,points:[{x,y},{x:X,y:Y}]})
  const t={w:40,h:20,west:-12,south:14,layers:[line('dirt',-12,23,27,23),line('stone',10,14,10,34),line('gravel',-3,23,-3,34,1)]}
@@ -986,8 +986,18 @@ import {playElevations} from './rooms.mjs'
  assert.equal(extension.data[2*(50*f.width+60)+1],pixel(1,24,1))
  assert.equal(roadField({...t,w:600}).width,1536)
  const mat=new T.MeshStandardMaterial(),u=roadMap(t,mat)
+ const hoof=hoofField(t)
+ assert.ok(hoof.data.some(x=>x>0))
+ assert.deepEqual(hoofField({...t,layers:[...reversed,...t.layers]}),hoof)
+ assert.deepEqual(hoofField({...t,layers:reversed.reverse()}),hoof)
+ assert.equal(hoofField({...t,w:2048}).width,1024)
+ const edges=new Set()
+ for(let x=0;x<60;x++)edges.add(pixel(x/5-12,25,0))
+ assert.ok(edges.size>10)
+ let disposed=false
+ u.hoofMask.value.addEventListener('dispose',()=>{disposed=true})
  let n=0;u.roadMask.value.addEventListener('dispose',()=>n++)
- mat.dispose();assert.equal(n,1)
+ mat.dispose();assert.equal(n,1);assert.ok(disposed)
  console.log('PASS dirt-only road junctions, coverage order, feather, legacy terrain and texture disposal')
 }
 

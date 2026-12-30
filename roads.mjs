@@ -193,7 +193,67 @@ export function roadField(t){
  // junctions and before mip filtering. Reuse the existing RG texture.
  for(let i=1;i<data.length;i+=2)data[i]=tracks[data[i]]
  if(roads.length>1)soften(data,width,height,sx,sy,t,roads)
+ // Perturb the final union, never individual strokes. A shift of .15
+ // in the feather changes a typical radius by at most seven percent.
+ for(let row=0;row<height;row++)for(let col=0;col<width;col++){
+  const i=2*(row*width+col),v=data[i]/255
+  if(v===0||v===1)continue
+  const x=t.west+(col+.5)/sx,z=t.south+(row+.5)/sy
+  const shift=.081*Math.sin(.314*x+.23*z)+.052*Math.sin(.53*z-.19*x)+.026*Math.sin(.91*x-.83*z)
+  data[i]=Math.round(255*(v+4*v*(1-v)*shift))
+ }
  return {data,width,height}
+}
+
+// Sparse hoof impressions. Store a center and heading per touched cell,
+// so close views can shade a curved shoe even on coarse terrain masks.
+export function hoofField(t){
+ const cell=Math.max(1,Math.ceil(Math.max(t.w,t.h)/1024))
+ const width=Math.ceil(t.w/cell),height=Math.ceil(t.h/cell)
+ const data=new Uint8Array(width*height*4),paths=new Map()
+ for(const l of t.layers){
+  if(l?.tool!=='Road'||!types.includes(l.surface)||!Array.isArray(l.points)||!(l.radius>0&&l.radius<=100))continue
+  const pts=l.points.filter(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y))
+  if(pts.length<2)continue
+  const key=pts.map(p=>p.x+','+p.y),a=key.join(';'),b=key.reverse().join(';')
+  paths.set((a<b?a:b)+':'+l.radius,{pts:a<b?pts:pts.reverse(),r:l.radius})
+ }
+ for(const key of [...paths.keys()].sort()){
+  const {pts,r}=paths.get(key)
+  let seed=193
+  for(let j=0;j<key.length;j++)seed=Math.imul(seed^key.charCodeAt(j),16777619)
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
+  let next=1.3+random()*2,side=1,along=0,budget=8*(width+height)+512
+  for(let j=1;j<pts.length;j++){
+   const a=pts[j-1],b=pts[j],dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz)
+   if(!len||!Number.isFinite(len))continue
+   const ux=dx/len,uz=dz/len
+   for(;next<along+len&&budget-- > 0;next+=1.85+.64*random()){
+    side=-side
+    const drift=(side*.35+.27*Math.sin(next*.33)+.2*(random()-.5))*Math.min(1,r*.43)
+    const angle=Math.atan2(uz,ux)+.31*(random()-.5)
+    if(random()<.22||r<.8)continue
+    const x=(a.x+ux*(next-along)-uz*drift-t.west)/cell,z=(a.y+uz*(next-along)+ux*drift-t.south)/cell
+    const span=.48/cell
+    const x0=Math.max(0,Math.floor(x-span)),x1=Math.min(width-1,Math.floor(x+span))
+    const z0=Math.max(0,Math.floor(z-span)),z1=Math.min(height-1,Math.floor(z+span))
+    // Reserve the entire footprint, including at forks. Never crop an
+    // earlier impression or stack two on the same patch of ground.
+    let busy=false
+    for(let v=z0;v<=z1;v++)for(let u=x0;u<=x1;u++)if(data[4*(v*width+u)+2]||data[4*(v*width+u)+3])busy=true
+    if(busy)continue
+    for(let v=z0;v<=z1;v++)for(let u=x0;u<=x1;u++){
+     const i=4*(v*width+u)
+     data[i]=Math.round((x-u+.5)*127)
+     data[i+1]=Math.round((z-v+.5)*127)
+     data[i+2]=Math.round(128+127*Math.cos(angle))
+     data[i+3]=Math.round(128+127*Math.sin(angle))
+    }
+   }
+   along+=len
+  }
+ }
+ return {data,width,height,cell}
 }
 export function roadMap(t,mat){
  const f=roadField(t)
@@ -201,8 +261,10 @@ export function roadMap(t,mat){
  const map=new T.DataTexture(f.data,f.width,f.height,T.RGFormat)
  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
  map.generateMipmaps=true;map.needsUpdate=true
- mat.addEventListener('dispose',()=>map.dispose())
- return {roadMask:{value:map},roadBounds:{value:new T.Vector4(t.west,t.south,1/t.w,1/t.h)}}
+ const h=hoofField(t),prints=new T.DataTexture(h.data,h.width,h.height,T.RGBAFormat)
+ prints.needsUpdate=true
+ mat.addEventListener('dispose',()=>{map.dispose();prints.dispose()})
+ return {hoofMask:{value:prints},hoofCell:{value:h.cell},roadMask:{value:map},roadBounds:{value:new T.Vector4(t.west,t.south,1/t.w,1/t.h)}}
 }
 export const roadShader=`
  if(reliefSurface>.5){
@@ -219,7 +281,8 @@ export const roadShader=`
    float grit=clamp((chip.g-.21)*2.6+(soil.g-.14)*1.4,-.42,.42);
    float weight=smoothstep(.035,.95,reach+grit*.6*smoothstep(.0,.24,reach));
    vec3 fine=reliefReady[1]>.5?textureGrad(reliefBase,vec3(fineUV,1.),dxRoad*.233,dyRoad*.233).rgb:soil;
-   float rut=field.g*clamp(1.06-grit*.7,.52,1.);
+   float compression=smoothstep(.03,.32,fine.g+.12*grit);
+   float rut=field.g*clamp(1.27-grit*.72-.53*compression,.44,1.);
    float shoulder=1.-smoothstep(.3,.93,reach);
    float chips=smoothstep(.055,.165,fine.g-soil.g*.54-.04)*(.86-.54*rut);
    float wear=clamp(.5+(fine.g-.16)*3.8+grit*.72,0.,1.);
@@ -230,6 +293,24 @@ export const roadShader=`
    vec3 smallGrain=reliefReady[1]>.5?textureGrad(reliefData,vec3(fineUV,1.),dxRoad*.233,dyRoad*.233).rgb:roadGrain;
    roadGrain.rg=clamp(.502+(roadGrain.rg-.502)*(1.16-.53*rut)+(smallGrain.rg-.502)*(.36+chips),0.,1.);
    roadGrain.b=clamp(roadGrain.b-.16*rut,.58,1.);
+   float footprint=max(length(dxRoad),length(dyRoad));
+   if(footprint<.135){
+    vec2 cellP=(roadP-roadBounds.xy)/hoofCell;
+    vec4 mark=texelFetch(hoofMask,clamp(ivec2(cellP),ivec2(0),textureSize(hoofMask,0)-1),0)*255.;
+    if(mark.b+mark.a>0.){
+     vec2 axis=(mark.ba-128.)/127.;
+     vec2 delta=(fract(cellP)+.5-mark.rg/127.)*hoofCell;
+     vec2 shoe=vec2(dot(delta,axis),dot(delta,vec2(-axis.y,axis.x)));
+     float d=length(vec2(max(0.,shoe.x-.024),shoe.y))+grit*.038;
+     float pressure=.42+.51*fract(dot(mark.ba,vec2(.037,.153)));
+     float aa=.022+footprint*.53;
+     float fade=pressure*(1.-smoothstep(.033,.135,footprint))*smoothstep(-.196-aa,-.12+aa,shoe.x);
+     float rim=1.-smoothstep(.018,.055+aa,abs(d-.18));
+     float lip=1.-smoothstep(.005,.028+aa,abs(d-.255));
+     roadDirt*=1.+fade*(.26*lip-.42*rim-.09*(1.-smoothstep(.12,.23,d)));
+     roadGrain.rg+=delta*fade*(lip-rim)*.43;
+    }
+   }
    #ifdef GRIM_SURFACES
    if(grimActive)roadDirt=roadDirt*vec3(1.27,1.46,1.56);
    #endif
