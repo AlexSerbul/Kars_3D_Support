@@ -110,6 +110,7 @@ export function populated(){
  return true
 }
 export function cancelPaint(){
+ linking=null
  painted=null
  if(completion){
   cancelAnimationFrame(completion.frame)
@@ -141,7 +142,7 @@ function completedFrame(){
   }
   completion=null
   if(check.version!==populationVersion||!populated()||reveals.size){invalidate();return}
-  const done=painted;painted=null;done?.()
+  const done=painted;painted=null;linking=null;done?.()
   // First use can compile a browser compositor filter. Let the populated
   // canvas come into focus once during the dark start of the loading fade.
   if(initialFocus&&document.getElementById('kars-loading')?.getAnimations({subtree:true}).length){
@@ -168,8 +169,60 @@ export function invalidate(){
  onlyFire=false
  requestFrame()
 }
+// Submit visible material programs together behind the entry shield.
+// Poll only live programs on our own draw loop. Scene changes cancel the
+// ticket synchronously and disposed WebGLPrograms lose their handle.
+let linking=null
+function preparingPrograms(){
+ if(!painted||localSwap||draftWalls||gpu.isContextLost()){
+  linking=null
+  return false
+ }
+ const current=linking?.ticket===painted
+ if(current&&(linking.bypass||performance.now()-linking.start>30000))return false
+ try{return submitPrograms(current)}
+ catch(error){
+  // Early compilation is optional. Resume the ordinary render path on
+  // driver or material errors and never retry a failed ticket.
+  linking={ticket:painted,bypass:true}
+  console.warn('KARS | Falling back to normal shader compilation',error)
+  return false
+ }
+}
+function submitPrograms(current){
+ if(!current&&!renderer.extensions.has('KHR_parallel_shader_compile')){
+  linking={ticket:painted,bypass:true}
+  return false
+ }
+ // Revisit only for new arrivals. All groups share one deadline.
+ if(!current||(!linking.programs.size&&linking.version!==populationVersion&&linking.wave<3)){
+  const start=current?linking.start:performance.now()
+  const visible={
+   traverseVisible(){}, // Lights come from the real target scene.
+   traverse(visit){
+    scene.traverseVisible(m=>{
+     if(m.layers.test(cam.layers)&&(m.isMesh||m.isSprite||m.isLine||m.isPoints))visit(m)
+    })
+   }
+  }
+  const programs=new Set()
+  for(const m of renderer.compile(visible,cam,scene)){
+   const program=renderer.properties.get(m).currentProgram
+   if(program)programs.add(program)
+  }
+  linking={ticket:painted,programs,start,version:populationVersion,wave:current?linking.wave+1:1}
+  gpu.flush()
+ }
+ if(performance.now()-linking.start>30000)return false
+ for(const program of linking.programs){
+  if(program.program&&!program.isReady())return true
+  linking.programs.delete(program)
+ }
+ return linking.wave<3&&linking.version!==populationVersion
+}
 function draw(time){
   if(document.hidden){pending=false;return}
+  if(preparingPrograms()){requestAnimationFrame(draw);return}
   const interval=1000/setting('fps',30); if(time-last<interval-1){requestAnimationFrame(draw);return}
   // Never queue full-detail idle flame frames behind unfinished GPU work.
   // Interaction, scene changes and every non-fire invalidation bypass this gate.
