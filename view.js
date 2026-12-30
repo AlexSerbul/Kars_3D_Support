@@ -19,7 +19,7 @@ import {uploadFog} from './fog-atlas.mjs'
 import {projectLamps,releaseLampAtlas,barrier,projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
 import {cellarDecks,roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
-import {wallSections,covered} from './partitions.mjs'
+import {wallSections,covered,envelope} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
 import {openSky} from "./rooms.mjs"
@@ -447,7 +447,8 @@ function ceiling(){
      areaFocus&&m.userData.base>areaFocus.y+.2&&covers(m,areaFocus))hide.add(m.userData.group)
  }
  for(const m of roofs){
-  const hidden=!roofEnabled||m.userData.base>=storeyLimit-.0005||!forceRoof&&hide.has(m.userData.group)
+  const below=!draftWalls&&cam.position.y+cam.near<Math.min(storeyLimit,m.geometry.boundingBox.min.y)
+  const hidden=!roofEnabled||!below&&(m.userData.base>=storeyLimit-.0005||!forceRoof&&hide.has(m.userData.group))
   roofMask(m,hidden,!!draftWalls||!roofEnabled||forceRoof||m.userData.base>=storeyLimit-.0005||!!document.getElementById("kars-loading"))
  }
 }
@@ -490,11 +491,13 @@ function newZone(){return draftWalls||previewGroup?0:++zoneCount}
 function tagZone(mesh,id){
  if(id)mesh.geometry.setAttribute('karsGroup',new T.BufferAttribute(new Float32Array(mesh.geometry.attributes.position.count).fill(id),1))
 }
+let outerSkin=false
 let buildHost=null,partHost=null,sides=null,wallStatus,wallKey
 let openingPaint=new Map()
 const paints=a=>new Map(a.objects.flatMap(o=>(o.openings??[]).map(op=>[op.id,op.colors])))
 let partitions=[],openingSides=new Map(),wallRuns=new Map()
 function trackPartition(mesh){
+ if(outerSkin)mesh.userData.overhead=true
  if(!sides)return
  mesh.userData.sides=sides
  partitions.push(mesh)
@@ -538,8 +541,8 @@ function inside(map,x,y,z){
 function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
  if(finish)type=finish.timber?'timber':'panel'
  const railBatch=!!buildHost&&type==='timber'&&!previewGroup&&!ghostBuilding
- const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch
- if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,edge,railBatch,transforms:[]})
+ const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch+(outerSkin?'_outer':'')
+ if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,outerSkin,edge,railBatch,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
  else m.makeRotationFromQuaternion(r)
@@ -554,7 +557,7 @@ function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
  batches.get(k).transforms.push(m)
 }
 function flush(){
- for(let {level,type,color,groundBatch,transforms,edge,railBatch} of batches.values()){
+ for(let {level,type,color,groundBatch,transforms,edge,railBatch,outerSkin} of batches.values()){
  // A one-colour section can share Play's exact shader, without an
  // instance colour attribute. Mixed sections retain all their tints.
  const solidTint=edge&&transforms.every(m=>m.tint===color)
@@ -583,6 +586,7 @@ function flush(){
  if(transforms.some(m=>m.host))b.userData.hosts=transforms.map(m=>m.host)
  if(transforms.some(m=>m.buildHost))b.userData.editorIds=transforms.map(m=>m.buildHost)
  if(railBatch)b.userData.draftRail=true
+ if(outerSkin)b.userData.overhead=true
  b.userData.ground=groundBatch
  if(flat||type==='plainEarth')b.userData.terrainSkin=true
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
@@ -653,7 +657,7 @@ function slab(o,holes,cuts=[]){
    levels[level].add(mesh)
    if(deck>=0)Object.assign(mesh.material.userData,{deck,deckTop:o.y,paint:o.surfaceColor})
    if(o.kind==='Foundation'&&o.depth>0&&deck>=0)Object.assign(mesh.material.userData,{detail:'plinth',layer:deck})
-   mesh.userData.foundation=o.kind==='Foundation';mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
+   mesh.userData.soffit=o.y-depth;mesh.userData.foundation=o.kind==='Foundation';mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
  const poly=o.points
@@ -975,7 +979,7 @@ function wallContacts(objects){
 }
 let wallEnds=new Map()
 
-function wall(o,qa,map,plan,dirty,contacts=wallEnds){
+function wall(o,qa,map,plan,dirty,contacts=wallEnds,wallShell=null){
  const arms=contacts.get(o.id)??[]
  const spansPlan=plan??(o.knots||Array.isArray(o.sections)?spansFor(o):null)
  const spansByEdge=spansPlan?.bySample,frame=spansPlan?.frame??framing(o)
@@ -1009,7 +1013,9 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  // Coplanar continuations share trim. Never follow the wall around a turn.
  zone=lastRun&&Math.abs(lastRun.r-r)<1e-6?lastRun.zone:newZone()
  const H=Math.max(1,o.rise??10)
- const spans=wallSections(map,p,q,o.y+H/2)
+ const spans=wallSections(map,p,q,o.y+H/2,wallShell)
+ const skin=t=>!!spans.find(s=>s.to>=t)?.outer
+ outerSkin=skin(L/2)
  const pair=t=>spans.find(s=>s.to>=t)?.sides??null
  runs[i]={p,q,L,pair,zone,r}
  // Timber uses the trim channels only. Keep a continuous grain origin
@@ -1021,7 +1027,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    const lo=j===0?t-w/2:Math.max(t-w/2,s.from)
    const hi=j===spans.length-1?t+w/2:Math.min(t+w/2,s.to)
    if(hi<=lo)continue
-   sides=s.sides
+   sides=s.sides;outerSkin=!!s.outer
    const mid=(lo+hi)/2
    const mitreA=left&&Math.abs(lo)<1e-5?left:0
    const mitreB=right&&Math.abs(hi-L)<1e-5?right:0
@@ -1090,7 +1096,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
     if(hi-lo<1e-5)continue
     const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
     const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?(thick<.4&&x1-x0>.6?0:1):-2,frameTint??bond.paint[2],frameTint??bond.paint[3]]
-    sides=span.sides
+    sides=span.sides;outerSkin=!!span.outer
     emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
      o.y+y0+(mid-x0)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
      hi-lo,thick,depth,r,{timber:true,paint},(hi-lo)*slope)
@@ -1219,11 +1225,11 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
  const t=op.distance-at
  if(op.type==='breach')op={...op,width:cutWidth(o,op,at,L)}
- run(last,t-op.width/2);last=t+op.width/2
+ run(last,t-op.width/2);last=t+op.width/2;outerSkin=skin(t)
  if(op.type==='breach'){
   const g=breachMesh(op,o.y,section)
   if(!g.attributes.position.count){g.dispose();continue}
-  sides=pair(t)
+  sides=pair(t);outerSkin=skin(t)
   panelData(g,paintInfo(section,edge,at+t,bond))
   for(const [first,style] of g.userData.broken)for(let k=first;k<first+3;k++)g.attributes.karsFinish.setXY(k,5,style)
   delete g.userData.broken
@@ -1262,7 +1268,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
    if(!op.bars)for(const sign of [-1,1])if(head-.09>bottom)joinery(t+sign*half,head-.09-bottom,.19,1.12,bottom)
    if(!op.bars)joinery(t,.18,op.width+.19,1.12,head-.09)
  }else{
-   sides=pair(t)
+   sides=pair(t);outerSkin=skin(t)
    const shape=new T.Shape()
    shape.moveTo(-half,ceiling)
    if(!op.bars){
@@ -1322,7 +1328,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   frame.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
   frame.rotation.y=r;frame.userData.arch=true;frame.userData.openingTrim=op.id
   frame.castShadow=frame.receiveShadow=true
-  sides=pair(t)
+  sides=pair(t);outerSkin=skin(t)
   tagZone(frame,zone);trackEdge(frame,edge);trackPartition(frame);levels[level].add(frame)
   sides=null
  }
@@ -1332,7 +1338,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
 
  }
  }
- run(last,L);at+=L;edge=null;zone=0
+ run(last,L);at+=L;edge=null;zone=0;outerSkin=false
  })
 }
 // Wall fixtures use the saved mount origin. Cutaways hide the fitting but
@@ -1653,6 +1659,7 @@ function deckParts(a,o){
  return [o,a.objects.flatMap(s=>s.stairs?.slab===o.id?s.stairs.cuts:[]),a.objects.filter(c=>c.kind==="FloorCut"&&c.floorOwner===o.id).map(c=>c.points)]
 }
 function assemble(a,qa,decks){
+ const envelopes=new Map()
  const contacts=wallContacts(a.objects)
  if(!previewGroup)wallEnds=contacts
  for(let o of a.objects){level=storeyGroup(o.y,o.id)
@@ -1677,7 +1684,14 @@ function assemble(a,qa,decks){
  if(o.kind==='Wall'){
   const plan=draftWalls&&!previewGroup?spansFor(o):null
   if(plan)draftWalls.set(o.id,plan)
-  wall(o,qa||a.native,a,plan,null,contacts)
+  let shell
+  if(!previewGroup&&!draftWalls&&level>0){
+   const rise=Math.max(1,o.rise??10),key=o.y+':'+rise
+   if(!envelopes.has(key))envelopes.set(key,envelope(a.objects,o.y,rise))
+   shell=envelopes.get(key)
+  }
+  try{wall(o,qa||a.native,a,plan,null,contacts,shell)}
+  finally{outerSkin=false}
  }
  if(draftWalls&&o.kind==='Stairs')buildHost=o.id
  if(o.stairs){zone=newZone();for(const [index,t] of o.stairs.steps.entries()){const h=o.stairs.filled?t.y-o.y:1
@@ -2258,6 +2272,22 @@ function primeUpper(){
   for(const group of hidden)cutaway(group,true)
  }
 }
+// A low camera may see the underside without selecting the next level.
+// Only restore structural meshes for the color pass. Keep discovery masks,
+// shadow passes, raycasts, door controls and pawn selection on the active floor.
+const skinRestore=[]
+function showOverhead(){
+ if(draftWalls||!Number.isFinite(storeyLimit)||cam.position.y+cam.near>=storeyLimit)return
+ for(let i=0;i<bands.length;i++){
+  const group=levels[i?i+2:1]
+  if(!group.userData.cutaway)continue
+  for(const m of group.children){
+   if(!m.visible||!(m.userData.overhead||m.userData.soffit>cam.position.y+cam.near)||!original.has(m))continue
+   skinRestore.push(m,m.material)
+   m.material=original.get(m)
+  }
+ }
+}
 export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
@@ -2286,8 +2316,12 @@ export function render(){
  // receives these materials, so skip their ordinary draws on cached frames.
  const skip=!renderer.shadowMap.enabled||(!renderer.shadowMap.autoUpdate&&!renderer.shadowMap.needsUpdate)
  if(skip)for(const mask of masks.values())mask.visible=false
- try{renderer.render(scene,cam)}
- finally{if(skip)for(const mask of masks.values())mask.visible=true}
+ try{showOverhead();renderer.render(scene,cam)}
+ finally{
+  for(let i=0;i<skinRestore.length;i+=2)skinRestore[i].material=skinRestore[i+1]
+  skinRestore.length=0
+  if(skip)for(const mask of masks.values())mask.visible=true
+ }
  glow(renderer,cam,setting('shaderStyle','core')==='grim',controls.getDistance())
  releaseGround()
  if(targeted)figureEdges(renderer,cam,pawns)

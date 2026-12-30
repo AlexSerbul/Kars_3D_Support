@@ -206,10 +206,21 @@ assert.equal(segments.attributes.other.getX(6),3)
 ribbon.geometry.dispose();ribbon.material.dispose();segments.dispose()
 console.log('PASS depth-tested connected paths and independent outline segments')
 
-const {wallSections,covered}=await import('./partitions.mjs')
+const {wallSections,covered,envelope}=await import('./partitions.mjs')
 {
  const pt=(x,y)=>({x,y})
  const rect=(group,l,t,r,b,y=0)=>({group,y,top:y+10,points:[pt(l,t),pt(r,t),pt(r,b),pt(l,b)]})
+ const floor=(l,t,r,b)=>({kind:'Floor',y:10,points:rect('',l,t,r,b).points})
+ const decks=[floor(0,0,20,10),floor(0,10,8,20)]
+ const facade=(objects,x=0,end=20)=>wallSections({},pt(x,10),pt(end,10),15,envelope(objects,10,10)).map(s=>[s.to,!!s.outer])
+ assert.deepEqual(facade(decks),[[8,false],[20,true]])
+ assert.deepEqual(facade(decks,20,0),[[12,true],[20,false]])
+ const roof={roof:{},y:20,points:rect('',0,0,20,20).points}
+ assert.deepEqual(facade([...decks,roof]),[[20,false]])
+ assert.deepEqual(facade([...decks,{...roof,y:30}]),[[8,false],[20,true]])
+ assert.equal(wallSections({},pt(0,0),pt(20,0),15,envelope([roof],10,10))[0].outer,true)
+ assert.deepEqual(facade([]),[[20,false]])
+ console.log('PASS upper facade follows deck union, reversed runs and double-height roof')
  const house={rooms:[rect('hall',0,0,20,10),rect('left',0,10,8,20),rect('right',8,10,20,20),rect('upper',0,0,20,20,10)]}
  const spans=wallSections(house,pt(0,10),pt(20,10),5)
  assert.deepEqual(spans.map(s=>[s.from,s.to]),[[0,8],[8,20]])
