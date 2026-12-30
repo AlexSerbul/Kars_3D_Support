@@ -68,6 +68,12 @@ export function validate(s){
  if(!Array.isArray(s.doors)||!s.doors.every(d=>unique(d)&&point(d.hinge)&&point(d.closed)&&point(d.swung)&&typeof d.open==='boolean'))errors.push('Invalid door')
  return errors
 }
+// Mist changes only a render uniform. Unknown weather properties still
+// invalidate geometry so a future feature cannot silently reuse old data.
+export function structuralWeather(weather){
+ const {mist,...other}=weather??{}
+ return Object.keys(other).length?other:undefined
+}
 export function snapshot(scene){
  const data=scene.getFlag(id,'scene')
  if(!data)return null

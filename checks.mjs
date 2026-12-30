@@ -1975,6 +1975,14 @@ import {playElevations} from './rooms.mjs'
  assert.equal(air(15,17,-18),0)
  assert.equal(air(15,18,-18),1)
  assert.equal(weatherField({objects:model.objects.slice(0,2)}),null)
+ const {leavesOnly}=await import('./queries.mjs')
+ const dry={...model,doors:[{id:'leaf',open:false}]}
+ const wet={...dry,revision:3,weather:{mist:.45}}
+ assert.ok(leavesOnly(dry,wet)&&leavesOnly(wet,{...dry,weather:null}))
+ assert.ok(leavesOnly(wet,{...dry,doors:[{id:'leaf',open:true}]}))
+ assert.ok(!leavesOnly(dry,{...wet,weather:{mist:.4,other:1}}))
+ assert.ok(!leavesOnly(dry,{...wet,objects:[]}))
+ assert.ok(!leavesOnly(dry,{...wet,doors:[{id:'changed',open:false}]}))
  const {prepareWeather,releaseWeather,weatherFrame}=await import('./weather.mjs')
  prepareWeather({...model,weather:{mist:.63},undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}]})
  assert.equal(weatherFrame(1,0,0),false)

@@ -1,4 +1,5 @@
 import {propGeometry} from './environment.mjs'
+import {structuralWeather} from './scene.mjs'
 import {roomAt} from './rooms.mjs'
 import {sight} from './spatial.mjs'
 import {discover,apertures} from './exploration.mjs'
@@ -11,7 +12,7 @@ function between(o,a,b){
 }
 export function leavesOnly(a,b){
  if(!a||a.doors.length!==b.doors.length)return false
- const omit=({revision,doors,...rest})=>JSON.stringify({...rest,doors:doors.map(({open,...leaf})=>leaf)})
+ const omit=({revision,doors,weather,...rest})=>JSON.stringify({...rest,weather:structuralWeather(weather),doors:doors.map(({open,...leaf})=>leaf)})
  return omit(a)===omit(b)
 }
 // Only reject an unambiguous cylinder strictly inside a non-bright room.

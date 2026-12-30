@@ -1537,9 +1537,9 @@ let landscapeGrid,landKey,meadowKey
 // different picking data in Build and visibility data in Play. Never mix them.
 let parkedShell,shellKey,structureZones=0
 function structureKey(map,editing){
- const {terrain,fixtures,revision,doors,...rest}=map
+ const {terrain,fixtures,revision,doors,weather,...rest}=map
  if(!map.native)return null
- return JSON.stringify([editing,rest,fixtures.filter(f=>f.rail),doors?.map(({open,...d})=>d)])
+ return JSON.stringify([editing,rest,structuralWeather(weather),fixtures.filter(f=>f.rail),doors?.map(({open,...d})=>d)])
 }
 function releaseShell(){
  if(!parkedShell)return
@@ -2026,7 +2026,7 @@ export function floor(up){setLimit(up?Infinity:upperY)}
 export function reset(){controls.target.set(...home);cam.position.copy(controls.target).add(new V(...focus));controls.update()}
 // The tabletop cylinder is narrower than its gameplay space. Never use
 // miniature dimensions for rules distance, adjacency or melee reach.
-import {miniDiameter} from './scene.mjs'
+import {miniDiameter,structuralWeather} from './scene.mjs'
 export {miniDiameter}
 const pawns=new Map(),flights=new Map()
 export function holdFlight(id,allowed,speed){
