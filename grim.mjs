@@ -232,13 +232,21 @@ export function shapeWick(lamp,source){
 const figures=new WeakMap()
 function miniatureCoat(shader){
  climate(shader)
+ shader.uniforms.grimNight=dusk
+ shader.fragmentShader='uniform float grimNight;\n'+shader.fragmentShader
  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(grimActive){
   float sky=clamp(.5+.5*dot(viewMatrix[1].xyz,normal),0.,1.);
   float grazing=1.-abs(clamp(dot(normal,normalize(vViewPosition)),-1.,1.));
-  float shadow=1.-smoothstep(.018,.22,dot(outgoingLight,vec3(.2126,.7152,.0722)));
+  float energy=dot(outgoingLight,vec3(.2126,.7152,.0722));
+  float shadow=1.-smoothstep(.018,.22,energy);
+  // Keep full daylight and illuminated faces unchanged. A narrow grazing
+  // reflection separates a dark silhouette without brightening flat cloth.
+  float deep=(grimCellar?1.:grimNight)*(1.-smoothstep(.004,.058,energy));
+  float edge=grazing*grazing;
   float cap=sky*sky;
-  vec3 lift=.115*diffuseColor.rgb*(.13+.87*cap)+vec3(.022*grazing*grazing+.0012)*cap;
+  vec3 lift=.115*diffuseColor.rgb*(.13+.87*cap)+vec3(.022*edge+.0012)*cap;
+  lift+=deep*edge*grazing*(.067*min(sky,.72)+.008);
   outgoingLight+=vec3(.69,.825,1.)*lift*shadow;
  }
  #include <opaque_fragment>`)
@@ -248,7 +256,7 @@ export function figureFinish(material,owned=false){
  if(!owned&&figures.has(material))return figures.get(material)
  const m=owned?material:material.clone()
  m.onBeforeCompile=miniatureCoat
- m.customProgramCacheKey=()=>'kars-figure-grim-1'
+ m.customProgramCacheKey=()=>'kars-figure-grim-2'
  if(!owned)figures.set(material,m)
  return m
 }

@@ -1624,7 +1624,7 @@ import {playElevations} from './rooms.mjs'
  for(const m of [coat,ghost]){
   const s=shader()
   m.onBeforeCompile(s)
-  for(const k of ['grimActive','grimFirst','grimCount','grimCuts']){
+  for(const k of ['grimActive','grimFirst','grimCount','grimCuts','grimNight']){
    assert.ok(s.uniforms[k])
    assert.equal(s.uniforms[k],floor.uniforms[k])
   }
