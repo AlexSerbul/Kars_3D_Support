@@ -166,7 +166,14 @@ export function weatherFrame(now,night,limit=Infinity){
 }
 export function weatherShader(shader,figure=false){
  Object.assign(shader.uniforms,{weatherMap:field,weatherFloors:breaks,weatherCount:bands,weatherBounds:rect,weatherState:state})
+ // At partially covered pixels, the pixel center can project far below
+ // a thin leg or trim. Interpolate inside the primitive for weather only.
+ shader.vertexShader='centroid varying vec3 outdoorPoint;\n'+(shader.vertexShader??'').replace('#include <project_vertex>',`
+  #include <project_vertex>
+  outdoorPoint=(cameraPosition+mvPosition.xyz*mat3(viewMatrix))*vec3(1.,1.,-1.);
+ `)
  shader.fragmentShader=`
+ centroid varying vec3 outdoorPoint;
  uniform highp sampler2DArray weatherMap;
  uniform vec4 weatherFloors[16];
  uniform int weatherCount;
@@ -189,7 +196,7 @@ export function weatherShader(shader,figure=false){
    ground=textureLod(weatherMap,vec3(uv,0.),0.).r;
    int layer=0;
    for(int i=0;i<weatherCount;i++){
-    if(world.y+.0005<weatherFloors[i/4][i%4])break;
+    if(world.y+.02<weatherFloors[i/4][i%4])break;
     layer++;
    }
    if(layer>0&&layer<weatherCount)
@@ -213,8 +220,7 @@ export function weatherShader(shader,figure=false){
  }
  `+shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(weatherState.x>0.){
-  vec3 weatherPoint=(cameraPosition-vViewPosition*mat3(viewMatrix))*vec3(1.,1.,-1.);
-  if(!grimBelow(weatherPoint.y))outgoingLight=bankMist(outgoingLight,weatherPoint,length(vViewPosition));
+  if(!grimBelow(outdoorPoint.y))outgoingLight=bankMist(outgoingLight,outdoorPoint,length(vViewPosition));
  }
  #include <opaque_fragment>`)
 }
