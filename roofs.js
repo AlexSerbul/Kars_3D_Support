@@ -183,7 +183,7 @@ export function makeRoof(objects,collision=false,seams){
  geometry.addGroup(panels.length/3,walls.length/3,1)
  const mesh=new T.Mesh(geometry,[0x88412e,0xd6bb90].map(color=>new T.MeshStandardMaterial({color,side:T.DoubleSide})))
  const roof=objects.find(o=>o.roof).roof,surface=roof.surface
- Object.assign(mesh.material[0].userData,{detail:'roof',paint:roof.surfaceColor,trim:roof.trimColor,layer:Math.max(0,['pantile','slate','cedar','thatch','copper'].indexOf(surface))})
+ Object.assign(mesh.material[0].userData,{detail:'roof',frost:surface==='frost',paint:roof.surfaceColor,trim:roof.trimColor,layer:surface==='frost'?1:Math.max(0,['pantile','slate','cedar','thatch','copper'].indexOf(surface))})
  Object.assign(mesh.material[1].userData,{detail:'gable',paint:roof.gableColor,trim:roof.trimColor})
  if(glass.length){
   geometry.addGroup((panels.length+walls.length)/3,glass.length/3,2)

@@ -614,13 +614,14 @@ import {playElevations} from './rooms.mjs'
  assert.equal(ghost.mesh,null)
  ghost.dispose()
  for(const height of [null,0,101,Infinity])assert.equal(chimney({...f,chimney:{height}},root,false),undefined)
- for(const [layer,surface] of ['pantile','slate','cedar','thatch','copper'].entries()){
+ for(const [layer,surface] of ['pantile','slate','cedar','thatch','copper','frost'].entries()){
   const m=makeRoof([{kind:'Gable',points:[{x:0,y:0},{x:20,y:0},{x:20,y:10},{x:0,y:10}],y:10,rise:7,roof:{direction:1,overhang:1,surface}}])
-  assert.equal(m.material[0].userData.layer,layer)
+  assert.equal(m.material[0].userData.layer,surface==='frost'?1:layer)
+  assert.equal(m.material[0].userData.frost,surface==='frost')
   assert(m.geometry.attributes.position.array.every(Number.isFinite))
   m.geometry.dispose();m.material.forEach(x=>x.dispose())
  }
- console.log('PASS five roof finishes, independent chimney transforms, preview and disposal')
+ console.log('PASS five roof finishes plus optional frost with slate fallback, independent chimney transforms, preview and disposal')
 }
 
 {

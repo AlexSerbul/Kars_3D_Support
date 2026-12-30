@@ -48,7 +48,13 @@ function pair(name,winter=false){
  return request
 }
 async function load(set,names,winter){
- const result=await Promise.allSettled(names.map(name=>pair(name,winter)))
+ const result=await Promise.allSettled(names.map(name=>{
+  if(name!=='frost')return pair(name,winter)
+  return Promise.all([pixels('frost',true),pixels('frost-n',true)]).then(data=>{
+   set.tintBase.value=.230
+   return data
+  }).catch(()=>pair('slate'))
+ }))
  result.forEach((r,i)=>{if(r.status==='rejected')console.warn('Kars surface unavailable',names[i],r.reason)})
  if(result.some(r=>r.status==='rejected'))set.retryAt=performance.now()+5000
  if(!result.some(r=>r.status==='fulfilled'))return
@@ -144,12 +150,14 @@ export function relief(mat,kind,index,changed){
  const mapped=['stack','door','join','roof','gable','timber','fascia','stepStone','stepWood','beam'].includes(kind)
  const legacy=family==='land'&&!mat.paintMap&&index<3
  const winter=family==='land'&&mat.userData.biome==='krezk'&&globalThis.game?.modules?.has('kars-strahd-environments')
- const key=(winter?'krezk:':'')+(legacy?'classicLand':family)
+ const frost=kind==='roof'&&mat.userData.frost&&globalThis.game?.modules?.has('kars-strahd-environments')
+ if(frost)index=0
+ const key=frost?'krezk:frost':(winter?'krezk:':'')+(legacy?'classicLand':family)
  let set=sets.get(key)
  if(!set||set.retryAt<performance.now()){
-  set={base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
+  set={tintBase:{value:frost?.11:.16},base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
   sets.set(key,set)
-  load(set,legacy?soils.slice(0,3):catalog[family],winter).catch(()=>set.ready.value.fill(0)).finally(()=>{
+  load(set,frost?['frost']:legacy?soils.slice(0,3):catalog[family],winter).catch(()=>set.ready.value.fill(0)).finally(()=>{
    set.pending=false
    if(set.users)changed()
   })
@@ -162,7 +170,7 @@ export function relief(mat,kind,index,changed){
  if(kind==='timber'||kind==='fascia')index=1
  const luminance={wall:[.49,.235,.14,.32],roof:[.16,.11,.155,.28,.185],deck:[.195,.24,.2],land:[.180,.162,.20,.120,.106],join:[.14,.09,.32]}
  return shader=>{
-  Object.assign(shader.uniforms,{selectedColor:{value:rgb(mat.userData.paint)??-1},reliefBase:set.base,reliefData:set.detail,reliefReady:set.ready,reliefLayer:{value:index}})
+  Object.assign(shader.uniforms,{selectedColor:{value:rgb(mat.userData.paint)??-1},roofTintBase:set.tintBase,reliefBase:set.base,reliefData:set.detail,reliefReady:set.ready,reliefLayer:{value:index}})
   if(kind==='deck'){
    // Replace the old .035 ft board boxes at their visible top plane.
    // Leave the navigation slab and its ray intersections unchanged.
@@ -237,7 +245,7 @@ export function relief(mat,kind,index,changed){
      vec3 bytes=floor(mod(vec3(code)/vec3(65536.,256.,1.),256.))/255.;
      vec3 dye=mix(bytes/12.92,pow((bytes+.055)/1.055,vec3(2.4)),step(.04045,bytes));
      const float bases[5]=float[5](${luminance[family].concat(1,1).slice(0,5).map(x=>x.toFixed(3)).join(',')});
-     float value=dot(paint,vec3(.2126,.7152,.0722))/bases[layer];
+     float value=dot(paint,vec3(.2126,.7152,.0722))/${kind==='roof'?'(layer==0?roofTintBase:bases[layer])':'bases[layer]'};
      paint=dye*min(1.,value)+(1.-dye)*clamp((value-1.)*.25,0.,.5);
     }
     ${kind==='plinth'?'if(abs(face.y)<.7)paint*=.72;':''}
@@ -275,6 +283,7 @@ export function relief(mat,kind,index,changed){
    ${mat.roadMap?'uniform highp sampler2D roadMask; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
+   uniform float roofTintBase;
    uniform int reliefLayer;
    uniform highp float selectedColor;
    ${vary}
