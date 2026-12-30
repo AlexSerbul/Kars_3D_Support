@@ -96,8 +96,12 @@ function detailUV(kind){
   #ifdef USE_INSTANCING
    vec3 extent=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
    woodPoint*=extent;
-   if(extent.y>extent.x)woodPoint.xy=woodPoint.yx;
+   if(karsPaint.y<0.&&extent.y>extent.x)woodPoint.xy=woodPoint.yx;
   #endif
+  if(karsPaint.y>=0.){
+   woodPoint.x+=karsPaint.x;
+   if(karsPaint.y>.5)woodPoint.xy=woodPoint.yx;
+  }
   detailUV=woodPoint.xy/5.;
   reliefSurface=step(.85,abs(normal.z));
  `

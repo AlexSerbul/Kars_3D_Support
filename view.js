@@ -1,3 +1,4 @@
+import {framing} from './framing.mjs'
 import {excavate} from './cellar.mjs'
 import {cutWidth} from './breach.mjs'
 import {breachMesh} from './breach-mesh.mjs'
@@ -821,6 +822,7 @@ export function highlightFace(hit){
  if(faceHover.value!==next){faceHover.value=next;invalidate()}
 }
 function spansFor(o){
+ const frame=framing(o)
  const points=o.points,knots=o.knots??points
  const spans=[],bySample=[]
  let offset=0,i=0
@@ -847,13 +849,13 @@ function spansFor(o){
   }
   const cuts=(o.openings??[]).filter(op=>op.distance>=from&&op.distance<offset)
   span.openings=cuts.map(op=>op.id)
-  span.signature=JSON.stringify([o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
+  span.signature=JSON.stringify([frame.slice(begin,i).map(s=>[s.head,s.tail,s.posts]),o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
    join(before,samples[0],samples[1]),!!join(samples.at(-2),samples.at(-1),after),
    cuts.map(op=>({...op,distance:op.distance-from}))])
   spans.push(span)
  }
  if(i!==points.length-(o.closed?0:1))return
- return {spans,bySample}
+ return {spans,bySample,frame}
 }
 function trackEdge(mesh,section){
  if(!section)return
@@ -967,7 +969,8 @@ let wallEnds=new Map()
 
 function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const arms=contacts.get(o.id)??[]
- const spansByEdge=(plan??(o.knots||Array.isArray(o.sections)?spansFor(o):null))?.bySample
+ const spansPlan=plan??(o.knots||Array.isArray(o.sections)?spansFor(o):null)
+ const spansByEdge=spansPlan?.bySample,frame=spansPlan?.frame??framing(o)
  const runs=dirty?wallRuns.get(o.id):[]
  wallRuns.set(o.id,runs)
  let at=0
@@ -1001,6 +1004,9 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const spans=wallSections(map,p,q,o.y+H/2)
  const pair=t=>spans.find(s=>s.to>=t)?.sides??null
  runs[i]={p,q,L,pair,zone,r}
+ // Timber uses the trim channels only. Keep a continuous grain origin
+ // in the first pair even when a room partition splits a beam.
+ const timberInfo=(mid,vertical)=>({timber:true,paint:[at+mid,vertical?1:0,bond.paint[2],bond.paint[3]]})
  function line(color,t,h,w,...rest){
   for(let j=0;j<spans.length;j++){
    const s=spans[j]
@@ -1023,7 +1029,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
      pos.setX(k,x+Math.max(-L*.48,Math.min(L*.48,shift)))
     }
     g.computeVertexNormals()
-    const style=rest[3]==='finish'?paintInfo(section,edge,at+mid,bond):rest[3]==='timber'?{timber:true,paint:bond.paint}:null
+    const style=rest[3]==='finish'?paintInfo(section,edge,at+mid,bond):rest[3]==='timber'?timberInfo(mid,h===panel):null
     if(style)panelData(g,style)
     const opts={color,roughness:.87}
     const mesh=new T.Mesh(g,edge?sectionMaterial('bend-'+(style?.timber?'timber':Number(!!style))+'-'+color,opts):new T.MeshStandardMaterial(opts))
@@ -1032,11 +1038,17 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
     mesh.rotation.y=r;mesh.castShadow=mesh.receiveShadow=mesh.userData.arch=true
     tagZone(mesh,zone);trackEdge(mesh,edge);trackPartition(mesh);levels[level].add(mesh)
    }else if(rest[3]==='finish')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',paintInfo(section,edge,at+mid,bond))
-   else if(rest[3]==='timber')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',{timber:true,paint:bond.paint})
+   else if(rest[3]==='timber')piece(color,mid,h,hi-lo,rest[0],rest[1],rest[2],'box',timberInfo(mid,h===panel))
    else piece(color,mid,h,hi-lo,...rest)
   }
   sides=null
  }
+ function timber(color,t,h,width,depth,up=0){
+  if(!masonry)return line(color,t,h,width,depth,up,0,'timber')
+  const thickness=(depth-1)/2
+  line(color,t,h,width,thickness,up,(back?1:-1)*(.5+thickness/2),'timber')
+ }
+ const base=.5,top=.42,panel=H-base-top
  let last=0
  function run(a,b){
  if(b<=a)return
@@ -1062,35 +1074,25 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   if(b<=a)return
  }
  let mid=(a+b)/2,w=b-a
- function timber(color,t,h,width,depth,up=0){
-  if(!masonry)return line(color,t,h,width,depth,up,0,'timber')
-  const thickness=(depth-1)/2
-  line(color,t,h,width,thickness,up,(back?1:-1)*(.5+thickness/2),'timber')
- }
  // Build distinct vertical spans. Coplanar plaster and timber caps
  // shimmer in motion, even with identical depth and shadow settings.
- const base=.5,top=.42,panel=H-base-top
  const lip=butt?Math.min(.02,w/2):0
  timber(0x462b24,mid+lip/2,top,w-lip,1.04,H-top)
  const footStart=(o.openings??[]).some(op=>op.type!=="breach"&&!op.bars&&!op.window&&Math.abs(op.distance-at+op.width/2-a)<.0001)?.095:lip
  const footEnd=(o.openings??[]).some(op=>op.type!=="breach"&&!op.bars&&!op.window&&Math.abs(op.distance-at-op.width/2-b)<.0001)?.095:0
  if(w>footStart+footEnd)timber(0x65402c,mid+(footStart-footEnd)/2,base,w-footStart-footEnd,1.04)
- let cursor
- if(joinedLeft||joinedRight){
-  const head=joinedLeft&&a===0?0:Math.min(a===0?postWidth(left):.55,w*.49)
-  const tail=joinedRight&&b===L?0:Math.min(b===L?postWidth(right):.55,w*.49)
-  if(head>cheekWidth())timber(0x563427,a+(head+cheekWidth())/2,panel,head-cheekWidth(),1.08,base)
-  if(tail)timber(0x563427,b-tail/2,panel,tail,1.08,base)
-  function cheekWidth(){return butt?.04:0}
-  cursor=a+head;fill(b-tail)
-  return
+ const layout=frame[i]
+ const head=a<=0&&layout.head&&!joinedLeft?Math.min(w,start?.inline?.275:postWidth(left)):0
+ const tail=b>=L&&layout.tail&&!joinedRight?Math.min(w,endArm?.inline?.275:postWidth(right)):0
+ const cheek=butt?Math.min(.04,w/2):0
+ let cursor=a
+ function post(lo,hi){
+  lo=Math.max(cursor,lo);hi=Math.min(b,hi)
+  if(hi-lo<1e-6)return
+  fill(lo)
+  timber(0x563427,(lo+hi)/2,panel,hi-lo,1.08,base)
+  cursor=hi
  }
- const post=Math.min(.55,w),headWidth=start?.inline&&a===0?post/2:a===0?Math.min(w,postWidth(left)):post,first=a+headWidth/2
- const cheek=butt?Math.min(.04,post/2):0
- timber(0x563427,first+cheek/2,panel,headWidth-cheek,1.08,base)
- if(w<=headWidth)return
- const lastStart=Math.max(a+headWidth,b-(endArm?.inline&&b===L?post/2:b===L?postWidth(right):post))
- cursor=a+headWidth
  function fill(to){
   if(to<=cursor)return
   const width=to-cursor,t=(to+cursor)/2
@@ -1098,13 +1100,14 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   if(o.front!=null&&!finishId(section?.front))line(o.front,t,panel,width,.015,base,.507,"finish")
   if(o.back!=null&&!finishId(section?.back))line(o.back,t,panel,width,.015,base,-.507,"finish")
  }
- for(let j=first+7;j+post/2<lastStart;j+=7){
-  fill(j-post/2)
-  timber(0x563427,j,panel,post,1.08,base)
-  cursor=j+post/2
+ if(head&&tail&&w<head+tail+.8){
+  timber(0x563427,mid+cheek/2,panel,w-cheek,1.08,base)
+  return
  }
- fill(lastStart)
- if(b>lastStart)timber(0x563427,(lastStart+b)/2,panel,b-lastStart,1.08,base)
+ if(head)post(a+cheek,a+head)
+ for(const [lo,hi] of layout.posts)post(lo,hi)
+ if(tail)post(b-tail,b)
+ fill(b)
  }
  for(let op of (o.openings||[]).filter(a=>a.distance>=at&&a.distance<at+L).sort((a,b)=>a.distance-b.distance)){
  const t=op.distance-at
@@ -1130,6 +1133,11 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const head=Math.min(H,sill+(op.height??(op.window?4:8)))
  const plaster=qa?0x897e70:0xd6bb90
  const half=op.width/2,height=head-sill
+ // Connect plates across openings, leaving the threshold clear for doors.
+ const cap=(!front||!back)&&H-head>=top+.5
+ const ceiling=cap&&!masonry?H-top:H
+ if(cap)timber(0x462b24,t,top,op.width,1.04,H-top)
+ if(op.window&&(!front||!back))timber(0x65402c,t,base,op.width,1.04)
  const crownAt=u=>sill+crown(op.width,height,op.arch,u)
  const trim=0x65402c
  // Fit the jambs to the sill and header. A single arch ribbon avoids
@@ -1143,13 +1151,13 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const bottom=sill+(op.window?.09:masonry?-.005:0)
  if(op.window)joinery(t,.18,op.width+.19,1.12,sill-.09)
  if(!op.arch){
-   if(head<H)line(plaster,t,H-head,op.width,1,head,0,"finish")
+   if(head<ceiling)line(plaster,t,ceiling-head,op.width,1,head,0,"finish")
    if(!op.bars)for(const sign of [-1,1])if(head-.09>bottom)joinery(t+sign*half,head-.09-bottom,.19,1.12,bottom)
    if(!op.bars)joinery(t,.18,op.width+.19,1.12,head-.09)
  }else{
    sides=pair(t)
    const shape=new T.Shape()
-   shape.moveTo(-half,H)
+   shape.moveTo(-half,ceiling)
    if(!op.bars){
     const frame=new T.Shape()
     const inset=Math.min(.095,half*.45)
@@ -1181,7 +1189,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
      const u=-Math.cos(Math.PI*i/24),x=half*u,y=crownAt(u)
      shape.lineTo(x,y)
    }
-   shape.lineTo(half,H)
+   shape.lineTo(half,ceiling)
    const g=new T.ExtrudeGeometry(shape,{depth:1,bevelEnabled:false})
    g.translate(0,0,-.5)
    const info=paintInfo(section,edge,at+t,bond)
@@ -1212,7 +1220,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   sides=null
  }
  if(op.window){
-   line(qa?0x897e70:0xd6bb90,t,sill,op.width,1,0,0,"finish")
+   line(qa?0x897e70:0xd6bb90,t,masonry?sill:sill-base,op.width,1,masonry?0:base,0,"finish")
    if(head-sill>.04&&op.width>.04)line(rgb(op.colors?.glass)??0x8cbfc1,t,head-sill-.04,op.width-.04,.32,sill+.02,0,'glass')
 
  }
