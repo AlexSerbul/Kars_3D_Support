@@ -67,7 +67,7 @@ export function framing(wall){
    const gap=to-from
    if(gap>=6.75){
     const bayCount=Math.max(1,Math.round(gap/7.5))
-    const desired=Math.max(bayCount-1,(gap>9.5||from>0&&to<length)?1:0)
+    const desired=Math.max(bayCount-1,(gap>=9.5||from>0&&to<length)?1:0)
     const aligned=[]
     for(let i=1;i<bays;i++){
      const c=.275+i*(length-.55)/bays
@@ -84,19 +84,33 @@ export function framing(wall){
   }
   const height=wall.rise??10
   const boundaries=[.275,...centers,length-.275]
+  // Use the whole elevation to set the rhythm, never individual sampled spans.
+  const hall=length>=30&&openings.length>=2
+  const upper=(wall.y??0)>=height*.75
   let last=-2
   for(let i=1;i<boundaries.length;i++){
    const left=boundaries[i-1]+.275,right=boundaries[i]-.275,width=right-left
-   if(width<4||width>11||height-.42-.5>2.3*width||height<6||i===last+1)continue
+   if(width<3.9||width>11||height-.42-.5>2.35*width||height<6||i===last+1)continue
    if(openings.some(([a,b])=>a<right+.2&&b>left-.2))continue
    const pieces=chain.filter(s=>s.offset+s.length>left+1e-6&&s.offset<right-1e-6)
    const plaster=side=>pieces.every(s=>(s.section?.[side]??'house')==='house')
    const front=plaster('front'),back=plaster('back')
    if(!front&&!back)continue
    last=i
-   for(const s of pieces)s.braces.push({left:left-s.offset,right:right-s.offset,front,back})
+   const end=i===1||i===boundaries.length-1
+   const kind=hall&&end?(upper?'studs':'curve'):width>=6.5&&length>=27?'cross':'single'
+   const direction=(left+right)<length?-1:1
+   for(const s of pieces)s.braces.push({kind,direction,left:left-s.offset,right:right-s.offset,front,back})
   }
   for(const s of chain){
+   // One spandrel accent per elevation, only beneath a central window.
+   if(height>=6&&(!hall||upper))for(const op of wall.openings??[]){
+    if(!op.window||op.bars||op.type==='breach'||op.width<3||op.width>5.5)continue
+    const at=op.distance-s.start
+    if(at-op.width/2<.65||at+op.width/2>s.length-.65||Math.abs(at+s.offset-length/2)>.5)continue
+    const front=(s.section?.front??'house')==='house',back=(s.section?.back??'house')==='house'
+    if(front||back)s.braces.push({kind:'sill',left:at-op.width/2,right:at+op.width/2,front,back})
+   }
    for(const c of centers){
     const a=Math.max(0,c-.275-s.offset),b=Math.min(s.length,c+.275-s.offset)
     if(b-a>1e-6)s.posts.push([a,b])

@@ -1072,28 +1072,51 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  // Surface-mounted braces use the same timber batch, tint and cutaway as
  // the upright posts. Shear keeps the ends plumb at a post. Clip in wall
  // coordinates so room boundaries cannot move the joint or reset grain.
- function brace(b,face,direction){
-  const width=b.right-b.left,height=panel
-  const thick=.37*Math.hypot(1,height/width)
-  const slope=direction*(height-thick)/width
-  const center=(b.left+b.right)/2
-  const depth=direction>0?.055:.036
-  for(const span of spans){
-   const lo=Math.max(0,b.left,span.from),hi=Math.min(L,b.right,span.to)
-   if(hi-lo<1e-5)continue
-   const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
-   const paint=[(mid-b.left)*Math.hypot(1,slope),-2,bond.paint[2],bond.paint[3]]
-   sides=span.sides
-   emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
-    o.y+base+height/2+(mid-center)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
-    hi-lo,thick,depth,r,{timber:true,paint},(hi-lo)*slope)
+ function brace(b,face){
+  const width=b.right-b.left
+  // Each strip is clipped to its room, but keeps its local grain origin.
+  function strip(x0,x1,y0,y1,thick,depth=.035,grain=0){
+   const slope=(y1-y0)/(x1-x0)
+   for(const span of spans){
+    const lo=Math.max(0,x0,span.from),hi=Math.min(L,x1,span.to)
+    if(hi-lo<1e-5)continue
+    const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
+    const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?1:-2,bond.paint[2],bond.paint[3]]
+    sides=span.sides
+    emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
+     o.y+y0+(mid-x0)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
+     hi-lo,thick,depth,r,{timber:true,paint},(hi-lo)*slope)
+   }
+   sides=null
   }
-  sides=null
+  const sill=b.kind==='sill',rise=sill?2.41:panel
+  function stud(x,w){strip(x-w/2,x+w/2,base+rise/2,base+rise/2,rise,.044)}
+  if(b.kind==='studs'){
+   const count=Math.max(2,Math.round(width/1.6))
+   for(let k=1;k<count;k++)stud(b.left+k*width/count,.31)
+   return
+  }
+  if(sill){stud(b.left+.13,.26);stud(b.right-.13,.26)}
+  const inset=sill?.26:0,run=width-2*inset
+  const thick=(sill?.26:.37)*Math.hypot(1,rise/run)
+  const curve=b.kind==='curve',steps=curve?6:1
+  for(const dir of (sill||b.kind==='cross'?[1,-1]:[b.direction])){
+   function y(t){
+    const u=dir>0?t:1-t
+    return base+thick/2+(rise-thick)*(curve?.24+.76*u+.46*u*(1-u):u)
+   }
+   let grain=0
+   for(let k=0;k<steps;k++){
+    const x=b.left+inset+run*k/steps,a=y(k/steps),z=y((k+1)/steps)
+    strip(x,x+run/steps,a,z,thick,dir>0?.055:.036,grain)
+    grain+=Math.hypot(run/steps,z-a)
+   }
+  }
  }
  if(!joinedLeft&&!joinedRight){
-  for(const b of framePart.braces)for(const direction of [1,-1]){
-   if(b.front)brace(b,1,direction)
-   if(b.back)brace(b,-1,direction)
+  for(const b of framePart.braces){
+   if(b.front)brace(b,1)
+   if(b.back)brace(b,-1)
   }
  }
  let last=0
