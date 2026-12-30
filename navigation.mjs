@@ -195,10 +195,16 @@ export function geometry(map){
  }
  const decks=cellarDecks(map).map(polygon)
  const excavated=p=>decks.some(poly=>inside(p,poly))
+ // Below grade the authored underground level owns its walking surface.
+ // A tunnel may extend beyond the building, under intact terrain. Keep
+ // its roof intact for above-ground navigation at the same coordinates.
+ const underground=map.undergroundFloors?.some(f=>f.y<0&&f.underground)
+ const below=p=>underground&&p.y<0&&undergroundAt(map,p.y)&&floors.some(f=>
+  f.y<0&&f.y<=p.y+1.01&&inside(p,f.poly)&&!f.cuts.some(c=>inside(p,c)))
  function surface(p){
   let y=null
   const t=map.terrain
-  if(!excavated(p))y=terrainHeight(t,p,faces)
+  if(!excavated(p)&&!below(p))y=terrainHeight(t,p,faces)
   for(const f of floors){
    if(f.noWalk||f.y>p.y+1.01||!inside(p,f.poly)||f.cuts.some(c=>inside(p,c)))continue
    y=Math.max(y??-Infinity,f.y)
@@ -265,7 +271,7 @@ export function geometry(map){
   }
   return true
  }
- const onTerrain=p=>!excavated(p)&&Math.abs(p.y-(terrainHeight(map.terrain,p,faces)??Infinity))<.11
+ const onTerrain=p=>!excavated(p)&&!below(p)&&Math.abs(p.y-(terrainHeight(map.terrain,p,faces)??Infinity))<.11
  function overlaps(box,p,r,h){
   if(p.y>=box.top-eps||p.y+h<=box.base+eps)return false
   const x=p.x-box.x,z=p.z-box.z
@@ -399,7 +405,16 @@ export function geometry(map){
   }
  }
  let air
- function flight(){return air??=airspace(map,edges,floors,p=>excavated(p)?null:terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
+ function flight(){
+  if(!air){
+   // Keep intact ground above an underground room solid even when
+   // flight within the room no longer collides with the ground plane.
+   const caps=underground?lids.filter(l=>l.y===0).map(l=>({y:0,base:-.001,poly:l.poly,cuts:l.holes})):[]
+   air=airspace(map,edges,caps.length?floors.concat(caps):floors,
+    p=>excavated(p)||below(p)?null:terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})
+  }
+  return air
+ }
  function plan(a,b,r=2.5,h=5,others=[],mode='walk',blocked=[],work={left:7000}){
   const denied=new Set(blocked)
   const locked=blocked.length?map.rooms.filter(q=>denied.has(q.group)):[]

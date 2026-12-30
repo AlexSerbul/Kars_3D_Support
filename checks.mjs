@@ -1535,3 +1535,20 @@ import {playElevations} from './rooms.mjs'
  assert.equal(cellarDecks({...map,undergroundFloors:[]}).length,0)
  console.log('PASS cellar terrain aperture, floor isolation, walk, sight and edge picking')
 }
+
+{
+ const points=[{x:-5,y:-12},{x:5,y:-12},{x:5,y:12},{x:-5,y:12}]
+ const map={...landing(),terrain:{west:-20,south:-20,w:40,h:40},doors:[],fixtures:[],
+  undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}],
+  rooms:[{id:'tunnel',group:'below',points,y:-10,top:0}],
+  objects:[{kind:'Floor',id:'underground',y:-10,points}]}
+ const g=geometry(map)
+ assert.equal(g.surface(p(0,-10)), -10)
+ assert.equal(g.surface(p(0,0)),0)
+ assert(g.walk(p(0,-10,-8),p(0,-10,8),1.5,5))
+ assert(g.walk(p(0,0,-8),p(0,0,8),1.5,5))
+ assert(!g.clear(p(0,-5),p(0,4),true))
+ assert(g.flight().free(p(0,-8,-5),p(0,-8,5),1,3,[]))
+ assert(!g.flight().free(p(0,-8),p(0,4),1,3,[]))
+ console.log('PASS tunnel below intact terrain, independent surface, ceiling and flight')
+}
