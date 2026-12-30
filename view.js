@@ -2397,6 +2397,7 @@ function clearClick(ray,first){
    if(m.isMesh&&!m.userData.state&&m.parent!==first.object&&!original.has(m)&&!m.material.transparent)blockers.push(m)
   })
   for(const m of props.solids())blockers.push(m)
+  for(const m of props.scenery())blockers.push(m)
   return !ray.intersectObjects(blockers,false).length
 }
 

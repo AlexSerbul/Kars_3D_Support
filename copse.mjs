@@ -1,3 +1,4 @@
+import {isProp} from './environment.mjs'
 import {taper} from './leader.mjs'
 import * as T from './three.module.js'
 import {propModel} from './models.mjs'
@@ -72,6 +73,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
      const geometry=src.geometry.clone()
      geometry.setAttribute('karsGroup',new T.InstancedBufferAttribute(groups.slice(),1))
      const part=new T.InstancedMesh(geometry,src.material.clone(),rows.length)
+     if(isProp(spec.id))part.userData.hosts=rows.map(r=>r.id)
      part.name=spec.label+'/'+src.material.name
      part.castShadow=part.receiveShadow=true
      for(let i=0;i<rows.length;i++)part.setMatrixAt(i,new T.Matrix4().multiplyMatrices(rows[i].matrix,src.matrixWorld))
@@ -109,7 +111,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
       part.getMatrixAt(i,matrix)
       return box.clone().applyMatrix4(matrix).expandByScalar(.015)
      })
-     part.userData.clip={bounds,groups,base:part.instanceMatrix.array.slice(),mask:new Int8Array(rows.length).fill(-1),
+     part.userData.clip={hosts:part.userData.hosts?.slice(),bounds,groups,base:part.instanceMatrix.array.slice(),mask:new Int8Array(rows.length).fill(-1),
       upper:cell.upper.includes(part),leader:upper&&src.material.name==='leader',draw:rows.length}
      // Always include off-camera casters. They occupy the tail of the same buffer.
      part.onBeforeShadow=()=>{part.count=rows.length}
@@ -124,7 +126,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   }
   const matrix=new T.Matrix4().makeRotationY(heading).scale(new T.Vector3().setScalar(scale/.3048))
   matrix.setPosition(p.x,p.y,-p.z)
-  cell.rows.push({matrix,zone,limit:crownLine(spec.tree,scale,p.y)})
+  cell.rows.push({id:f.id,matrix,zone,limit:crownLine(spec.tree,scale,p.y)})
  }
  function frame(eye){
   if(parked)return
@@ -179,6 +181,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     const out=part.instanceMatrix.array
     for(let i=0;i<n;i++){
      let start=(a.mask[i]?front++:back++)*16
+     if(a.hosts)part.userData.hosts[start/16]=a.hosts[i]
      part.geometry.attributes.karsGroup.array[start/16]=a.groups[i]
      for(let j=0;j<16;j++)out[start+j]=a.base[16*i+j]
     }
@@ -248,5 +251,11 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
   }
   return true
  }
- return {add,clear,frame,stats,ready,occluders,park,complete}
+ // Picking uses the actual drawn members, never a coverage/depth twin.
+ function* scenery(){
+  if(parked)return
+  for(const c of cells.values())if(c.show)for(const m of c.parts)
+   if(m.userData.hosts&&m.visible&&m.count)yield m
+ }
+ return {add,clear,frame,stats,ready,occluders,park,complete,scenery}
 }

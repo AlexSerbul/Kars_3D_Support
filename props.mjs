@@ -4,7 +4,7 @@ import {missingProp} from './missing-prop.mjs'
 import {chimney} from './chimney.mjs'
 import {taper} from './leader.mjs'
 import * as T from './three.module.js'
-import {catalog} from './environment.mjs'
+import {catalog,isProp} from './environment.mjs'
 import {sources,enabled} from './prop-light.mjs'
 import {propModel} from './models.mjs'
 import {propInstance} from './prop-zones.mjs'
@@ -150,7 +150,11 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
  function add(f,level,sides,ghost,emitters,zone=0){
   const spec=catalog.get(coreName(f)),old=legacyName(f)
   if(!spec&&f.asset!=='Light')return false
-  if(!ghost&&!editing()&&spec?.category==='forest'&&!sides&&!spec.fire.length&&!f.overrides&&!f.colors&&!f.tint&&!f.roll){
+  // Optional static scenery may share one draw per material in outdoor
+  // Play. Retain per-instance objects for paint, flame, floor and room work.
+  const scenery=spec&&isProp(spec.id)&&spec.mount==='ground'&&!f.host&&
+   !spec.tags.some(t=>t==='floor'||t==='floor-decor')
+  if(!ghost&&!editing()&&(spec?.category==='forest'||scenery)&&!sides&&!spec.fire.length&&!f.overrides&&!f.colors&&!f.tint&&!f.roll){
    if(forest)forest.push([spec,f,level,zone])
    else{groveKey=null;grove.add(spec,f,level,zone)}
    return true
@@ -287,5 +291,5 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   return grove.ready(count)
  }
  function exposeUpper(visit){for(const a of entries)if(a.level&&a.level!==2&&!a.ghost)visit(a.root)}
- return {exposeUpper,sync,clear,beginReuse,endReuse,remove,add,move,resetMoves,frame,ready,woodland:grove.occluders,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m)}
+ return {exposeUpper,sync,clear,beginReuse,endReuse,remove,add,move,resetMoves,frame,ready,woodland:grove.occluders,scenery:grove.scenery,*solids(){for(const {a,m} of solids)if(visible(a)&&m.visible)yield m},*flames(){for(const a of entries)if(a.root.visible&&a.fx&&!a.ghost){yield a.fx;if(a.stack)yield a.stack}},diagnostics:()=>({forest:grove.stats(),props:entries.size+grove.stats().instances,effects:[...entries].filter(a=>!a.ghost&&a.fx?.mesh.visible&&a.root.visible).length,enabled:[...entries].flatMap(a=>a.lights).filter(s=>s.on).length}),targets:()=>targets.filter(t=>visible(t.a)).map(t=>t.m).concat([...grove.scenery()])}
 }
