@@ -452,10 +452,9 @@ function ceiling(){
  // while it is still inside a taller building. Restore that shell only.
  if(transition)for(const m of surfaces){
   const {slab,soffit,footprint}=m.userData
-  if(!footprint||soffit<=eye||!m.parent?.userData.cutaway||overheadRooms.has(slab)||!covers(m,cam.position))continue
-  const connected=ceilingTiles?.get(slab)
-  if(connected)for(const id of connected)overheadRooms.add(id)
-  else overheadRooms.add(slab)
+  if(!footprint||soffit<=eye||!m.parent?.userData.cutaway)continue
+  const group=ceilingTiles?.get(slab)??slab
+  if(!overheadRooms.has(group)&&covers(m,cam.position))overheadRooms.add(group)
  }
  const ray=new T.Raycaster()
  for(const [x,y,z] of [[0,2,0],[3,.4,0],[-3,.4,0],[0,.4,3],[0,.4,-3]]){
@@ -1731,7 +1730,7 @@ function assemble(a,qa,decks){
   let shell
   if(!previewGroup&&!draftWalls&&level>0){
    const rise=Math.max(1,o.rise??10),key=o.y+':'+rise
-   if(!envelopes.has(key))envelopes.set(key,envelope(a.objects,o.y,rise))
+   if(!envelopes.has(key))envelopes.set(key,envelope(a.objects,o.y,rise,ceilingTiles))
    shell=envelopes.get(key)
   }
   try{wall(o,qa||a.native,a,plan,null,contacts,shell)}
@@ -2334,7 +2333,7 @@ function showOverhead(){
    if(!m.visible||!original.has(m))continue
    const {slab,soffit,overhead,eave}=m.userData
    if(!(overhead&&(under||overheadRooms.has(eave))||
-        soffit>cam.position.y+cam.near&&(under||overheadRooms.has(slab))))continue
+        soffit>cam.position.y+cam.near&&(under||overheadRooms.has(ceilingTiles?.get(slab)??slab))))continue
    skinRestore.push(m,m.material)
    m.material=original.get(m)
   }

@@ -41,14 +41,14 @@ export function covered(sides,status){
 }
 // Classify only the wall skin. A roof spans open atria where a deck alone
 // would label an internal gallery partition as the outside of a building.
-export function envelope(objects,y,rise){
+export function envelope(objects,y,rise,groups){
  const roofs=[],decks=[]
  for(const o of objects){
   if(!o.points?.length)continue
   if(o.roof&&Math.abs(o.y-y-rise)<.05)roofs.push(o)
   else if((o.kind==='Floor'||o.kind==='Foundation')&&Math.abs(o.y-y)<.05)decks.push(o)
  }
- return {roofs,decks}
+ return {roofs,decks,groups}
 }
 // Adjacent pieces of a ceiling must appear together. Use the perimeter,
 // keeping cutouts in the actual geometry. A corner alone is not a join.
@@ -78,6 +78,9 @@ export function ceilingGroups(objects){
   }
   active.push(tile)
  }
+ // One material batch key per connected deck, even for a facade
+ // spanning many slabs. The identity of each pickable slab stays intact.
+ for(const [id,set] of groups)groups.set(id,set.values().next().value)
  return groups
 }
 function sharesEdge(a,b){
@@ -109,7 +112,7 @@ function boundary(shell,x,z,nx,nz){
  for(const group of [shell.roofs,shell.decks]){
   const a=group.find(r=>has(r,.6)),b=group.find(r=>has(r,-.6))
   if(a&&b)return false
-  if(a||b)return (a||b).id??true
+  if(a||b)return shell.groups?.get((a||b).id)??(a||b).id??true
  }
  return false
 }
