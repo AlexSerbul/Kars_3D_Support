@@ -56,10 +56,10 @@ function shield(){
  }
  return {dispose,ready:gather(),take}
 }
-export function installDeparture(board,shouldClose){
+export function installDeparture(board,shouldClose,onIdle){
  if(typeof board?.draw!=='function'||wrapped.has(board))return
  const draw=board.draw
- let closing
+ let closing,latest=0
  board.draw=function(...args){
   if(!closing){
    try{
@@ -68,12 +68,21 @@ export function installDeparture(board,shouldClose){
        !matchMedia('(prefers-reduced-motion: reduce)').matches)closing=shield()
    }catch{/* Native navigation must always remain available. */}
   }
-  if(!closing)return draw.apply(this,args)
-  const ticket=closing
-  return ticket.ready.then(()=>draw.apply(this,args)).finally(()=>{
+  const ticket=closing,serial=++latest
+  const result=ticket?ticket.ready.then(()=>draw.apply(this,args)).finally(()=>{
    if(closing===ticket)closing=null
    ticket.dispose()
-  })
+  }):draw.apply(this,args)
+  // A blank draw and some failed draws have no canvasReady. Only the last
+  // request may settle the shield. Preserve native promises and rejections.
+  if(onIdle){
+   const done=()=>{
+    if(serial!==latest)return
+    try{onIdle(board)}catch(e){console.warn('KARS scene recovery',e)}
+   }
+   Promise.resolve(result).then(done,done)
+  }
+  return result
  }
  wrapped.add(board)
  return ()=>closing?.take()

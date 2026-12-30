@@ -1782,3 +1782,34 @@ import {playElevations} from './rooms.mjs'
  prepareClimate({});fire.dispose();stack.dispose()
  console.log('PASS fire and smoke track terrain edges, floor limits, climate and Core reset')
 }
+
+{
+ const {installDeparture}=await import('./departure.mjs')
+ const pending=[],seen=[]
+ const board={scene:{id:'start'},draw(scene,opts){
+  assert.equal(this,board)
+  let finish,fail
+  const promise=new Promise((resolve,reject)=>{finish=resolve;fail=reject})
+  pending.push({scene,opts,finish,fail,promise})
+  return promise
+ }}
+ installDeparture(board,()=>false,current=>seen.push(current.scene?.id??null))
+ const wrapper=board.draw
+ installDeparture(board,()=>false,()=>seen.push('duplicate'))
+ assert.equal(board.draw,wrapper)
+ const opts={level:'b'},first=board.draw({id:'a'}),second=board.draw({id:'b'},opts)
+ assert.equal(first,pending[0].promise)
+ assert.equal(second,pending[1].promise)
+ assert.equal(pending[1].opts,opts)
+ board.scene=pending[0].scene;pending[0].finish(board)
+ assert.equal(await first,board)
+ assert.deepEqual(seen,[])
+ board.scene=pending[1].scene;pending[1].fail(new Error('draw interrupted'))
+ await assert.rejects(second,/draw interrupted/)
+ assert.deepEqual(seen,['b'])
+ const blank=board.draw(null)
+ board.scene=null;pending[2].finish(board)
+ assert.equal(await blank,board)
+ assert.deepEqual(seen,['b',null])
+ console.log('PASS only final native draw settles scene protection, including rejected and blank draws')
+}

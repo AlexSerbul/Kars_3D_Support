@@ -485,6 +485,7 @@ function uncover(completed=false){
 }
 function recovery(){
  if(!curtain)return
+ curtain.progress?.cancel()
  curtain.fog?.dispose();curtain.fog=null
  curtain.element.style.background='black'
  if(curtain.element.childElementCount)return
@@ -725,7 +726,13 @@ Hooks.once('init',()=>{
 Hooks.once('ready',()=>{if(!supported())return
  nativeFog()
  installPreload(game.scenes)
- takeDeparture=installDeparture(globalThis.canvas,()=>inPlay()&&game.settings.get(recipe.id,'shaderStyle')==='grim')
+ takeDeparture=installDeparture(globalThis.canvas,()=>inPlay()&&game.settings.get(recipe.id,'shaderStyle')==='grim',board=>{
+  if(!curtain||board.ready)return
+  // Foundry 14 hides the board and skips canvasInit for a blank draw.
+  // If a scene remains assigned, keep it covered until a successful retry.
+  if(!board.scene)stop()
+  else recovery()
+ })
  Object.assign(game.modules.get(recipe.id).api,{terrainHeight,cliff,slope,authoring,geometry,undergroundAt,roomAt,portalGraph,zonesAt,cover,sight,performance:()=>({...v?.report(),queries:stats(),cover:observations.stats(),routes:walk?.routeStats()}),diagnostics:()=>v?.diagnostics(),version:1,validate:recipe.validate,snapshot:recipe.snapshot,propLights:1,publish:recipe.publish,coordinates:recipe.coordinates,registerAssets:recipe.registerAssets,resolveAsset:recipe.resolveAsset,slots:recipe.slots,example:recipe.landing,spatial,start,stop,refresh,point:id=>v?.point(id),frames:()=>v?.frames(),})
  const api=game.modules.get(recipe.id).api
  Object.defineProperty(api,'playing',{enumerable:true,get:inPlay})
