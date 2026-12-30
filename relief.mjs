@@ -223,10 +223,13 @@ export function relief(mat,kind,index,changed){
    ${paired?'finishColor=normal.z>0.?karsPaint.xz:karsPaint.yw;':''}
    ${mapped?detailUV(kind):wall?'ends=normal.z>0.?karsBond.xy:karsBond.zw;reliefSide=abs(normal.z)>.99&&max(karsFinish.x,karsFinish.y)<3.5?sign(normal.z):0.;':terrain?'reliefSurface=karsSoil;':'reliefSurface=step(.99,normal.y);'}
   `)
+  // Build retains material programs while changing the terrain palette.
+  // Use a uniform so a warm grass program cannot tint Krezk or vice versa.
+  if(family==='land')shader.uniforms.growthEnabled={value:!winter&&(index===0||!!mat.paintMap)}
   if(mat.paintMap)Object.assign(shader.uniforms,mat.paintMap)
   if(mat.roadMap)Object.assign(shader.uniforms,mat.roadMap)
   const sample=`
-   ${family==='land'&&!winter?'vec3 locGrass=cameraPosition-vViewPosition*mat3(viewMatrix);float growth=texture(reliefData,vec3(vec2(locGrass.x,-locGrass.z)/512.,0.)).a;':''}
+   ${family==='land'?'vec3 locGrass=cameraPosition-vViewPosition*mat3(viewMatrix);float growth=growthEnabled?texture(reliefData,vec3(vec2(locGrass.x,-locGrass.z)/512.,0.)).a:0.;':''}
    vec3 grainData=vec3(.5,.5,1.);
    ${mapped?`int layer=${kind==='join'?'int(max(reliefSurface,0.))':'reliefLayer'};vec2 surfaceUV=detailUV;bool coat=reliefSurface${kind==='join'?'>=-.01':'>.5'};` :wall?`int layer=int(clamp(faceStyle.x,0.,2.));
     vec2 surfaceUV=wallUV/(layer==2?8.:10.);
@@ -280,7 +283,7 @@ export function relief(mat,kind,index,changed){
     if(layer!=2){
      paint=mix(paint,texture(reliefBase,vec3(secondary,float(layer))).rgb,.36);
     }`:''}
-    ${family==='land'&&!winter?'if(layer==0)paint=grassColor(paint,growth,selectedColor);':''}
+    ${family==='land'?'if(growthEnabled&&layer==0)paint=grassColor(paint,growth,selectedColor);':''}
     float code=${wall?'layer==3?finishColor.y:finishColor.x':kind==='timber'?'finishColor.y':kind==='join'?'frameTint>=-1.?frameTint:selectedColor':'selectedColor'};
     if(code>=0.){
      vec3 bytes=floor(mod(vec3(code)/vec3(65536.,256.,1.),256.))/255.;
@@ -325,7 +328,7 @@ export function relief(mat,kind,index,changed){
    ${mat.roadMap?'uniform highp sampler2D roadMask; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
-   ${family==='land'&&!winter?grassFunctions:''}
+   ${family==='land'?grassFunctions:''}
    ${kind==='roof'?frostFunctions:''}
    uniform float roofTintBase;
    uniform int reliefLayer;
@@ -351,7 +354,7 @@ export function relief(mat,kind,index,changed){
  }
 }
 const grassFunctions=`
- #define KARS_PASTURE
+ uniform bool growthEnabled;
  vec3 grassColor(vec3 pigment,float growth,float tint){
   float lush=smoothstep(.15,.84,growth);
   if(tint>=0.)return pigment*mix(1.21,.79,lush);
@@ -379,9 +382,7 @@ const brushShader=`
     vec2 dx=i==2?gx:tx,dy=i==2?gy:ty;
     vec3 pigment=textureGrad(reliefBase,uvw,dx,dy).rgb;
     if(i!=2)pigment=mix(pigment,textureGrad(reliefBase,vec3(alt,float(i)),ax,ay).rgb,.36);
-    #ifdef KARS_PASTURE
-    if(i==0)pigment=grassColor(pigment,growth,-1.);
-    #endif
+    if(growthEnabled&&i==0)pigment=grassColor(pigment,growth,-1.);
     colorSum+=pigment*w;
     detailSum+=textureGrad(reliefData,uvw,dx,dy).rgb*w;
     total+=w;

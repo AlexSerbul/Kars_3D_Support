@@ -1840,3 +1840,43 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS shared grass coordinates, stable additive scatter, density bounds and cached editor parity')
 }
+
+{
+ // Same WebGL program is retained through successive Build palette changes.
+ const {relief,prepareSurfaces}=await import('./relief.mjs?palette-test')
+ const {pasture}=await import('./growth.mjs')
+ const saved=new Map(['game','fetch','createImageBitmap','OffscreenCanvas'].map(k=>[k,globalThis[k]]))
+ try{
+  const modules=new Map([['kars-strahd-environments',{}]])
+  globalThis.game={modules}
+  globalThis.fetch=async()=>new Response('stub')
+  globalThis.createImageBitmap=async()=>({width:512,height:512,close(){}})
+  const data=new Uint8Array(512*512*4).fill(255)
+  globalThis.OffscreenCanvas=class{getContext(){return {drawImage(){},getImageData:()=>({data})}}}
+  async function program(biome,surface='grass',paint=false){
+   await prepareSurfaces({terrain:{surface,biome,layers:paint?[{tool:'Paint'}]:[]},objects:[],doors:[]})
+   const mat={userData:{biome},paintMap:paint?{}:null,addEventListener(){}}
+   const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <roughnessmap_fragment>'}
+   relief(mat,'land',surface==='grass'?0:1,()=>{})(shader)
+   return shader
+  }
+  for(const paint of [false,true]){
+   const grass=await program(undefined,'grass',paint),snow=await program('krezk','grass',paint)
+   const dirt=await program(undefined,'earth',paint)
+   assert.equal(grass.fragmentShader,snow.fragmentShader)
+   assert.equal(grass.fragmentShader,dirt.fragmentShader)
+   assert.equal(grass.uniforms.growthEnabled.value,true)
+   assert.equal(snow.uniforms.growthEnabled.value,false)
+   assert.equal(dirt.uniforms.growthEnabled.value,paint)
+   for(let i=0;i<512*512;i+=131){
+    assert.equal(grass.uniforms.reliefData.value.image.data[i*4+3],pasture()[i])
+    assert.equal(snow.uniforms.reliefData.value.image.data[i*4+3],255)
+   }
+  }
+  modules.clear()
+  assert.equal((await program('krezk')).uniforms.growthEnabled.value,true)
+ }finally{
+  for(const [key,prior] of saved)if(prior===undefined)delete globalThis[key];else globalThis[key]=prior
+ }
+ console.log('PASS retained grass program, winter palette isolation and missing-pack fallback')
+}
