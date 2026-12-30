@@ -1,10 +1,11 @@
 import * as T from './three.module.js'
+import {floorChanges,undergroundAt} from './rooms.mjs'
 import {terrainHeight} from './terrain.mjs'
 
 // World-space exposure belongs to the physical scene, independent of
 // cutaways, explored areas and which player currently has sight.
 const field={value:null},rect={value:new T.Vector4()},state={value:new T.Vector3()}
-let source,signature,prepared
+let source,signature,prepared,firstOutdoor=-Infinity
 function shelters(map){
  const spans=[]
  for(const r of map.rooms??[])if(!r.orphan&&r.points?.length>=3&&Number.isFinite(r.top))
@@ -13,8 +14,12 @@ function shelters(map){
   spans.push([o.points,o.y,false])
  return spans.sort((a,b)=>a[1]-b[1]||Number(a[2])-Number(b[2]))
 }
-export function weatherField(map,spans=shelters(map)){
+function relief(map){
  const t=map.terrain
+ return t?.samples&&(t.faces?.length||t.samples.some(h=>h!==0))?t:null
+}
+export function weatherField(map,spans=shelters(map),t=relief(map)){
+ if(!spans.length&&!t)return null
  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity
  function include(x,z){
   x0=Math.min(x0,x);z0=Math.min(z0,z);x1=Math.max(x1,x);z1=Math.max(z1,z)
@@ -74,27 +79,33 @@ export function releaseWeather(){
 }
 export function prepareWeather(map){
  source=map
+ firstOutdoor=undergroundAt(map,-Infinity)?(floorChanges(map?.undergroundFloors)[0]??Infinity):-Infinity
  setWeather(map?.weather)
 }
 export function setWeather(weather){
  const strength=weather?.mist
  state.value.x=Number.isFinite(strength)?Math.min(1,Math.max(0,strength)):0
  if(!state.value.x||!source||prepared===source)return
- prepared=source
- const spans=shelters(source),t=source.terrain
+ const spans=shelters(source),t=relief(source)
  const key=JSON.stringify([spans,t?.samples&&[t.west,t.south,t.w,t.h,t.samples,t.faces]])
- if(key===signature)return
- const {data,nx,nz,x0,z0,w,h}=weatherField(source,spans)
+ if(key===signature){prepared=source;return}
+ const mask=weatherField(source,spans,t)
+ if(!mask){
+  rect.value.set(0,0,0,0)
+  field.value?.dispose();field.value=null;signature=key;prepared=source
+  return
+ }
+ const {data,nx,nz,x0,z0,w,h}=mask
  const tex=new T.DataTexture(data,nx,nz,T.RGFormat,T.HalfFloatType)
  tex.minFilter=tex.magFilter=T.LinearFilter
  tex.needsUpdate=true
- field.value?.dispose();field.value=tex;signature=key
+ field.value?.dispose();field.value=tex;signature=key;prepared=source
  rect.value.set(x0,z0,1/w,1/h)
 }
-export function weatherFrame(now,night){
+export function weatherFrame(now,night,limit=Infinity){
  state.value.y=night
  state.value.z=now*.0001
- return state.value.x>0
+ return state.value.x>0&&limit>firstOutdoor
 }
 export function weatherShader(shader,figure=false){
  Object.assign(shader.uniforms,{weatherMap:field,weatherBounds:rect,weatherState:state})
@@ -115,7 +126,7 @@ export function weatherShader(shader,figure=false){
  vec3 bankMist(vec3 c,vec3 world,float distanceToEye){
   vec2 uv=(world.xz-weatherBounds.xy)*weatherBounds.zw;
   float ground=0.,exposure=1.;
-  if(all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
+  if(weatherBounds.z>0.&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
    ivec2 p=ivec2(uv*vec2(textureSize(weatherMap,0)));
    float ceiling=texelFetch(weatherMap,p,0).g;
    vec2 filtered=textureLod(weatherMap,uv,0.).rg;

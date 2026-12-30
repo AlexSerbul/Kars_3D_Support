@@ -155,7 +155,7 @@ function completedFrame(){
 }
 export function frames(){return displayFrames}
 let wraithsActive=false
-let mistFrame=false,fireFrame=false,onlyFire=false,fence=null
+let mistFrame=false,idleMist=false,fireFrame=false,onlyAmbient=false,fence=null
 const gpu=renderer.getContext()
 const entry=entryPrograms(renderer,scene,cam)
 function dropFence(){
@@ -168,20 +168,22 @@ function requestFrame(){
  requestAnimationFrame(draw)
 }
 export function invalidate(){
- onlyFire=false
+ onlyAmbient=false
  requestFrame()
 }
 function draw(time){
   if(document.hidden){pending=false;return}
   if(painted&&!localSwap&&!draftWalls&&entry.pending(painted,populationVersion)){requestAnimationFrame(draw);return}
-  const interval=1000/setting('fps',30); if(time-last<interval-1){requestAnimationFrame(draw);return}
-  // Never queue full-detail idle flame frames behind unfinished GPU work.
-  // Interaction, scene changes and every non-fire invalidation bypass this gate.
-  if(fence&&onlyFire&&gpu.clientWaitSync(fence,0,0)===gpu.TIMEOUT_EXPIRED){
+  // The fastest mist front moves under half a foot per second.
+  // A camera, input, visible flame or any other animation restores full cadence.
+  const interval=1000/Math.min(onlyAmbient&&idleMist?12:Infinity,setting('fps',30)); if(time-last<interval-1){requestAnimationFrame(draw);return}
+  // Never queue full-detail idle effects behind unfinished GPU work.
+  // Interaction, scene changes and every external invalidation bypass this gate.
+  if(fence&&onlyAmbient&&gpu.clientWaitSync(fence,0,0)===gpu.TIMEOUT_EXPIRED){
    requestAnimationFrame(draw);return
   }
   dropFence()
-  onlyFire=false
+  onlyAmbient=false
   last=Math.max(time-interval*.48,last+interval)
   again=false
   if(turnMarker.visible)turnMarker.rotation.y=time*.0014
@@ -194,8 +196,10 @@ function draw(time){
   priorFrame=time
   pending=false
   if(turnMarker.visible||again||continuous)invalidate()
-  else if(mistFrame||fireFrame&&(wraithsActive||visibleFlames())){
-   onlyFire=true
+  else{
+   idleMist=!(fireFrame&&(wraithsActive||visibleFlames()))
+   if(idleMist&&!mistFrame)return
+   onlyAmbient=true
    if(!moving)fence=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
    requestFrame()
   }
@@ -1430,8 +1434,9 @@ function lightFrame(now){
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
- mistFrame=weatherFrame(now,night)&&!document.querySelector('#kars3d')?.hidden
- fireFrame=(props.frame(now)||wraithsActive)&&!document.querySelector('#kars3d')?.hidden
+ const active=!canvas.parentElement?.hidden
+ mistFrame=weatherFrame(now,night,storeyLimit)&&active
+ fireFrame=(props.frame(now)||wraithsActive)&&active
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
  let plain=0
  for(const lamp of lamps.children){
