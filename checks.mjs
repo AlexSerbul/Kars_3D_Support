@@ -1506,3 +1506,31 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS iron grille gaps and posts, arched and flat, paired passage, light, discovery, sight and effect')
 }
+
+{
+ const T=await import('./three.module.js')
+ const {excavate}=await import('./cellar.mjs')
+ const {cellarDecks}=await import('./rooms.mjs')
+ const points=[{x:-4,y:-4},{x:4,y:-4},{x:4,y:4},{x:-4,y:4}]
+ const map={...landing(),terrain:{west:-10,south:-10,w:20,h:20},fixtures:[],doors:[],
+  undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}],
+  objects:[{id:'deck',kind:'Floor',points,y:0},{id:'cellar',kind:'Floor',points,y:-10},
+  {id:'entry',kind:'Stairs',points:[points[0],points[1]],y:-10,stairs:{slab:'deck',steps:[],stops:[],cuts:[{west:-1,east:1,south:-1,north:1}]}}]}
+ const g=geometry(map)
+ assert.equal(g.surface(p(2,-10)), -10)
+ assert.equal(g.surface(p(2,0)),0)
+ assert.equal(g.surface(p(0,0)), -10)
+ assert(g.walk(p(2,-10,-2),p(2,-10,2),.5,5))
+ assert(!g.clear(p(2,-5),p(2,2),true))
+ assert(g.clear(p(0,-5),p(0,2),true))
+ const geom=new T.PlaneGeometry(20,20,4,4).rotateX(-Math.PI/2).toNonIndexed()
+ geom.setAttribute('color',geom.attributes.position.clone())
+ geom.setAttribute('karsSoil',new T.Uint8BufferAttribute(new Uint8Array(geom.attributes.position.count).fill(1),1))
+ excavate(geom,cellarDecks(map))
+ assert.equal(geom.attributes.position.count,geom.attributes.karsSoil.count)
+ const mesh=new T.Mesh(geom,new T.MeshBasicMaterial())
+ const hit=x=>new T.Raycaster(new T.Vector3(x,5,.75),new T.Vector3(0,-1,0)).intersectObject(mesh).length
+ assert(!hit(0)&&!hit(3.99)&&hit(4.01)&&hit(-4.01))
+ assert.equal(cellarDecks({...map,undergroundFloors:[]}).length,0)
+ console.log('PASS cellar terrain aperture, floor isolation, walk, sight and edge picking')
+}

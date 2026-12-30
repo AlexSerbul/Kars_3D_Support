@@ -131,3 +131,11 @@ export function openSky(map,p,limit){
  }
  return true
 }
+
+// A compiled stair from a negative level into a surface deck opts that
+// deck into terrain replacement. Ordinary elevated decks are untouched.
+export function cellarDecks(map){
+ if(!map.terrain||!map.undergroundFloors?.some(f=>f.y<0&&f.underground))return []
+ const ids=new Set(map.objects.filter(o=>o.y<0&&o.stairs?.slab).map(o=>o.stairs.slab))
+ return map.objects.filter(o=>o.kind==='Floor'&&o.y===0&&ids.has(o.id))
+}

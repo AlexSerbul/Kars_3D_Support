@@ -1,3 +1,4 @@
+import {excavate} from './cellar.mjs'
 import {cutWidth} from './breach.mjs'
 import {breachMesh} from './breach-mesh.mjs'
 import {indexTerrain} from './terrain-index.mjs'
@@ -15,7 +16,7 @@ import {figureEdges,clearEdges} from './figure-edge.mjs'
 import {uploadFog} from './fog-atlas.mjs'
 import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
-import {roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
+import {cellarDecks,roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
@@ -1429,7 +1430,7 @@ export function refreshDraft(map,retain=true,editing=false){
   const up=!levels[1].userData.cutaway,showRoof=roofEnabled,priorLimit=storeyLimit
   // A same-scene GM mode change reuses the live terrain, road texture
   // and meadow buffers. Never reuse mode-specific picking/visibility data.
-  const nextLand=map.terrain?.samples?JSON.stringify(map.terrain):null
+  const nextLand=map.terrain?.samples?JSON.stringify([map.terrain,cellarDecks(map).map(o=>o.points)]):null
   const nextMeadow=map.terrain?.meadowSeed!=null?JSON.stringify([map.objects,map.rooms,map.fixtures]):null
   const reuse={decks:new Map(),shell}
   // A deck's holes are part of its geometry even when the slab itself
@@ -1707,7 +1708,7 @@ export function patchPaint(data){
  }
  ground=t
  playMap={...playMap,terrain:t}
- landKey=JSON.stringify(t)
+ landKey=JSON.stringify([t,cellarDecks(data).map(o=>o.points)])
  invalidate()
  return true
 }
@@ -1738,7 +1739,8 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(ground){
  const cache=(draftWalls||standalonePaint)?(paintCaches.get(reuse.land)??{}):undefined
  const field=reuse.land&&reuse.grass?null:paintField(ground,cache)
- if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples||field){
+ const decks=cellarDecks(a)
+ if(reuse.land){levels[level].add(reuse.land);surfaces.push(reuse.land)}else if(ground.samples||field||decks.length){
  const t=ground.samples?ground:{...ground,samples:new Float32Array((ground.w+1)*(ground.h+1))},faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const tri=new T.BufferGeometry(),rock=new T.Color(t.rock??0x858581),earth=new T.Color(0x547260)
  const shades=[rock,new T.Color(0x696e77),new T.Color(0xb8b2a8)]
@@ -1771,11 +1773,12 @@ export function build(a,qa,retainCamera=false,reuse={}){
  }
  tri.setAttribute('position',new T.BufferAttribute(positions.subarray(0,index),3))
  tri.setAttribute('color',new T.BufferAttribute(colors.subarray(0,index),3))
+ if(soil)tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
+ if(decks.length)excavate(tri,decks)
  tri.computeVertexNormals()
  const mesh=new T.Mesh(tri,new T.MeshStandardMaterial({vertexColors:true,flatShading:true}))
  mesh.castShadow=mesh.receiveShadow=true
  if(soil){
-  tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
   Object.assign(mesh.material.userData,{land,paint:t.surfaceColor,biome:t.biome})
   if(cache)paintCaches.set(mesh,cache)
   mesh.material.paintMap=paintMap(t,field,mesh.material)
@@ -2205,7 +2208,7 @@ function hitPoint(e,y,walking,preferStairs,radius){
   }
   if(surface)return {x:surface.point.x,y:surface.object.userData.y??surface.point.y,z:-surface.point.z}
   const p=ray.ray.intersectPlane(new T.Plane(new V(0,1,0),0),new V())
-  return ground&&!ground.samples&&p&&p.x>=ground.west&&p.x<=ground.west+ground.w&&-p.z>=ground.south&&-p.z<=ground.south+ground.h?{x:p.x,y:0,z:-p.z}:null
+  return ground&&!ground.samples&&storeyLimit>0&&!surfaces.some(m=>m.userData.terrain)&&p&&p.x>=ground.west&&p.x<=ground.west+ground.w&&-p.z>=ground.south&&-p.z<=ground.south+ground.h?{x:p.x,y:0,z:-p.z}:null
 }
 
 const leaves=new Map()
@@ -2523,7 +2526,7 @@ function clearFoundation(){
  const c=cam.position,t=controls.target
  if(draftWalls||t.y<-.1||!ground&&surfaces.length===0)return
  const margin=Math.max(.38,cam.near*2)
- let min=(terrainHeight(ground,{x:c.x,z:-c.z})??-Infinity)+margin
+ let min=storeyLimit<=0?-Infinity:(terrainHeight(ground,{x:c.x,z:-c.z})??-Infinity)+margin
  for(const m of surfaces){
   const y=m.userData.y
   if(!m.userData.foundation||m.parent.userData.cutaway||y+margin<=Math.max(c.y,min))continue
@@ -2851,6 +2854,7 @@ export function tactical(){
  controls.update();invalidate()
 }
 export function terrainHit(e){
+ if(storeyLimit<=0)return null
  const mesh=surfaces.find(m=>m.userData.terrain)
  if(!mesh){
   const p=plane(e,0)

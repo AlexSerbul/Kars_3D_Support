@@ -1,7 +1,7 @@
 import {breachHit,cutWidth} from './breach.mjs'
 import {catalog} from './environment.mjs'
 import {legacyName} from './legacy.mjs'
-import {crossesLocked,undergroundAt} from './rooms.mjs'
+import {cellarDecks,crossesLocked,undergroundAt} from './rooms.mjs'
 import {rules} from './rules.mjs'
 import {airspace} from './flight.mjs'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
@@ -193,10 +193,12 @@ export function geometry(map){
    x:p.x+s*(a*w*Math.cos(r)-b*d*Math.sin(r))/2,y:p.y,z:p.z+s*(a*w*Math.sin(r)+b*d*Math.cos(r))/2}))
   points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),seat?'seat':'prop'))
  }
+ const decks=cellarDecks(map).map(polygon)
+ const excavated=p=>decks.some(poly=>inside(p,poly))
  function surface(p){
   let y=null
   const t=map.terrain
-  y=terrainHeight(t,p,faces)
+  if(!excavated(p))y=terrainHeight(t,p,faces)
   for(const f of floors){
    if(f.noWalk||f.y>p.y+1.01||!inside(p,f.poly)||f.cuts.some(c=>inside(p,c)))continue
    y=Math.max(y??-Infinity,f.y)
@@ -263,7 +265,7 @@ export function geometry(map){
   }
   return true
  }
- const onTerrain=p=>Math.abs(p.y-(terrainHeight(map.terrain,p,faces)??Infinity))<.11
+ const onTerrain=p=>!excavated(p)&&Math.abs(p.y-(terrainHeight(map.terrain,p,faces)??Infinity))<.11
  function overlaps(box,p,r,h){
   if(p.y>=box.top-eps||p.y+h<=box.base+eps)return false
   const x=p.x-box.x,z=p.z-box.z
@@ -397,7 +399,7 @@ export function geometry(map){
   }
  }
  let air
- function flight(){return air??=airspace(map,edges,floors,p=>terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
+ function flight(){return air??=airspace(map,edges,floors,p=>excavated(p)?null:terrainHeight(map.terrain,p,faces),{inside,mix,gap:segmentGap,length})}
  function plan(a,b,r=2.5,h=5,others=[],mode='walk',blocked=[],work={left:7000}){
   const denied=new Set(blocked)
   const locked=blocked.length?map.rooms.filter(q=>denied.has(q.group)):[]
