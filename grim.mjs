@@ -212,3 +212,29 @@ export function shapeWick(lamp,source){
  lamp.color.g*=.91
  lamp.decay=1.43
 }
+
+// Miniatures share their texture resources, but not a shader with scenery.
+// Use a soft skylight response on top planes and a weak grazing reflection
+// to separate dark metal and cloth in the shadow of a wall.
+const figures=new WeakMap()
+function miniatureCoat(shader){
+ shader.uniforms.grimFigure=enabled
+ shader.fragmentShader='uniform bool grimFigure;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+ if(grimFigure){
+  float sky=clamp(.5+.5*dot(viewMatrix[1].xyz,normal),0.,1.);
+  float grazing=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+  float shadow=1.-smoothstep(.018,.22,dot(outgoingLight,vec3(.2126,.7152,.0722)));
+  vec3 lift=.115*diffuseColor.rgb*(.18+.82*sky)+vec3(.019*grazing*grazing+.0035)*sky;
+  outgoingLight+=vec3(.69,.825,1.)*lift*shadow;
+ }
+ #include <opaque_fragment>`)
+}
+export function figureFinish(material,owned=false){
+ if(!material?.isMeshStandardMaterial)return material
+ if(!owned&&figures.has(material))return figures.get(material)
+ const m=owned?material:material.clone()
+ m.onBeforeCompile=miniatureCoat
+ m.customProgramCacheKey=()=>'kars-figure-grim-1'
+ if(!owned)figures.set(material,m)
+ return m
+}

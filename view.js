@@ -248,7 +248,7 @@ resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
-import {prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
+import {figureFinish,prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -2071,7 +2071,7 @@ function revealPawns(now){
    if(m.userData.wraith){m.material.uniforms.fade.value=alpha;return}
    if(progress<1){
     if(!m.userData.normal){
-     m.userData.normal=m.material;m.material=m.material.clone();m.material.transparent=true
+     m.userData.normal=m.material;m.material=figureFinish(m.material.clone(),true);m.material.transparent=true
     }
     m.material.opacity=alpha
    }else if(m.userData.normal){

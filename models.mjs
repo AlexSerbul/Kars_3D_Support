@@ -1,3 +1,4 @@
+import {figureFinish} from './grim.mjs'
 import {modelURL} from './environment.mjs'
 import {shapeOptions} from './base-choice.mjs'
 import * as T from './three.module.js'
@@ -241,6 +242,7 @@ export function dress(pawn,t,refresh){
     if(texture)m.material.map=materialTexture(texture,m.material.map,entry)
     if(t.ghost){m.material.transparent=true;m.material.opacity=.36}
    }
+   m.material=figureFinish(m.material,!!m.userData.ownedMaterial)
   })
   pawn.children[2].visible=false
   if(asset.wraith&&!t.ghost){
