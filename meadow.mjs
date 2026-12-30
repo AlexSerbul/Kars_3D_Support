@@ -1,3 +1,4 @@
+import {growthAt} from './growth.mjs'
 import {paintField} from './paint.mjs'
 import {continued} from './roads.mjs'
 import * as T from './three.module.js'
@@ -159,9 +160,10 @@ function blades(m,editing,field,complete){
  for(let j=0;j<t.h/step;j++)for(let i=0;i<t.w/step;i++){
   state=seed^Math.imul(i+1,1597334677)^Math.imul(j+1,3812015801)
   const x=t.west+(i+random())*step,z=t.south+(j+random())*step
+  const winter=t.biome==='krezk'
   const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
-  const lush=Math.min(1,Math.max(0,(value-.26)*1.87))
-  const roll=random(),density=.33+.65*lush
+  const lush=winter?Math.min(1,Math.max(0,(value-.26)*1.87)):growthAt(x,z)
+  const roll=random(),density=winter?.33+.65*lush:.17+.81*lush
   if(roll>=density*(complete?1:(field?.grass(x,z)??1)))continue
   const y=base(x,z)
   if(y==null)continue
@@ -183,7 +185,7 @@ function blades(m,editing,field,complete){
    vertex(X+dz*width,Y,Z-dx*width,tone,k*108)
    vertex(bx,Y+rise,bz,random()<.28?(lush>.64?fresh:tip):tone,k*343)
   }
-  if(random()<.075){
+  if(random()<(winter?.075:.02+.11*(1-Math.abs(2*lush-1)))){
    // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
    for(let k=0;k<4;k++){
     const dx=Math.cos(angle+k*1.57),dz=Math.sin(angle+k*1.57)
