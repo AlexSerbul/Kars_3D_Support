@@ -2140,7 +2140,7 @@ export function sync(list,selected){
  if(!p){
  p=new T.Group();Object.assign(p.userData,{small,figureHeight,height:t.height,diameter:t.diameter});const d=miniDiameter(t),h=figureHeight
  for(let [w,b,y,c] of [[d,h*.06,h*.03,0x1c2025],[d,h*.04,h*.08,0xf4bf69],[d,h*.9,h*.55,0xe6dfc8]]){
- let m=new T.Mesh(shapes.cyl,new T.MeshStandardMaterial({color:c}));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
+ let m=new T.Mesh(shapes.cyl,figureFinish(new T.MeshStandardMaterial({color:c}),true));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xffeeb0}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
  populationVersion++;scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,null)}
  if(p.userData.team!==t.team||!p.userData.ready){

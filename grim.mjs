@@ -29,17 +29,16 @@ export function atmosphere(style,sky,sun,n,distance){
  sun.intensity=1.87-1.41*n
  return true
 }
-export function environmentShader(shader){
+// A figure and the floor under it share the same daylight boundary,
+// including when the GM cuts away the roof or views a tunnel from above.
+function climate(shader){
  shader.uniforms.grimFirst=firstFloor
  shader.uniforms.grimCount=count
  shader.uniforms.grimCuts=cuts
  shader.uniforms.grimActive=enabled
- shader.uniforms.grimNight=dusk
- shader.uniforms.grimWidths={value:fireWidths}
- shader.uniforms.grimFocus=focus
  shader.fragmentShader=`
- #define GRIM_SURFACES
- uniform float grimWidths[${fireWidths.length}];
+ #define GRIM_CLIMATE
+ uniform bool grimActive;
  uniform bool grimFirst;
  uniform int grimCount;
  uniform vec4 grimCuts[16];
@@ -51,8 +50,23 @@ export function environmentShader(shader){
   }
   return below;
  }
+ `+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
+ bool grimCellar=grimActive&&grimBelow(cameraPosition.y-dot(viewMatrix[1].xyz,vViewPosition));
+ #include <lights_fragment_begin>
+ #if defined(RE_IndirectDiffuse)
+ if(grimCellar)irradiance=mix(vec3(.185,.165,.17),vec3(.385,.433,.48),.5+.5*dot(viewMatrix[1].xyz,geometryNormal));
+ #endif
+ `)
+}
+export function environmentShader(shader){
+ climate(shader)
+ shader.uniforms.grimNight=dusk
+ shader.uniforms.grimWidths={value:fireWidths}
+ shader.uniforms.grimFocus=focus
+ shader.fragmentShader=`
+ #define GRIM_SURFACES
+ uniform float grimWidths[${fireWidths.length}];
  uniform float grimFocus;
- uniform bool grimActive;
  uniform float grimNight;
  vec3 grimLight(vec3 src,vec3 eye,float night){
   float l=dot(src,vec3(.2126,.7152,.0722));
@@ -70,13 +84,7 @@ export function environmentShader(shader){
   float amount=.56*smoothstep(6.,94.,depth);
   return mix(result+vec3(.001,.0018,.003),veil,amount);
  }
- `+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
- bool grimCellar=grimActive&&grimBelow(cameraPosition.y-dot(viewMatrix[1].xyz,vViewPosition));
- #include <lights_fragment_begin>
- #if defined(RE_IndirectDiffuse)
- if(grimCellar)irradiance=mix(vec3(.185,.165,.17),vec3(.385,.433,.48),.5+.5*dot(viewMatrix[1].xyz,geometryNormal));
- #endif
- `).replace('#include <opaque_fragment>',`
+ `+shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(grimActive)outgoingLight=grimLight(outgoingLight,vViewPosition,grimCellar?.67:grimNight);
  #include <opaque_fragment>`)
 }
@@ -218,9 +226,9 @@ export function shapeWick(lamp,source){
 // to separate dark metal and cloth in the shadow of a wall.
 const figures=new WeakMap()
 function miniatureCoat(shader){
- shader.uniforms.grimFigure=enabled
- shader.fragmentShader='uniform bool grimFigure;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
- if(grimFigure){
+ climate(shader)
+ shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+ if(grimActive){
   float sky=clamp(.5+.5*dot(viewMatrix[1].xyz,normal),0.,1.);
   float grazing=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
   float shadow=1.-smoothstep(.018,.22,dot(outgoingLight,vec3(.2126,.7152,.0722)));

@@ -60,7 +60,7 @@ export function fireCurve(){
  }else{${old}}`)
  const sun='getDirectionalLightInfo( directionalLight, directLight );'
  const direct=chunks.lights_fragment_begin.replace(sun,sun+`
- #ifdef GRIM_SURFACES
+ #ifdef GRIM_CLIMATE
  if(grimCellar){directLight.visible=false;directLight.color=vec3(0.);}
  #endif
  `)
