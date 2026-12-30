@@ -248,7 +248,7 @@ resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
-import {prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire} from './grim.mjs'
+import {prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -1411,7 +1411,7 @@ function lightFrame(now){
   lamp.position.copy(source.position);lamp.color.copy(source.color)
   lamp.userData.low=source.low;lamp.userData.high=source.high
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
-  if(grim&&source.kind==="wick")lamp.intensity*=2.5
+  if(grim&&source.kind==='wick')shapeWick(lamp,source)
   if(source.blaze){
    fireLamp(lamp,source,night,slot.gain)
    if(grim)shapeFire(lamp,source,night,slot.gain)

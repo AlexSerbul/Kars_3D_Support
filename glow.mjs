@@ -3,7 +3,7 @@ import * as T from './three.module.js'
 // Work only from displayed, already shrouded pixels. No geometry depth,
 // light positions or hidden surface color is available to these passes.
 const frame={value:null},input={value:null},delta={value:new T.Vector2()}
-const strength={value:1}
+const strength={value:1.65}
 let small,temp
 const plane=new T.BufferGeometry()
 plane.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3))
@@ -52,8 +52,8 @@ const blur=pass(`
 `)
 const composite=pass(`
  float energy=texture2D(tex,screenUV).r;
- float a=strength*.54*energy/(.36+energy);
- gl_FragColor=vec4(vec3(.94,.535,.245)*a,a*.83);
+ float a=strength*.31*energy/(.178+energy);
+ gl_FragColor=vec4(vec3(.81,.485,.242)*a,a);
 `,true)
 
 export function clearGlow(){
@@ -81,7 +81,7 @@ export function glow(renderer,cam,on,distance){
   renderer.copyFramebufferToTexture(frame.value)
   delta.value.set(.25/small.width,.25/small.height)
   renderer.setRenderTarget(small);renderer.render(gather,cam)
-  const radius=Math.max(.6,Math.min(2.5,h*.061/64*45/Math.max(25,distance)))
+  const radius=Math.max(.7,Math.min(4.6,h*.139/64*45/Math.max(25,distance)))
   delta.value.set(radius/small.width,0)
   input.value=small.texture
   renderer.setRenderTarget(temp);renderer.render(blur,cam)

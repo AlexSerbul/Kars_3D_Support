@@ -187,13 +187,25 @@ export function shapeFire(lamp,source,night,gain){
  // A small flame on a table should illuminate the table, not both walls.
  // Positive decay selects Three's inverse square response.
  const well=source.mouth!=null
+ const small=well?0:1-T.MathUtils.smoothstep(scale,.43,.83)
  const reach=(well?11:6)+7*scale
+ if(small>0)lamp.position.y=Math.min(lamp.position.y+.44*small,(source.high??1e7)-.003)
  lamp.distance=Math.min(source.distance,reach)
- lamp.decay=2
- lamp.userData.fireWidth=well?5.5:1.9*scale
- const strength=well?166:27+22*scale
+ lamp.decay=well?1.9:2-.40*small
+ lamp.userData.fireWidth=well?5.5:1.9*scale+small*.58
+ const strength=well?109:27+22*scale+10*small
  const exposure=source.sheltered?1:.55+.45*night
  lamp.intensity=strength*scale*source.strength*gain*exposure
  lamp.color.g*=.78
  lamp.color.b*=.78
+}
+
+// A wick cluster is mounted just above the wax. Represent the diffuse
+// flame envelope slightly higher without moving the particle or document.
+export function shapeWick(lamp,source){
+ const lift=.86
+ lamp.position.y=Math.min(lamp.position.y+lift,(source.high??1e7)-.003)
+ lamp.intensity*=5.5
+ lamp.color.g*=.91
+ lamp.decay=1.68
 }
