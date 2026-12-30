@@ -749,7 +749,7 @@ function finishShader(shader){
  bool stone=karsFinish.x==1.||karsFinish.y==1.||max(karsFinish.x,karsFinish.y)>2.;
  capSide=position.z;
  bool splitCap=stone&&normal.y>.99&&(karsFinish.x==2.||karsFinish.y==2.||min(karsFinish.x,karsFinish.y)==0.);
- faceStyle=karsFinish.x==5.?vec2(-2.,0.):splitCap?vec2(-1.,karsFinish.x==1.||karsFinish.x>2.?1.:-1.):abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
+ faceStyle=karsFinish.x==5.?vec2(-2.,karsFinish.y):splitCap?vec2(-1.,karsFinish.x==1.||karsFinish.x>2.?1.:-1.):abs(normal.z)>.99?vec2(normal.z>0.?karsFinish.x:karsFinish.y,sign(normal.z)*karsFinish.w):vec2(stone?3.:0.,0.);
  `)
  shader.fragmentShader=`
  varying vec2 wallUV;
@@ -762,11 +762,17 @@ function finishShader(shader){
  vec2 uvWall=wallUV;
  vec2 fw=max(fwidth(uvWall),vec2(.001));
  if(faceStyle.x< -1.5){
-  vec2 fault=vec2(uvWall.x+.71*capSide,uvWall.y-.36*capSide);
-  float shard=wallNoise(floor(fault*vec2(1.72,3.4)));
-  float grain=wallNoise(floor(fault*11.));
-  float ridge=smoothstep(.47,.71,abs(capSide));
-  diffuseColor.rgb=mix(vec3(.068,.049,.035),vec3(.24,.175,.12),.45*shard+.15*grain+.40*ridge);
+  // Broken ends share the panel draw. The wall coat continues over the shoulder.
+  float code=faceStyle.y,kind=floor(code),value=fract(code);
+  vec2 grainUV=vec2(uvWall.x+capSide*.69,uvWall.y);
+  float grit=wallNoise(floor(grainUV*12.));
+  vec3 raw=kind<1.?vec3(.37,.145,.076):vec3(.36,.299,.22);
+  if(kind>1.5){
+   vec2 cut=vec2(capSide,fract(uvWall.y)-.5);
+   float rings=sin(49.*length(cut)+1.7*sin(13.*cut.y));
+   raw=vec3(.35,.154,.061)*(.96+.14*rings);
+  }
+  diffuseColor.rgb=raw*value*(.88+.24*grit);
  }
  else if(faceStyle.x<0.)diffuseColor.rgb=capSide*faceStyle.y>0.?vec3(.305,.237,.154):vec3(.061,.024,.018);
  else if(faceStyle.x>.5){
@@ -1105,11 +1111,11 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  if(op.type==='breach')op={...op,width:cutWidth(o,op,at,L)}
  run(last,t-op.width/2);last=t+op.width/2
  if(op.type==='breach'){
-  const g=breachMesh(op,o.y)
+  const g=breachMesh(op,o.y,section)
   if(!g.attributes.position.count){g.dispose();continue}
   sides=pair(t)
   panelData(g,paintInfo(section,edge,at+t,bond))
-  for(const first of g.userData.broken)for(let k=first;k<first+3;k++)g.attributes.karsFinish.setX(k,5)
+  for(const [first,style] of g.userData.broken)for(let k=first;k<first+3;k++)g.attributes.karsFinish.setXY(k,5,style)
   delete g.userData.broken
   const color=o.tint??(qa?0x897e70:0xd6bb90),opts={color,roughness:.87}
   const mesh=new T.Mesh(g,edge?sectionMaterial('breach-'+color,opts):new T.MeshStandardMaterial(opts))
