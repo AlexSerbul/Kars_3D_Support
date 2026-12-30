@@ -1947,15 +1947,38 @@ import {playElevations} from './rooms.mjs'
  }finally{globalThis.game=savedGame}
  for(const mist of [-1,NaN,1.001,'0',false])assert.ok(validate({...landing(),weather:{mist}}).includes('Invalid weather'))
  const square=(x,y,d)=>[{x,y},{x:x+d,y},{x:x+d,y:y+d},{x,y:y+d}]
- const field=weatherField({rooms:[
-  {points:square(-8,13,9),top:11},
-  {points:square(-5,16,3),top:11,openTop:true},
+ const model={rooms:[
+  {points:square(-12,13,16),top:11},
+  {points:square(-8,17,8),top:11,openTop:true},
   {points:square(7,7,4),top:7,orphan:true}
- ],objects:[{roof:{},points:square(8,-23,6),y:18}]})
- const cover=(x,z)=>DataUtils.fromHalfFloat(field.data[2*(Math.floor((x-field.x0)*field.nx/field.w)+field.nx*Math.floor((z-field.z0)*field.nz/field.h))+1])
- assert.equal(cover(-7,14),1035)
- assert.ok(cover(-4,17)<0)
- assert.equal(cover(8,8),-6)
- assert.equal(cover(10,-20),1042)
- console.log('PASS outdoor mist scene save, clear, validation, roof, courtyard and room footprints')
+ ],objects:[
+  {kind:'Floor',points:square(0,-23,20),y:10},
+  {kind:'Gable',roof:{},points:square(0,-23,20),y:18},
+  {kind:'Wall',closed:true,points:square(0,-23,10),y:0,rise:10},
+  {kind:'Wall',closed:true,points:square(0,-23,20),y:10,rise:8},
+  {kind:'Wall',points:[{x:14,y:-18},{x:16,y:-18}],y:0,rise:9.6}
+ ]}
+ const field=weatherField(model)
+ const air=(x,y,z)=>{
+  const layer=field.heights.filter(base=>base<=y).length
+  if(!layer||layer>=field.depth)return 1
+  const i=Math.floor((x-field.x0)*field.nx/field.w),j=Math.floor((z-field.z0)*field.nz/field.h)
+  return DataUtils.fromHalfFloat(field.data[i+field.nx*(j+field.nz*layer)])
+ }
+ assert.equal(air(-10,1,14),0)
+ assert.equal(air(-4,1,21),1)
+ assert.equal(air(8,1,8),1)
+ assert.equal(air(5,0,-18),0)
+ assert.equal(air(15,0,-18),1)
+ assert.equal(air(15,9.99,-18),1)
+ assert.equal(air(15,10,-18),0)
+ assert.equal(air(15,17,-18),0)
+ assert.equal(air(15,18,-18),1)
+ assert.equal(weatherField({objects:model.objects.slice(0,2)}),null)
+ const {prepareWeather,releaseWeather,weatherFrame}=await import('./weather.mjs')
+ prepareWeather({...model,weather:{mist:.63},undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}]})
+ assert.equal(weatherFrame(1,0,0),false)
+ assert.equal(weatherFrame(1,0,10),true)
+ releaseWeather()
+ console.log('PASS outdoor mist save, clear, validation, courtyard, porch under upper room and underground idle')
 }
