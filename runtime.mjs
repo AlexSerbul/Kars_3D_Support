@@ -485,6 +485,7 @@ function uncover(completed=false){
 }
 function recovery(){
  if(!curtain)return
+ curtain.interrupted=true
  curtain.progress?.cancel()
  curtain.fog?.dispose();curtain.fog=null
  curtain.element.style.background='black'
@@ -518,8 +519,17 @@ function protect(scene,quick=false,incoming){
  document.body.append(element)
  curtain={scene,element,quick,progress:quick?null:sceneProgress()}
  if(incoming)curtain.fog=incoming.fog
- else if(!quick&&game.settings.get(recipe.id,'shaderStyle')==='grim'){
-  try{curtain.fog=fogCurtain(element)}catch{element.replaceChildren()}
+ else styleCurtain(game.settings.get(recipe.id,'shaderStyle'))
+}
+function styleCurtain(style){
+ // Keep the protection ticket and its paint/vision gates intact. Never
+ // re-cover a reveal in flight or replace the interruption controls.
+ if(!curtain||curtain.quick||curtain.fade||curtain.interrupted)return
+ if(style==='grim'){
+  if(curtain.fog)return
+  try{curtain.fog=fogCurtain(curtain.element)}catch{curtain.element.replaceChildren()}
+ }else if(curtain.fog){
+  curtain.fog.dispose();curtain.fog=null
  }
 }
 function releaseAfterPaint(){
@@ -649,7 +659,7 @@ Hooks.once('init',()=>{
   ['distance','3D draw distance (ft)',900,{min:160,max:1500,step:20}],
   ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
  ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
- game.settings.register(id,'shaderStyle',{name:'3D shader style',hint:'Choose the lighting and materials for all 3D scenes in this world. Core preserves the original look. Grim adds cooler shadows, warm firelight and atmospheric depth.',scope:'world',config:true,restricted:true,type:String,choices:{core:'Core',grim:'Grim'},default:'core',onChange:()=>v?.invalidate()})
+ game.settings.register(id,'shaderStyle',{name:'3D shader style',hint:'Choose the lighting and materials for all 3D scenes in this world. Core preserves the original look. Grim adds cooler shadows, warm firelight and atmospheric depth.',scope:'world',config:true,restricted:true,type:String,choices:{core:'Core',grim:'Grim'},default:'core',onChange:style=>{styleCurtain(style);v?.invalidate()}})
  game.settings.register(id,'vignette',{name:'3D camera vignette (%)',hint:'Darken the corners of the 3D scene on this client. Set to 0 to turn it off. The center and interface stay unchanged.',scope:'client',config:true,type:Number,default:8,range:{min:0,max:20,step:1},onChange:value=>v?.vignette(value)})
  game.settings.register(id,'adaptive',{name:'Adaptive 3D resolution',hint:'Limit the 3D buffer before applying 3D resolution (%). At 16:9 the limits are 1920 × 1080 at rest and about 1066 × 600 in motion. Turn off to use the selected percentage of the viewport at all times.',scope:'client',type:Boolean,default:true,config:true,onChange:()=>v?.quality()})
  game.settings.register(id,'movementSpeed',{name:'Token Movement Animation Speed',hint:'Feet per second for new 3D movement. Does not change rules or action costs.',scope:'world',config:true,type:new foundry.data.fields.NumberField({nullable:false,min:5,max:100,step:5}),default:20})
