@@ -173,6 +173,40 @@ export function invalidate(){
 // Poll only live programs on our own draw loop. Scene changes cancel the
 // ticket synchronously and disposed WebGLPrograms lose their handle.
 let linking=null
+// Chrome may still query a newly submitted program when a scene switch
+// frees its last material. Remove it from the renderer cache immediately,
+// but let this renderer-owned program finish linking before GL deletion.
+const retiring=new Map(),guarded=new WeakMap()
+let drainTimer=null
+function reapPrograms(){
+ drainTimer=null
+ const lost=gpu.isContextLost()
+ for(const [program,entry] of retiring){
+  if(!lost&&program.program&&!program.isReady()){
+   if(performance.now()<entry.until)continue
+   // A driver that never reports completion must not retain old scenes.
+   gpu.getProgramParameter(program.program,gpu.LINK_STATUS)
+  }
+  retiring.delete(program)
+  entry.done.call(program)
+ }
+ if(retiring.size)drainTimer=setTimeout(reapPrograms,50)
+}
+canvas.addEventListener('webglcontextlost',()=>{
+ if(drainTimer!==null)clearTimeout(drainTimer)
+ reapPrograms()
+})
+function allowCompletion(program){
+ if(guarded.has(program))return
+ const done=program.destroy
+ guarded.set(program,done)
+ program.destroy=function(){
+  if(retiring.has(this))return
+  if(!this.program||gpu.isContextLost()||this.isReady())return done.call(this)
+  retiring.set(this,{done,until:performance.now()+30000})
+  if(drainTimer===null)drainTimer=setTimeout(reapPrograms,50)
+ }
+}
 function preparingPrograms(){
  if(!painted||localSwap||draftWalls||gpu.isContextLost()){
   linking=null
@@ -208,7 +242,10 @@ function submitPrograms(current){
   const programs=new Set()
   for(const m of renderer.compile(visible,cam,scene)){
    const program=renderer.properties.get(m).currentProgram
-   if(program)programs.add(program)
+   if(program){
+    allowCompletion(program)
+    programs.add(program)
+   }
   }
   linking={ticket:painted,programs,start,version:populationVersion,wave:current?linking.wave+1:1}
   gpu.flush()
@@ -216,6 +253,10 @@ function submitPrograms(current){
  if(performance.now()-linking.start>30000)return false
  for(const program of linking.programs){
   if(program.program&&!program.isReady())return true
+  if(guarded.has(program)){
+   program.destroy=guarded.get(program)
+   guarded.delete(program)
+  }
   linking.programs.delete(program)
  }
  return linking.wave<3&&linking.version!==populationVersion
