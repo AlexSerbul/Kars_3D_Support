@@ -210,6 +210,9 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
    }
    const state=Object.keys(overrides).length?{version:1,asset:spec.id,overrides}:undefined
    const inst=a.inst=model?propInstance(T,model.scene,spec,state):missingProp(f)
+   if(model&&spec.tags.includes('auto-fit')&&f.height>0){
+    inst.object.scale.y*=f.height/(spec.physicalSizeFeetXYZ[1]*scale)
+   }
    if(model&&old){
     const y=root.position.y
     fitLegacy(root,inst.object,f,spec,footprint(f))
@@ -268,7 +271,7 @@ export function propLayer({scene,invalidate,apply,dirty,visible,visibleFire,edit
   if(items.some((f,i)=>{
    const a=list[i]
    if(!a||!f.mount||f.rail||(!ghost&&a.lights.length))return true
-   const resize=ghost&&a.loaded&&!a.stack&&!legacyName(a.fixture)
+   const resize=ghost&&a.loaded&&!a.stack&&!legacyName(a.fixture)&&!catalog.get(a.fixture.asset)?.tags.includes('auto-fit')
    return poseKey(f,resize)!==poseKey(a.fixture,resize)
   }))return false
   for(const [i,f] of items.entries()){

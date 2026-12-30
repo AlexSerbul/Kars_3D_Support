@@ -56,6 +56,8 @@ const polygon=o=>o.points.map(p=>({x:p.x,y:o.y,z:p.y}))
 const sizes={'Round pillar':[2,2,10],'Square pillar':[2,2,10],Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
 export function footprint(f){
  const spec=legacyName(f)?null:catalog.get(f.asset),[x,y,z]=spec?.physicalSizeFeetXYZ??[0,0,0]
+ // The crosshead is above the walking lane. Use the foot for walking clearance.
+ if(spec?.tags.includes('brace')&&spec.tags.includes('auto-fit'))return {w:z,d0:z,d:z,h:y,original:y}
  const [w,d,h]=sizes[legacyName(f)??f.asset]??[x,z,y],r=(f.roll??0)*Math.PI/180
  return {w,d0:d,d:Math.abs(d*Math.cos(r))+Math.abs(h*Math.sin(r)),h:Math.abs(h*Math.cos(r))+Math.abs(d*Math.sin(r)),original:h}
 }
