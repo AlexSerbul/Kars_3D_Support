@@ -46,3 +46,41 @@ export function environmentShader(shader){
  if(grimActive)outgoingLight=grimLight(outgoingLight,vViewPosition);
  #include <opaque_fragment>`)
 }
+
+// Use the authored terrain rectangle in feet. Only its two mesh paths
+// (flat and sampled) and grass generated from it get this shader.
+const boundary={value:new T.Vector4()},mist={value:new T.Color()}
+const dawn=new T.Color(0xb3bcbc),midnight=new T.Color(0x475569)
+let clear=null
+export function horizon(t,limit,scene){
+ if(enabled.value&&t&&limit>0&&Number.isFinite(t.west)&&Number.isFinite(t.south)&&t.w>0&&t.h>0){
+  boundary.value.set(t.west,t.south,t.west+t.w,t.south+t.h)
+  mist.value.copy(dawn).lerp(midnight,dusk.value)
+  if(scene.background!==mist.value)clear=scene.background
+  scene.background=mist.value
+ }else{
+  boundary.value.set(0,0,0,0)
+  if(scene.background===mist.value)scene.background=clear
+ }
+}
+export function terrainMist(shader){
+ shader.uniforms.grimTerrain=boundary
+ shader.uniforms.grimMist=mist
+ shader.fragmentShader=`
+ uniform vec4 grimTerrain;
+ uniform vec3 grimMist;
+ `+shader.fragmentShader.replace('#include <opaque_fragment>',`
+ if(grimActive && grimTerrain.z>grimTerrain.x){
+  vec2 at=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz*vec2(1.,-1.);
+  vec2 toEdge=min(at-grimTerrain.xy,grimTerrain.zw-at);
+  float depth=min(toEdge.x,toEdge.y);
+  if(depth<15.){
+   vec2 q=at*mat2(.37,.19,-.19,.37);
+   float band=12.5+1.5*sin(q.x+.85*sin(q.y))+.94*sin(2.7*q.y+.58*q.x);
+   band=min(band,.45*min(grimTerrain.z-grimTerrain.x,grimTerrain.w-grimTerrain.y));
+   float density=1.-smoothstep(.015*band,band,depth);
+   outgoingLight=mix(outgoingLight,grimMist,density);
+  }
+ }
+ #include <opaque_fragment>`)
+}

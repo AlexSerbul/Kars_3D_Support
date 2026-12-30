@@ -246,7 +246,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
-import {atmosphere,environmentShader} from './grim.mjs'
+import {atmosphere,environmentShader,horizon,terrainMist} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -475,7 +475,7 @@ function stairCap(stone=false){
  return g.translate(0,0,-.5)
 }
 const cap=stairCap()
-const shapes={stepWood:cap,stepStone:stairCap(true),beam:cube,box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
+const shapes={stepWood:cap,stepStone:stairCap(true),beam:cube,plainEarth:cube,box:cube,glass:cube,ember:cube,cyl:new T.CylinderGeometry(.5,.5,1,32),quad:new T.PlaneGeometry()}
 shapes.quad.rotateX(-Math.PI/2)
 let batches=new Map(),level=0,groundBatch=false
 // IDs follow logical blockers, independent of tint batches and room repacking.
@@ -578,6 +578,7 @@ function flush(){
  if(transforms.some(m=>m.buildHost))b.userData.editorIds=transforms.map(m=>m.buildHost)
  if(railBatch)b.userData.draftRail=true
  b.userData.ground=groundBatch
+ if(flat||type==='plainEarth')b.userData.terrainSkin=true
  b.castShadow=b.receiveShadow=!['quad','glass','ember'].includes(type)
  transforms.forEach((m,i)=>b.setMatrixAt(i,m));levels[level].add(b)}
  batches.clear()
@@ -1387,6 +1388,7 @@ function visibleFlames(){
 function lightFrame(now){
  const night=skyLight(sky,sun,demoDarkness??globalThis.canvas?.darknessLevel??0)
  const ember=atmosphere(setting('shaderStyle','core'),sky,sun,night,controls.getDistance())
+ horizon(ground,storeyLimit,scene)
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
@@ -1903,7 +1905,7 @@ export function build(a,qa,retainCamera=false,reuse={}){
  mesh.userData.terrain=true
  indexTerrain(mesh)
  levels[level].add(mesh);surfaces.push(mesh)
- }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'box',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
+ }else emit(landIndex(ground)>=0?'soil'+landIndex(ground):'plainEarth',0x273e41,ground.west+ground.w/2,-.5,-ground.south-ground.h/2,ground.w,1,ground.h)
  const grass=reuse.grass??meadowMesh(a,true,field)
  if(grass)levels[level].add(grass)
  if(qa){
@@ -1947,6 +1949,7 @@ export function updateFog(){
 }
 export function exploration(source,states){
  populationVersion++
+ horizon(null,0,scene)
  scene.background.setHex(hasUnderground(source)?0x10121a:0x12212a)
  updatePartitions(hasUnderground(source)?new Map(states).set(null,0):source?states:null)
  shroud(scene,source,states,setting('fogSoftness',2.5))
@@ -2906,11 +2909,17 @@ function applyReveal(mesh){
   const finish=!!mesh.geometry.attributes.karsFinish
   const surface=surfaceShader(mat,finish)
   if(mesh.userData.meadow)mat.customProgramCacheKey=()=> 'kars-meadow-1'
+  const soil=mesh.userData.terrain||mesh.userData.terrainSkin||mesh.userData.meadow
+  if(soil){
+   const key=mat.customProgramCacheKey.bind(mat)
+   mat.customProgramCacheKey=()=>key()+'-terrain-mist'
+  }
   mat.onBeforeCompile=shader=>{
    // Keep ground-facing light on both sides of thin leaf blades.
    if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
    environmentShader(shader)
+   if(soil)terrainMist(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsFloorFade={value:floorFade}
