@@ -18,7 +18,18 @@ function clearance(f){
  const [w,,d]=catalog.get(f.asset)?.physicalSizeFeetXYZ??[3,2,3]
  return Math.min(4,Math.hypot(w,d)*f.mount.scale/2)+.45
 }
-function plantingArea(m){
+// A single pass over a level map replaces five slope/cliff lookups per
+// candidate plus one interpolated height per blade. Never infer flatness from
+// a sparse sample or retain it after an edit.
+function flatHeight(t){
+ if(!t.samples)return 0
+ if(t.faces?.length||t.autoCliff!==false&&t.cliffLimit<=0)return null
+ const y=t.samples[0]
+ if(!Number.isFinite(y)||t.samples.length!==(t.w+1)*(t.h+1))return null
+ for(let i=1;i<t.samples.length;i++)if(t.samples[i]!==y)return null
+ return y
+}
+function plantingArea(m,flat){
  const t=m.terrain,faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const bins=new Map(),key=(x,z)=>x+','+z,cell=x=>Math.floor(x/10)
  function insert(x,z,X,Z,hit){
@@ -57,6 +68,7 @@ function plantingArea(m){
  return (x,z)=>{
   if(x<t.west+1.3||z<t.south+1.3||x>t.west+t.w-1.3||z>t.south+t.h-1.3)return
   for(const hit of bins.get(key(cell(x),cell(z)))??[])if(hit(x,z))return
+  if(flat!=null)return flat
   const y=terrainHeight(t,{x,z},faces)
   if(!Number.isFinite(y))return
   for(const [dx,dz] of [[0,0],[.85,0],[-.85,0],[0,.85],[0,-.85]]){
@@ -139,7 +151,8 @@ export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain)
 
 function blades(m,editing,field,complete){
  const t=m.terrain
- const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
+ const flat=flatHeight(t)
+ const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m,flat),faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
  const winter=t.biome==='krezk'
  const densityScale=!winter&&[1.5,2,3].includes(t.meadowDensity)?t.meadowDensity:1
@@ -187,7 +200,7 @@ function blades(m,editing,field,complete){
    const X=x+dx*spread,Z=z+dz*spread
    const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random()+.25*coverage)
    const width=(.036+rise*.032)*(1+.28*mass+1.32*coverage)
-   const Y=terrainHeight(t,{x:X,z:Z},faces)-.04
+   const Y=(flat??terrainHeight(t,{x:X,z:Z},faces))-.04
    const k=sun*(.84+.36*random())
    const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
    vertex(X-dz*width,Y,Z+dx*width,tone,k*(108-37*coverage))
