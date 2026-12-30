@@ -849,7 +849,7 @@ function spansFor(o){
   }
   const cuts=(o.openings??[]).filter(op=>op.distance>=from&&op.distance<offset)
   span.openings=cuts.map(op=>op.id)
-  span.signature=JSON.stringify([frame.slice(begin,i).map(s=>[s.head,s.tail,s.posts]),o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
+  span.signature=JSON.stringify([frame.slice(begin,i).map(s=>[s.head,s.tail,s.posts,s.braces,s.beam,s.period,s.startAngle,s.endAngle]),o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
    join(before,samples[0],samples[1]),!!join(samples.at(-2),samples.at(-1),after),
    cuts.map(op=>({...op,distance:op.distance-from}))])
   spans.push(span)
@@ -992,8 +992,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  // intermediate sample of a curved span is never a new corner.
  const endAt=(m,sign,start)=>at+(start?0:L)+.5*sign*(Array.isArray(m)?m[(start?sign>0:sign<0)?1:0]:m)
  const bond=[1,-1].flatMap(sign=>[
-  left&&!joinedLeft?endAt(left,sign,true):-1e6,
-  right&&!joinedRight?endAt(right,sign,false):1e6
+  left&&!joinedLeft&&!frame[i].ring?endAt(left,sign,true):-1e6,
+  right&&!joinedRight&&!frame[i].ring?endAt(right,sign,false):1e6
  ])
  bond.paint=sectionPaint(section)
  const postWidth=m=>Math.max(.55,.01+.54*(Array.isArray(m)?Math.max(...m.map(Math.abs)):Math.abs(m)))
@@ -1031,6 +1031,25 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
     g.computeVertexNormals()
     const style=rest[3]==='finish'?paintInfo(section,edge,at+mid,bond):rest[3]==='timber'?timberInfo(mid,h===panel):null
     if(style)panelData(g,style)
+    // Meeting mitres have different local X coordinates. Give them one
+    // station, one normal and a whole number of texture repeats per ring.
+    if(style&&framePart.ring){
+     const {normal,karsPaint,karsFinish}=g.attributes
+     for(let k=0;k<pos.count;k++){
+      const nz=normal.getZ(k)
+      if(Math.abs(nz)<.999)continue
+      const first=pos.getX(k)<0,t=first?lo:hi
+      const turn=first?framePart.startAngle:framePart.endAngle
+      const angle=turn*Math.max(0,first?1-2*t/L:2*t/L-1)
+      const smooth=Math.max(-.138,Math.min(.138,angle))
+      normal.setXYZ(k,nz*Math.sin(smooth),0,nz*Math.cos(smooth))
+      const tile=style.timber?5:section?.[nz>0?'front':'back']==='log'?8:10
+      const scale=Math.max(1,Math.round(framePart.period/tile))*tile/framePart.period
+      const station=(at+t)*scale-pos.getX(k)
+      if(style.timber)karsPaint.setX(k,station)
+      else karsFinish.setZ(k,station)
+     }
+    }
     const opts={color,roughness:.87}
     const mesh=new T.Mesh(g,edge?sectionMaterial('bend-'+(style?.timber?'timber':Number(!!style))+'-'+color,opts):new T.MeshStandardMaterial(opts))
     if(style?.timber)mesh.material.userData.detail='timber'
@@ -1049,6 +1068,41 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   line(color,t,h,width,thickness,up,(back?1:-1)*(.5+thickness/2),'timber')
  }
  const base=.5,top=.42,panel=H-base-top
+ const framePart=frame[i]
+ // Surface-mounted braces use the same timber batch, tint and cutaway as
+ // the upright posts. Shear keeps the ends plumb at a post. Clip in wall
+ // coordinates so room boundaries cannot move the joint or reset grain.
+ function brace(b,face,direction){
+  const width=b.right-b.left,height=(framePart.beam||H-top)-base
+  const thick=.37*Math.hypot(1,height/width)
+  const slope=direction*(height-thick)/width
+  const center=(b.left+b.right)/2
+  const depth=direction>0?.055:.036
+  for(const span of spans){
+   const lo=Math.max(0,b.left,span.from),hi=Math.min(L,b.right,span.to)
+   if(hi-lo<1e-5)continue
+   const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
+   const paint=[(mid-b.left)*Math.hypot(1,slope),-2,bond.paint[2],bond.paint[3]]
+   sides=span.sides
+   emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
+    o.y+base+height/2+(mid-center)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
+    hi-lo,thick,depth,r,{timber:true,paint},(hi-lo)*slope)
+  }
+  sides=null
+ }
+ if(!joinedLeft&&!joinedRight){
+  for(const b of framePart.braces)for(const direction of [1,-1]){
+   if(b.front)brace(b,1,direction)
+   if(b.back)brace(b,-1,direction)
+  }
+ }
+ function header(a,b){
+  if(!framePart.beam||b<=a)return
+  for(const face of [1,-1]){
+   if(face>0?front:back)continue
+   line(0x563427,(a+b)/2,.43,b-a,.035,framePart.beam,face*.514,'timber')
+  }
+ }
  let last=0
  function run(a,b){
  if(b<=a)return
@@ -1073,6 +1127,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   if(!right&&b>L&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
   if(b<=a)return
  }
+ header(a,b)
  let mid=(a+b)/2,w=b-a
  // Build distinct vertical spans. Coplanar plaster and timber caps
  // shimmer in motion, even with identical depth and shadow settings.
@@ -1134,7 +1189,8 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const plaster=qa?0x897e70:0xd6bb90
  const half=op.width/2,height=head-sill
  // Connect plates across openings, leaving the threshold clear for doors.
- const cap=(!front||!back)&&H-head>=top+.5
+ header(t-half,t+half)
+ const cap=(!front||!back)&&H-head>=top+.01
  const ceiling=cap&&!masonry?H-top:H
  if(cap)timber(0x462b24,t,top,op.width,1.04,H-top)
  if(op.window&&(!front||!back))timber(0x65402c,t,base,op.width,1.04)

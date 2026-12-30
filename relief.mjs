@@ -96,7 +96,11 @@ function detailUV(kind){
   #ifdef USE_INSTANCING
    vec3 extent=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
    woodPoint*=extent;
-   if(karsPaint.y<0.&&extent.y>extent.x)woodPoint.xy=woodPoint.yx;
+   if(karsPaint.y< -1.5){
+    float pitch=instanceMatrix[0].y/extent.x;
+    woodPoint.x+=karsPaint.x+pitch*woodPoint.y;
+    woodPoint.y*=sqrt(max(0.,1.-pitch*pitch));
+   }else if(karsPaint.y<0.&&extent.y>extent.x)woodPoint.xy=woodPoint.yx;
   #endif
   if(karsPaint.y>=0.){
    woodPoint.x+=karsPaint.x;
