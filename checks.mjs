@@ -1666,3 +1666,49 @@ import {playElevations} from './rooms.mjs'
  assert.equal(rows.value,0);assert.equal(depth.value,null)
  console.log('PASS Grim unshadowed lamps, six faces per source, packed Build slots, cached brightness and geometry invalidation')
 }
+
+{
+ const {entryPrograms}=await import('./entry-programs.mjs')
+ let linked=false,deleted=0,calls=0,contextLost=false,lose
+ const front={program:1,isReady:()=>linked,destroy(){deleted++;this.program=undefined}}
+ const back={...front,program:2},dispose=front.destroy
+ const camera={layers:{}},mat={},mesh={isMesh:true,layers:{test:l=>l===camera.layers}}
+ const scene={traverseVisible:fn=>{fn(mesh);fn({...mesh,layers:{test:()=>false}})}}
+ const gpu={flush(){},isContextLost:()=>contextLost}
+ const renderer={
+  domElement:{addEventListener(type,f){assert.equal(type,'webglcontextlost');lose=f}},
+  getContext:()=>gpu,extensions:{has:k=>k==='KHR_parallel_shader_compile'},
+  properties:{get:()=>({currentProgram:front,programs:new Map([[1,front],[2,back]])})},
+  compile(batch,cam,target){
+   assert.equal(cam,camera);assert.equal(target,scene)
+   batch.traverse(m=>{assert.equal(m,mesh);calls++})
+   return [mat,mat]
+  }
+ }
+ const queue=entryPrograms(renderer,scene,camera),ticket=()=>{}
+ assert.equal(queue.pending(ticket,1),true)
+ assert.equal(queue.pending(ticket,2),true)
+ assert.equal(calls,1)
+ queue.cancel()
+ back.destroy()
+ back.destroy()
+ assert.equal(deleted,0)
+ linked=true
+ assert.equal(queue.pending(()=>{},2),false)
+ assert.equal(front.destroy,dispose)
+ await new Promise(r=>setTimeout(r,80))
+ assert.equal(deleted,1)
+ assert.equal(calls,2)
+ linked=false
+ assert.equal(queue.pending(ticket,3),true)
+ front.destroy()
+ contextLost=true
+ lose()
+ assert.equal(deleted,2)
+ assert.equal(queue.pending(ticket,3),false)
+ contextLost=false
+ renderer.extensions.has=()=>false
+ assert.equal(queue.pending(ticket,4),false)
+ assert.equal(calls,3)
+ console.log('PASS entry shader queue, visible materials, interrupted double-sided disposal, context loss and fallback')
+}
