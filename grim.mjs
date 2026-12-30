@@ -47,8 +47,8 @@ export function environmentShader(shader){
  #include <opaque_fragment>`)
 }
 
-// Use the authored terrain rectangle in feet. Only its two mesh paths
-// (flat and sampled) and grass generated from it get this shader.
+// Use the authored terrain rectangle in feet. Scenery shares the ground
+// fade per fragment. Miniatures and overlays have separate materials.
 const boundary={value:new T.Vector4()},mist={value:new T.Color()}
 const dawn=new T.Color(0xb3bcbc),midnight=new T.Color(0x475569)
 // A static, world-anchored wisp pattern, shared by the terrain blend and

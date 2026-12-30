@@ -246,6 +246,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
+import {mapFrame,containOrbit} from './camera-border.mjs'
 import {atmosphere,environmentShader,horizon,terrainMist,shapeFire} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
@@ -1452,6 +1453,7 @@ function prop(f,map){
 }
 let home,focus,ground
 let playMap,prepareUpper=false
+let frameBounds
 let upperY=Infinity,bands=[],storeyLimit=Infinity
 // Index 2 stays reserved for roofs. Each higher storey gets its own
 // batch so a flight preview can expose just the floors below the aim.
@@ -1832,6 +1834,7 @@ export function patchPaint(data){
 }
 export function build(a,qa,retainCamera=false,reuse={}){
  standalonePaint=reuse.paintable===true
+ frameBounds=mapFrame(a)
  playMap=a;prepareUpper=!draftWalls&&!reuse.shell
  pinned=new Map()
  if(draftWalls&&a.buildHierarchy?.pins?.length){
@@ -2245,7 +2248,9 @@ export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
  if(revealingRooms)again=true
- animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update();clearFoundation();ceiling();fadeRoofs(performance.now());swingFrame(performance.now());reprojectDoor()
+ animateFlights(before);settleTurns(before);rotateFigures(before);revealPawns(before);stepCamera();controls.update()
+ if(!draftWalls&&containOrbit(frameBounds,controls.target,cam.position,controls.getDistance()))cam.updateMatrixWorld()
+ clearFoundation();ceiling();fadeRoofs(performance.now());swingFrame(performance.now());reprojectDoor()
  for(const handler of preDraw)handler()
  lightFrame(before)
  if(prepareDrag){prepareDrag=false;preparePreviews(renderer,scene,cam,pawns)}
@@ -2724,7 +2729,9 @@ function stepCamera(){
  stamp=now
  trackHeight(dt)
  if(following&&pawns.get(observed)?.visible){
-  const delta=pawns.get(observed).position.clone().sub(controls.target)
+  const delta=pawns.get(observed).position.clone()
+  if(!draftWalls)containOrbit(frameBounds,delta,null,controls.getDistance())
+  delta.sub(controls.target)
   if(delta.lengthSq()>.00001){
    delta.multiplyScalar(1-Math.exp(-12*dt))
    again=true
@@ -2909,17 +2916,12 @@ function applyReveal(mesh){
   const finish=!!mesh.geometry.attributes.karsFinish
   const surface=surfaceShader(mat,finish)
   if(mesh.userData.meadow)mat.customProgramCacheKey=()=> 'kars-meadow-1'
-  const soil=mesh.userData.terrain||mesh.userData.terrainSkin||mesh.userData.meadow
-  if(soil){
-   const key=mat.customProgramCacheKey.bind(mat)
-   mat.customProgramCacheKey=()=>key()+'-terrain-mist'
-  }
   mat.onBeforeCompile=shader=>{
    // Keep ground-facing light on both sides of thin leaf blades.
    if(mesh.userData.meadow)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal *= faceDirection;')
    surface?.(shader)
    environmentShader(shader)
-   if(soil)terrainMist(shader)
+   terrainMist(shader)
    materialContact(shader)
    shade(shader,!!(mesh.userData.slab||mesh.userData.terrain||mesh.userData.ground))
    shader.uniforms.karsFloorFade={value:floorFade}
