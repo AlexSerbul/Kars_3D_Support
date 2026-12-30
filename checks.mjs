@@ -224,6 +224,22 @@ const {wallSections,covered,envelope}=await import('./partitions.mjs')
  assert.deepEqual(wallSections({},pt(0,0),pt(30,0),15,twin).map(s=>s.outer),['inn','annex'])
  assert.equal(wallSections({},pt(20,0),pt(20,20),15,twin)[0].outer,undefined)
  assert.deepEqual(facade([]),[[20,false]])
+ const {ceilingGroups}=await import('./partitions.mjs')
+ const pair=[{...decks[0],id:'main'},{...decks[1],id:'return'}]
+ const joins=ceilingGroups([...pair,
+  {...floor(0,20,8,30),id:'tip'},
+  {...floor(8,30,12,35),id:'corner'},
+  {...floor(20,0,30,10),id:'raised',y:11},
+  {...floor(21,2,30,9),id:'separate'}])
+ assert.deepEqual([...joins.get('tip')].sort(),['main','return','tip'])
+ assert.equal(joins.get('main'),joins.get('tip'))
+ for(const id of ['corner','raised','separate'])assert.deepEqual([...joins.get(id)],[id])
+ const triangle=(id,p)=>({id,kind:'Floor',y:10,points:p})
+ const tilted=ceilingGroups([triangle('A',[pt(0,0),pt(4,4),pt(4,0)]),
+  triangle('B',[pt(3,3),pt(2,2),pt(0,4)]),triangle('C',[pt(0,2),pt(0,3),pt(.25,2)])])
+ assert.equal(tilted.get('A'),tilted.get('B'))
+ assert.notEqual(tilted.get('A'),tilted.get('C'))
+ assert.equal(wallSections({},pt(0,10),pt(20,10),15,envelope(pair,10,10))[1].outer,'main')
  console.log('PASS upper facade follows deck union, reversed runs and double-height roof')
  const house={rooms:[rect('hall',0,0,20,10),rect('left',0,10,8,20),rect('right',8,10,20,20),rect('upper',0,0,20,20,10)]}
  const spans=wallSections(house,pt(0,10),pt(20,10),5)

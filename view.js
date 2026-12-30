@@ -19,7 +19,7 @@ import {uploadFog} from './fog-atlas.mjs'
 import {projectLamps,releaseLampAtlas,barrier,projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
 import {cellarDecks,roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
-import {wallSections,covered,envelope} from './partitions.mjs'
+import {wallSections,covered,envelope,ceilingGroups} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
 import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
 import {openSky} from "./rooms.mjs"
@@ -435,6 +435,7 @@ function fadeRoofs(now){
 // A character on stairs can still be downstairs after the lens has
 // crossed the cut plane. Keep just the enclosing connected roof skin.
 const overheadRooms=new Set()
+let ceilingTiles
 function ceiling(){
  const p=pawns.get(observed)
  const at=p?.visible?p.position:controls.target
@@ -447,6 +448,15 @@ function ceiling(){
  overheadRooms.clear()
  const eye=cam.position.y+cam.near
  const transition=!draftWalls&&eye>=storeyLimit
+ // A short mezzanine elsewhere can put the lens above the global cut
+ // while it is still inside a taller building. Restore that shell only.
+ if(transition)for(const m of surfaces){
+  const {slab,soffit,footprint}=m.userData
+  if(!footprint||soffit<=eye||!m.parent?.userData.cutaway||overheadRooms.has(slab)||!covers(m,cam.position))continue
+  const connected=ceilingTiles?.get(slab)
+  if(connected)for(const id of connected)overheadRooms.add(id)
+  else overheadRooms.add(slab)
+ }
  const ray=new T.Raycaster()
  for(const [x,y,z] of [[0,2,0],[3,.4,0],[-3,.4,0],[0,.4,3],[0,.4,-3]]){
   const delta=at.clone().add(new V(x,y,z)).sub(cam.position)
@@ -680,6 +690,7 @@ function slab(o,holes,cuts=[]){
    levels[level].add(mesh)
    if(deck>=0)Object.assign(mesh.material.userData,{deck,deckTop:o.y,paint:o.surfaceColor})
    if(o.kind==='Foundation'&&o.depth>0&&deck>=0)Object.assign(mesh.material.userData,{detail:'plinth',layer:deck})
+   if(o.kind==='Floor')mesh.userData.footprint=o.points
    mesh.userData.soffit=o.y-depth;mesh.userData.foundation=o.kind==='Foundation';mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
  }
@@ -1913,6 +1924,7 @@ export function build(a,qa,retainCamera=false,reuse={}){
  upperY=bands[0]
  while(levels.length<bands.length+2){const group=new T.Group();levels.push(group);scene.add(group)}
  cachedSun.clear();for(const l of lamps.children)l.shadow.dispose();lamps.clear();emitters.length=0
+ ceilingTiles=draftWalls?null:ceilingGroups(a.objects)
  shadowCeilings(a)
  lightBounds(a)
  ground=a.terrain
@@ -2320,7 +2332,9 @@ function showOverhead(){
   if(!group.userData.cutaway)continue
   for(const m of group.children){
    if(!m.visible||!original.has(m))continue
-   if(under?!(m.userData.overhead||m.userData.soffit>cam.position.y+cam.near):!overheadRooms.has(m.userData.eave))continue
+   const {slab,soffit,overhead,eave}=m.userData
+   if(!(overhead&&(under||overheadRooms.has(eave))||
+        soffit>cam.position.y+cam.near&&(under||overheadRooms.has(slab))))continue
    skinRestore.push(m,m.material)
    m.material=original.get(m)
   }
