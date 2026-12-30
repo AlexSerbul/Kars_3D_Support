@@ -8,7 +8,7 @@ const soil=new T.Color(0x8d7973),ash=new T.Color(0x555c81)
 const beam=new T.Color(0xffe4bd),luna=new T.Color(0xb5cffc)
 export function atmosphere(style,sky,sun,n,distance){
  enabled.value=style==='grim'
- if(!enabled.value)return 1
+ if(!enabled.value)return false
  focus.value=distance
  dusk.value=n
  sky.color.copy(cloud).lerp(indigo,n)
@@ -16,7 +16,7 @@ export function atmosphere(style,sky,sun,n,distance){
  sun.color.copy(beam).lerp(luna,n)
  sky.intensity=1.24-.78*n
  sun.intensity=1.87-1.41*n
- return 1+6*(1-n)*(1-n)
+ return true
 }
 export function environmentShader(shader){
  shader.uniforms.grimActive=enabled
@@ -83,4 +83,22 @@ export function terrainMist(shader){
   }
  }
  #include <opaque_fragment>`)
+}
+
+// Keep gameplay light radii, native ambient documents, authored colour,
+// eligibility and the shadow slots unchanged. The render lamp is reset
+// from its source in lightFrame every frame before these adjustments.
+export function shapeFire(lamp,source,night,gain){
+ const scale=Math.min(2.5,Math.max(.15,source.height||1))
+ // A small flame on a table should illuminate the table, not both walls.
+ // Positive decay selects Three's inverse square response.
+ const well=source.mouth!=null
+ const reach=(well?11:6)+7*scale
+ lamp.distance=Math.min(source.distance,reach)
+ lamp.decay=2
+ const strength=well?57:10+8*scale
+ const exposure=source.sheltered?1:.55+.45*night
+ lamp.intensity=strength*scale*source.strength*gain*exposure
+ lamp.color.g*=.87
+ lamp.color.b*=.78
 }

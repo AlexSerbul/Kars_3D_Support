@@ -246,7 +246,7 @@ function prepareBuffer(){
 }
 resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
-import {atmosphere,environmentShader,horizon,terrainMist} from './grim.mjs'
+import {atmosphere,environmentShader,horizon,terrainMist,shapeFire} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -1387,7 +1387,7 @@ function visibleFlames(){
 
 function lightFrame(now){
  const night=skyLight(sky,sun,demoDarkness??globalThis.canvas?.darknessLevel??0)
- const ember=atmosphere(setting('shaderStyle','core'),sky,sun,night,controls.getDistance())
+ const grim=atmosphere(setting('shaderStyle','core'),sky,sun,night,controls.getDistance())
  horizon(ground,storeyLimit,scene)
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
@@ -1410,7 +1410,7 @@ function lightFrame(now){
   lamp.distance=source.distance;lamp.intensity=source.intensity*slot.gain;lamp.decay=2
   if(source.blaze){
    fireLamp(lamp,source,night,slot.gain)
-   lamp.intensity*=ember
+   if(grim)shapeFire(lamp,source,night,slot.gain)
    if(lamp.castShadow&&lamp.userData.range!==lamp.distance){lamp.userData.range=lamp.distance;cachedSun.mark(false);lamp.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true}
   }
  }
