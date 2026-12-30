@@ -15,7 +15,7 @@ import {selectionLayer} from './build-selection.mjs'
 import {propLayer} from './props.mjs'
 import {figureEdges,clearEdges} from './figure-edge.mjs'
 import {uploadFog} from './fog-atlas.mjs'
-import {projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
+import {projectLamps,releaseLampAtlas,barrier,projectAreas,blocker,geometryChanged,materialContact} from './area-light.mjs'
 import {transit} from './transit.mjs'
 import {cellarDecks,roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered} from './partitions.mjs'
@@ -2260,6 +2260,7 @@ export function render(){
  if(prepareDrag){prepareDrag=false;preparePreviews(renderer,scene,cam,pawns)}
  uploadFog(renderer)
  projectAreas(renderer,scene)
+ projectLamps(renderer,scene,lamps.children,setting('shaderStyle','core')==='grim')
  const restore=prepareBuffer()
  updateReveal()
  let targeted=false
@@ -2705,7 +2706,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){clearGlow();dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){clearGlow();releaseLampAtlas();dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
@@ -2915,6 +2916,7 @@ function applyReveal(mesh){
   if(mesh.isMesh&&!mesh.userData.ground)blocker(mesh)
  if(!mesh.isMesh)return
  const originalMat=original.get(mesh)??mesh.material
+ if(mesh.userData.propHost==null&&!mesh.userData.ground&&!mesh.userData.terrain&&!mesh.userData.meadow&&mesh.castShadow&&!originalMat?.transparent)barrier(mesh)
  for(const mat of [originalMat].flat()){
   if(!mat?.isMeshStandardMaterial||mat.userData.reveal)continue
   mat.userData.reveal=true

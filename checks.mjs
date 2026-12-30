@@ -1619,3 +1619,44 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS shared climate, independent pawn shader, texture reuse and owned ghost')
 }
+{
+ const T=await import('./three.module.js')
+ const {lampShader,projectLamps,geometryChanged,releaseLampAtlas}=await import('./area-light.mjs')
+ const shader={uniforms:{},fragmentShader:''}
+ lampShader(shader)
+ const {karsLampDepth:depth,karsLampRows:rows,karsLampIndex:slots}=shader.uniforms
+ const room=new T.Scene(),saved={},old=new T.MeshBasicMaterial()
+ room.overrideMaterial=old
+ let target=saved,draws=0
+ const renderer={capabilities:{maxTextureSize:4096},shadowMap:{enabled:true},getRenderTarget:()=>target,setRenderTarget:t=>{target=t},
+  render(s,cam){
+   assert.equal(s,room);assert.notEqual(s.overrideMaterial,old)
+   assert.equal(cam.layers.mask,1<<8);assert.equal(renderer.shadowMap.enabled,false)
+   assert.equal(target.texture,depth.value)
+   draws++
+  }}
+ const lights=Array.from({length:20},()=>new T.PointLight(0xffffff,0,16))
+ const project=()=>projectLamps(renderer,room,lights,true)
+ lights[18].castShadow=lights[19].castShadow=true
+ lights[18].intensity=lights[19].intensity=3
+ project()
+ assert.equal(draws,0);assert.equal(depth.value,null)
+ lights[0].intensity=1
+ projectLamps(renderer,room,lights,false)
+ assert.equal(draws,0)
+ project()
+ assert.equal(draws,6);assert.equal(slots.value[2],0);assert.equal(rows.value,1)
+ assert.equal(target,saved);assert.equal(renderer.shadowMap.enabled,true);assert.equal(room.overrideMaterial,old)
+ lights[0].intensity=2
+ project();assert.equal(draws,6)
+ lights[4].intensity=1
+ project();assert.equal(draws,18);assert.equal(slots.value[6],1)
+ lights[4].position.x=4
+ project();assert.equal(draws,24)
+ geometryChanged();project();assert.equal(draws,36)
+ lights[18].castShadow=lights[19].castShadow=false
+ project();assert.equal(draws,60);assert.equal(slots.value[19],3)
+ releaseLampAtlas()
+ assert.equal(rows.value,0);assert.equal(depth.value,null)
+ console.log('PASS Grim unshadowed lamps, six faces per source, packed Build slots, cached brightness and geometry invalidation')
+}

@@ -119,7 +119,11 @@ export function fireCurve(){
  for(int karsIndex=NUM_POINT_LIGHT_SHADOWS;karsIndex<NUM_POINT_LIGHTS;++karsIndex){
   pointLight=pointLights[karsIndex];
   if(pointLight.distance<0.)break; // End of the packed Build lights.
-  ${shade(plain,'karsIndex')}
+  ${shade(`
+   #ifdef GRIM_CLIMATE
+   if(grimActive && karsLampRows>0 && lampReach(karsLampIndex[karsIndex],-karsDelta*mat3(viewMatrix),.066)<.5)continue;
+   #endif
+   ${plain}`,'karsIndex')}
  }
  #endif
  `+direct.slice(lastLoop+'#pragma unroll_loop_end'.length)

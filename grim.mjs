@@ -1,3 +1,4 @@
+import {lampShader} from './area-light.mjs'
 import {undergroundAt,floorChanges} from './rooms.mjs'
 const firstFloor={value:false},count={value:0},cuts={value:new Float32Array(64)}
 // These bands describe physical cover even in GM cutaways and Build,
@@ -32,6 +33,7 @@ export function atmosphere(style,sky,sun,n,distance){
 // A figure and the floor under it share the same daylight boundary,
 // including when the GM cuts away the roof or views a tunnel from above.
 function climate(shader){
+ lampShader(shader)
  shader.uniforms.grimFirst=firstFloor
  shader.uniforms.grimCount=count
  shader.uniforms.grimCuts=cuts

@@ -1,3 +1,4 @@
+import {lampCapacity} from './light-pool.mjs'
 import * as T from './three.module.js'
 
 // Six radial depth views per origin, packed into one lazily allocated texture.
@@ -38,12 +39,8 @@ const uniforms={
  areaCenters:{value:Array.from({length:slots},()=>new T.Vector4())},
  areaAxes:{value:Array.from({length:slots},()=>new T.Vector4())}
 }
-const visibility=`
- uniform sampler2D areaDepth;
- uniform int areaCount;
- uniform vec4 areaCenters[${slots}];
- uniform vec4 areaAxes[${slots}];
- float transmission(int i,vec3 d,float bias){
+function lookup(name,texture,side,rows){return `
+ float ${name}(int i,vec3 d,float bias){
   vec3 a=abs(d);
   float face;
   vec2 uv;
@@ -59,13 +56,20 @@ const visibility=`
   }
   vec3 viewRay=vec3(uv,-1.)*max(max(a.x,a.y),a.z);
   uv=clamp(uv*.5+.5,vec2(.5/${side}.),vec2(1.-.5/${side}.));
-  uv=(uv+vec2(mod(face,3.),floor(face/3.)+float(i)*2.))/vec2(3.,${slots*2}.);
-  vec4 plane=texture2D(areaDepth,uv);
+  uv=(uv+vec2(mod(face,3.),floor(face/3.)+float(i)*2.))/vec2(3.,${rows});
+  vec4 plane=texture2D(${texture},uv);
   if(plane.r>.99)return 1.;
   vec2 axis=(plane.ba*255.-128.)/127.;
   vec3 n=normalize(vec3(axis,max(0.,1.-abs(axis.x)-abs(axis.y))));
   return step(abs(dot(n,viewRay)),1024.*(plane.r+plane.g/255.)+bias);
  }
+`}
+const visibility=`
+ uniform sampler2D areaDepth;
+ uniform int areaCount;
+ uniform vec4 areaCenters[${slots}];
+ uniform vec4 areaAxes[${slots}];
+ ${lookup('transmission','areaDepth',side,slots*2+'.')}
 `
 export function materialContact(shader){
  Object.assign(shader.uniforms,uniforms)
@@ -123,13 +127,17 @@ const keys=[]
 export function geometryChanged(){revision++}
 export function blocker(mesh){mesh.layers.enable(layer)}
 function capture(renderer,scene,index,origin,limit){
- const old=renderer.getRenderTarget(),bg=scene.background,mat=scene.overrideMaterial,shadow=renderer.shadowMap.enabled
  if(!target){
   target=new T.WebGLRenderTarget(side*3,side*2*slots,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,generateMipmaps:false})
   target.scissorTest=true
   uniforms.areaDepth.value=target.texture
  }
+ drawFaces(renderer,scene,index,origin,limit,side,target,layer)
+}
+function drawFaces(renderer,scene,index,origin,limit,side,target,channel){
+ const old=renderer.getRenderTarget(),bg=scene.background,mat=scene.overrideMaterial,shadow=renderer.shadowMap.enabled
  try{
+  camera.layers.set(channel)
   scene.overrideMaterial=depth;scene.background=white
   renderer.shadowMap.enabled=false
   camera.position.copy(origin);camera.far=limit+3;camera.updateProjectionMatrix()
@@ -171,5 +179,60 @@ export function projectAreas(renderer,scene){
    capture(renderer,scene,i,p,far)
    keys[i]=key
   }
+ }
+}
+// The two principal fires already have PCF maps. Smaller sources share a
+// separate architecture pass so a third fire or candle can't illuminate
+// the next room through a solid wall. Never use it for game visibility.
+const lampLayer=8,lampSide=128,lampKeys=[]
+const lampIndex={value:new Int32Array(lampCapacity+2)}
+const lampDepth={value:null},lampRows={value:0}
+let lampAtlas
+export function barrier(mesh){mesh.layers.enable(lampLayer)}
+export function lampShader(shader){
+ shader.uniforms.karsLampDepth=lampDepth
+ shader.uniforms.karsLampRows=lampRows
+ shader.uniforms.karsLampIndex=lampIndex
+ shader.fragmentShader=`
+ uniform sampler2D karsLampDepth;
+ uniform int karsLampRows;
+ uniform int karsLampIndex[${lampCapacity+2}];
+ ${lookup('lampReach','karsLampDepth',lampSide,'float(karsLampRows)*2.')}
+ `+shader.fragmentShader
+}
+export function releaseLampAtlas(){
+ lampAtlas?.dispose()
+ lampAtlas=null
+ lampDepth.value=null
+ lampRows.value=0
+ lampKeys.length=0
+}
+export function projectLamps(renderer,scene,lamps,active){
+ if(!active){if(lampAtlas)releaseLampAtlas();return}
+ // The light pool reserves slots even for empty scenes. Allocate depth
+ // storage only for emitters currently contributing to the frame.
+ let rows=0,i=0
+ for(const lamp of lamps){
+  if(lamp.castShadow)i++
+  else if(lamp.intensity&&lamp.distance>=0)rows++
+ }
+ if(rows>lampRows.value&&lampAtlas)releaseLampAtlas()
+ let slot=-1
+ for(const lamp of lamps){
+  if(lamp.castShadow)continue
+  const index=i++
+  if(!lamp.intensity||lamp.distance<0)continue
+  lampIndex.value[index]=++slot
+  if(!lampAtlas){
+   lampAtlas=new T.WebGLRenderTarget(lampSide*3,lampSide*2*rows,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,generateMipmaps:false})
+   lampAtlas.scissorTest=true
+   lampDepth.value=lampAtlas.texture
+   lampRows.value=rows
+  }
+  const p=lamp.position,r=lamp.distance||650
+  const key=[revision,p.x,p.y,p.z,r].join(':')
+  if(lampKeys[slot]===key)continue
+  drawFaces(renderer,scene,slot,p,r,lampSide,lampAtlas,lampLayer)
+  lampKeys[slot]=key
  }
 }
