@@ -1904,7 +1904,21 @@ import {playElevations} from './rooms.mjs'
     assert.equal(snow.uniforms.reliefData.value.image.data[i*4+3],255)
    }
   }
+  const {meadowMesh}=await import('./meadow.mjs')
+  const terrain={west:0,south:0,w:42,h:31,surface:'grass',meadowDensity:2,meadowSeed:0,layers:[]}
+  const map={terrain,objects:[],fixtures:[],rooms:[]},cache={}
+  const original=meadowMesh(map,true,undefined,cache)
+  const winter={...map,terrain:Object.freeze({...terrain,biome:'krezk'})}
+  assert.equal(meadowMesh(winter),null)
+  assert.equal(meadowMesh(winter,true,undefined,cache),null)
+  const restored=meadowMesh(map,true,undefined,cache)
   modules.clear()
+  const fallback=meadowMesh(winter)
+  for(const attribute of ['position','color','normal']){
+   const before=original.geometry.attributes[attribute].array
+   assert.deepEqual(restored.geometry.attributes[attribute].array,before)
+   assert.deepEqual(fallback.geometry.attributes[attribute].array,before)
+  }
   assert.equal((await program('krezk')).uniforms.growthEnabled.value,true)
  }finally{
   for(const [key,prior] of saved)if(prior===undefined)delete globalThis[key];else globalThis[key]=prior

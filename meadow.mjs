@@ -107,6 +107,9 @@ function patch(x,z,seed){
 
 export function meadowMesh(m,editing=false,field=m.terrain?paintField(m.terrain):null,cache,roads){
  const t=m.terrain
+ // The winter palette replaces grass with snow. Preserve seeded data
+ // for a palette switch back, or a world without the optional pack.
+ if(t?.biome==='krezk'&&globalThis.game?.modules?.has('kars-strahd-environments'))return null
  if(!Number.isInteger(t?.meadowSeed)||!(t.w>0&&t.h>0&&t.w<=600&&t.h<=600)||(!field&&(t.surface??'grass')!=='grass'))return null
  const {pos,rgb,n,patches}=cache&&editing?paintedBlades(m,field,cache,roads):blades(m,editing,field,false,roads)
  if(!n)return null
@@ -165,11 +168,9 @@ function blades(m,editing,field,complete,roads){
  const flat=flatHeight(t)
  const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m,flat,roads),faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
- const winter=t.biome==='krezk'
- const densityScale=!winter&&[1.5,2,3].includes(t.meadowDensity)?t.meadowDensity:1
+ const densityScale=[1.5,2,3].includes(t.meadowDensity)?t.meadowDensity:1
  const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)*Math.ceil(densityScale)
  const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
- const colors=[0x929337,0x799741,0x698338,0xa19841,0x60823a].map(c=>new T.Color(c))
  const fresh=new T.Color(0xa9bf59),tip=new T.Color(0xc8bf63),bud=new T.Color(0xf5da91),mint=new T.Color(0x92af52)
  const summer=[0xb59141,0x999444,0x829340,0x6b893f,0x5e8242,0x497845].map(c=>new T.Color(c))
  const patches=complete||editing?[]:null
@@ -191,17 +192,17 @@ function blades(m,editing,field,complete,roads){
   const x=t.west+(i+random())*step,z=t.south+(j+random())*step
   const thin=pass+1>densityScale
   const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
-  const lush=winter?Math.min(1,Math.max(0,(value-.26)*1.87)):growthAt(x,z)
+  const lush=growthAt(x,z)
   const clump=Math.max(0,Math.min(1,(value-.26)*2))
-  const roll=random(),density=winter?.33+.65*lush:Math.max(.05,Math.min(.99,.15+.84*lush+.78*(clump-.48)))
+  const roll=random(),density=Math.max(.05,Math.min(.99,.15+.84*lush+.78*(clump-.48)))
   if(roll>=density*(complete?1:(field?.grass(x,z)??1)))continue
   if(thin&&((state>>>8)&1))continue
   const y=base(x,z)
   if(y==null)continue
   const start=n
-  const tone=winter?colors[Math.floor(random()*colors.length)]:summer[Math.floor(4*lush+random()*1.95)]
-  const mass=winter?0:clump*(.3+.7*lush)
-  const coverage=winter?0:Math.min(1,step*.46)*(.42+.58*mass)
+  const tone=summer[Math.floor(4*lush+random()*1.95)]
+  const mass=clump*(.3+.7*lush)
+  const coverage=Math.min(1,step*.46)*(.42+.58*mass)
   const h=(.23+.75*lush*lush)*(.75+.52*random())*(1+.50*coverage)
   const angle=random()*6.283
   const sun=.86+random()*.28
@@ -216,9 +217,9 @@ function blades(m,editing,field,complete,roads){
    const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
    vertex(X-dz*width,Y,Z+dx*width,tone,k*(108-37*coverage))
    vertex(X+dz*width,Y,Z-dx*width,tone,k*(108-37*coverage))
-   vertex(bx,Y+rise,bz,random()<(winter?.28:.12+.12*clump)?(lush>.64?fresh:tip):tone,k*(343+51*coverage))
+   vertex(bx,Y+rise,bz,random()<(.12+.12*clump)?(lush>.64?fresh:tip):tone,k*(343+51*coverage))
   }
-  if(random()<(winter?.075:.007+.29*clump*clump*(1-Math.abs(2*lush-1)))){
+  if(random()<(.007+.29*clump*clump*(1-Math.abs(2*lush-1)))){
    // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
    for(let k=0;k<4;k++){
     const dx=Math.cos(angle+k*1.57),dz=Math.sin(angle+k*1.57)
