@@ -339,7 +339,12 @@ export const roadShader=`
     }
    }
    #ifdef GRIM_SURFACES
-   if(grimActive)roadDirt=roadDirt*vec3(1.27,1.46,1.56);
+   if(grimActive){
+    // Expose worn mineral flecks under the cool sky. Retain dark ruts,
+    // irregular shoulders and the actual lighting and shadow response.
+    float mineral=grimNight*(.17+.14*wear)*(1.-.35*rut);
+    roadDirt*=vec3(1.27,1.46,1.56)+mineral*vec3(1.12,1.48,1.87);
+   }
    #endif
    diffuseColor.rgb=mix(diffuseColor.rgb,roadDirt,weight);
    grainData=mix(grainData,roadGrain,weight);
