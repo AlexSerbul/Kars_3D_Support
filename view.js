@@ -656,9 +656,15 @@ function coping(o){
 function slab(o,holes,cuts=[]){
  if(o.kind==='Foundation'&&o.depth>0&&o.overhang!=null&&!holes.length&&!cuts.length)coping(o)
  const deck=deckIndex(o)
- function surface(points,inner=points===o.points?cuts:[]){
-   const s=new T.Shape(points.map(p=>new T.Vector2(p.x,p.y)))
-   for(const cut of inner)s.holes.push(new T.Path(cut.map(p=>new T.Vector2(p.x,p.y))))
+ // Floor fragments share a material and document identity. Keep the exact
+ // ordered triangles and stair holes, but submit them as one draw per floor.
+ // Foundation clearance relies on individual fragment bounds at the rim.
+ const shapes=[]
+ slabShapes(o,holes,cuts,deck,shape=>shapes.push(shape))
+ if(!shapes.length)return
+ if(o.kind==='Floor')emitSurface(shapes)
+ else for(const shape of shapes)emitSurface(shape)
+ function emitSurface(s){
    const depth=o.depth>0?o.depth:.5
    const geo=new T.ExtrudeGeometry(s,{depth,bevelEnabled:false})
    geo.rotateX(-Math.PI/2);geo.translate(0,o.y-depth,0)
@@ -669,6 +675,13 @@ function slab(o,holes,cuts=[]){
    if(o.kind==='Foundation'&&o.depth>0&&deck>=0)Object.assign(mesh.material.userData,{detail:'plinth',layer:deck})
    mesh.userData.soffit=o.y-depth;mesh.userData.foundation=o.kind==='Foundation';mesh.userData.editorId=o.id;mesh.userData.slab=o.id;mesh.userData.y=o.y;mesh.userData.noWalk=!!o.noWalk
    surfaces.push(mesh)
+ }
+}
+function slabShapes(o,holes,cuts,deck,append){
+ function surface(points,inner=points===o.points?cuts:[]){
+   const s=new T.Shape(points.map(p=>new T.Vector2(p.x,p.y)))
+   for(const cut of inner)s.holes.push(new T.Path(cut.map(p=>new T.Vector2(p.x,p.y))))
+   append(s)
  }
  const poly=o.points
  const orthogonal=[poly,...cuts].every(poly=>poly.every((p,i)=>{const q=poly[(i+1)%poly.length];return p.x===q.x||p.y===q.y}))
