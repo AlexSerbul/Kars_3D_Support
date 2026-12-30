@@ -51,12 +51,10 @@ export function framing(wall){
  let chain=[],length=0
  function flush(){
   const openings=[]
-  let lintel=0
   for(const s of chain)for(const op of wall.openings??[]){
    const t=op.distance-s.start
    if(t<0||t>=s.length)continue
    const margin=op.type==='breach'?.65:0
-   if(op.type!=='breach')lintel=Math.max(lintel,(op.window?3:0)+(op.height??(op.window?4:8)))
    openings.push([s.offset+t-op.width/2-margin,s.offset+t+op.width/2+margin])
   }
   openings.sort((a,b)=>a[0]-b[0])
@@ -84,14 +82,12 @@ export function framing(wall){
    }
    from=next
   }
-  // Skip the header band where it would squeeze against the top plate.
   const height=wall.rise??10
-  const beam=lintel&&height-lintel>=1.55?lintel+.06:0
   const boundaries=[.275,...centers,length-.275]
   let last=-2
   for(let i=1;i<boundaries.length;i++){
    const left=boundaries[i-1]+.275,right=boundaries[i]-.275,width=right-left
-   if(width<4||width>11||(beam||height-.42)-.5>2.1*width||height<6||i===last+1)continue
+   if(width<4||width>11||height-.42-.5>2.3*width||height<6||i===last+1)continue
    if(openings.some(([a,b])=>a<right+.2&&b>left-.2))continue
    const pieces=chain.filter(s=>s.offset+s.length>left+1e-6&&s.offset<right-1e-6)
    const plaster=side=>pieces.every(s=>(s.section?.[side]??'house')==='house')
@@ -101,7 +97,6 @@ export function framing(wall){
    for(const s of pieces)s.braces.push({left:left-s.offset,right:right-s.offset,front,back})
   }
   for(const s of chain){
-   s.beam=beam
    for(const c of centers){
     const a=Math.max(0,c-.275-s.offset),b=Math.min(s.length,c+.275-s.offset)
     if(b-a>1e-6)s.posts.push([a,b])

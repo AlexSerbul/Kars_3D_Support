@@ -849,7 +849,7 @@ function spansFor(o){
   }
   const cuts=(o.openings??[]).filter(op=>op.distance>=from&&op.distance<offset)
   span.openings=cuts.map(op=>op.id)
-  span.signature=JSON.stringify([frame.slice(begin,i).map(s=>[s.head,s.tail,s.posts,s.braces,s.beam,s.period,s.startAngle,s.endAngle]),o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
+  span.signature=JSON.stringify([frame.slice(begin,i).map(s=>[s.head,s.tail,s.posts,s.braces,s.period,s.startAngle,s.endAngle]),o.y,o.rise,o.tint,o.front,o.back,finishId(o.sections?.[index]?.front),finishId(o.sections?.[index]?.back),sectionPaint(o.sections?.[index]),samples,
    join(before,samples[0],samples[1]),!!join(samples.at(-2),samples.at(-1),after),
    cuts.map(op=>({...op,distance:op.distance-from}))])
   spans.push(span)
@@ -1073,7 +1073,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  // the upright posts. Shear keeps the ends plumb at a post. Clip in wall
  // coordinates so room boundaries cannot move the joint or reset grain.
  function brace(b,face,direction){
-  const width=b.right-b.left,height=(framePart.beam||H-top)-base
+  const width=b.right-b.left,height=panel
   const thick=.37*Math.hypot(1,height/width)
   const slope=direction*(height-thick)/width
   const center=(b.left+b.right)/2
@@ -1094,13 +1094,6 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   for(const b of framePart.braces)for(const direction of [1,-1]){
    if(b.front)brace(b,1,direction)
    if(b.back)brace(b,-1,direction)
-  }
- }
- function header(a,b){
-  if(!framePart.beam||b<=a)return
-  for(const face of [1,-1]){
-   if(face>0?front:back)continue
-   line(0x563427,(a+b)/2,.43,b-a,.035,framePart.beam,face*.514,'timber')
   }
  }
  let last=0
@@ -1127,7 +1120,6 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
   if(!right&&b>L&&next&&((q.x-p.x)*(next.y-q.y)-(q.y-p.y)*(next.x-q.x))*(front?1:-1)>0)b-=1
   if(b<=a)return
  }
- header(a,b)
  let mid=(a+b)/2,w=b-a
  // Build distinct vertical spans. Coplanar plaster and timber caps
  // shimmer in motion, even with identical depth and shadow settings.
@@ -1189,7 +1181,6 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const plaster=qa?0x897e70:0xd6bb90
  const half=op.width/2,height=head-sill
  // Connect plates across openings, leaving the threshold clear for doors.
- header(t-half,t+half)
  const cap=(!front||!back)&&H-head>=top+.01
  const ceiling=cap&&!masonry?H-top:H
  if(cap)timber(0x462b24,t,top,op.width,1.04,H-top)
