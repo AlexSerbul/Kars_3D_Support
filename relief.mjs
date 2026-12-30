@@ -118,6 +118,8 @@ function detailUV(kind){
  return `
   detailUV=(abs(normal.z)>.9?uv:vec2(dot(position.xy,vec2(normal.y,-normal.x)),position.z))/5.;
   reliefSurface=karsJoin;
+  // Keep metal pins, recessed mullions, stone and door joinery independent.
+  frameTint=karsJoin==1.&&abs(position.z)>.48?(position.z>0.?frameTints.x:frameTints.y):-2.;
  `
 }
 const tangentFrame=`
@@ -187,8 +189,9 @@ export function relief(mat,kind,index,changed){
    shader.vertexShader='uniform float deckTop;\n'+shader.vertexShader.replace('#include <begin_vertex>',
     '#include <begin_vertex>\n if(position.y>=deckTop-.0001)transformed.y+=.0175;')
   }
-  const vary=(paired?'flat varying vec2 finishColor;':'')+(kind==='door'?'varying vec2 doorEdge;varying vec2 detailUV;flat varying float reliefSurface;':mapped?'varying vec2 detailUV;flat varying float reliefSurface;':wall?'flat varying float reliefSide;flat varying vec2 ends;':'flat varying float reliefSurface;')
-  shader.vertexShader=vary+(paired?'attribute vec4 karsPaint;\n':'')+(wall?'attribute vec4 karsBond;\n':kind==='join'?'attribute float karsJoin;\n':terrain?'\nattribute float karsSoil;\n':'\n')+shader.vertexShader.replace('#include <begin_vertex>',`
+  if(kind==='join')shader.uniforms.frameTints={value:mat.userData.frameTints??[-2,-2]}
+  const vary=(kind==='join'?'flat varying highp float frameTint;':'')+(paired?'flat varying vec2 finishColor;':'')+(kind==='door'?'varying vec2 doorEdge;varying vec2 detailUV;flat varying float reliefSurface;':mapped?'varying vec2 detailUV;flat varying float reliefSurface;':wall?'flat varying float reliefSide;flat varying vec2 ends;':'flat varying float reliefSurface;')
+  shader.vertexShader=vary+(paired?'attribute vec4 karsPaint;\n':'')+(wall?'attribute vec4 karsBond;\n':kind==='join'?'uniform highp vec2 frameTints; attribute float karsJoin;\n':terrain?'\nattribute float karsSoil;\n':'\n')+shader.vertexShader.replace('#include <begin_vertex>',`
    #include <begin_vertex>
    ${paired?'finishColor=normal.z>0.?karsPaint.xz:karsPaint.yw;':''}
    ${mapped?detailUV(kind):wall?'ends=normal.z>0.?karsBond.xy:karsBond.zw;reliefSide=abs(normal.z)>.99&&max(karsFinish.x,karsFinish.y)<3.5?sign(normal.z):0.;':terrain?'reliefSurface=karsSoil;':'reliefSurface=step(.99,normal.y);'}
@@ -249,7 +252,7 @@ export function relief(mat,kind,index,changed){
     if(layer!=2){
      paint=mix(paint,texture(reliefBase,vec3(secondary,float(layer))).rgb,.36);
     }`:''}
-    float code=${wall?'layer==3?finishColor.y:finishColor.x':kind==='timber'?'finishColor.y':'selectedColor'};
+    float code=${wall?'layer==3?finishColor.y:finishColor.x':kind==='timber'?'finishColor.y':kind==='join'?'frameTint>=-1.?frameTint:selectedColor':'selectedColor'};
     if(code>=0.){
      vec3 bytes=floor(mod(vec3(code)/vec3(65536.,256.,1.),256.))/255.;
      vec3 dye=mix(bytes/12.92,pow((bytes+.055)/1.055,vec3(2.4)),step(.04045,bytes));
@@ -261,7 +264,7 @@ export function relief(mat,kind,index,changed){
     ${kind==='plinth'?'if(abs(face.y)<.7)paint*=.72;':''}
     ${kind==='beam'?'paint*=vec3(.53,.44,.37);':kind==='stepWood'?'paint*=vec3(1.34,1.28,1.18);':kind==='stepStone'?'paint*=vec3(1.21,1.17,1.11);':''}
     ${kind==='stack'?'paint*=vColor.rgb;':''}
-    ${kind==='join'?'paint*=joinTint;':''}
+    ${kind==='join'?'if(frameTint< -1.)paint*=joinTint;':''}
     ${kind==='fascia'?`
     float along=detailUV.x*5.,depth=detailUV.y*5.;
     if(depth<.5){

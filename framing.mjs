@@ -174,7 +174,7 @@ export function framing(wall){
     const front=(s.section?.front??'house')==='house',back=(s.section?.back??'house')==='house'
     const trim=jambWidth(op.width/2,'house',trimMargin(wall.openings,op,at,s.length))
     const overhang=Math.max(.095,trim)
-    if(front||back)s.braces.push({kind:'sill',inset:overhang+.095,drop:trim?sillDrop:.09,pattern:Math.abs(at+s.offset-length/2)<.55?'cross':upper?'v':'apron',left:at-op.width/2-overhang,right:at+op.width/2+overhang,front,back})
+    if(front||back)s.braces.push({kind:'sill',frameColor:op.colors?.frame,inset:overhang+.095,drop:trim?sillDrop:.09,pattern:Math.abs(at+s.offset-length/2)<.55?'cross':upper?'v':'apron',left:at-op.width/2-overhang,right:at+op.width/2+overhang,front,back})
    }
    for(const c of centers){
     const a=Math.max(0,c-.275-s.offset),b=Math.min(s.length,c+.275-s.offset)

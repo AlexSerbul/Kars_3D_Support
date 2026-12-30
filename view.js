@@ -1073,7 +1073,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  // the upright posts. Shear keeps the ends plumb at a post. Clip in wall
  // coordinates so room boundaries cannot move the joint or reset grain.
  function brace(b,face){
-  const width=b.right-b.left
+  const width=b.right-b.left,frameTint=rgb(b.frameColor)
   // Each strip is clipped to its room, but keeps its local grain origin.
   function strip(x0,x1,y0,y1,thick,depth=.035,grain=0){
    const slope=(y1-y0)/(x1-x0)
@@ -1081,7 +1081,7 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
     const lo=Math.max(0,x0,span.from),hi=Math.min(L,x1,span.to)
     if(hi-lo<1e-5)continue
     const mid=(lo+hi)/2,side=face*(.5+depth/2-.006)
-    const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?(thick<.4&&x1-x0>.6?0:1):-2,bond.paint[2],bond.paint[3]]
+    const paint=[grain+(mid-x0)*Math.hypot(1,slope),slope===0?(thick<.4&&x1-x0>.6?0:1):-2,frameTint??bond.paint[2],frameTint??bond.paint[3]]
     sides=span.sides
     emit('box',0x563427,p.x+mid*Math.cos(r)+side*Math.sin(r),
      o.y+y0+(mid-x0)*slope,-p.y-mid*Math.sin(r)+side*Math.cos(r),
@@ -1305,8 +1305,11 @@ function wall(o,qa,map,plan,dirty,contacts=wallEnds){
  const margin=trimMargin(o.openings,op,t,L)
  const trimGeometry=!op.bars&&openingTrim(op,section,sill,head,H,margin)
  if(trimGeometry){
-  const material=edge?sectionMaterial('joinery-'+rgb(op.colors?.frame),{vertexColors:true}):new T.MeshStandardMaterial({vertexColors:true})
-  material.userData.detail='join';material.userData.paint=rgb(op.colors?.frame)
+  // Plaster window frames follow their own face's beams unless explicitly painted.
+  const paint=rgb(op.colors?.frame)
+  const frameTints=['front','back'].map((side,i)=>op.window&&finishId(section?.[side])===0?(paint??bond.paint[i+2]):-2)
+  const material=edge?sectionMaterial('joinery-'+[paint,...frameTints].join('/'),{vertexColors:true}):new T.MeshStandardMaterial({vertexColors:true})
+  Object.assign(material.userData,{detail:'join',paint,frameTints})
   const frame=new T.Mesh(trimGeometry,material)
   frame.position.set(p.x+t*Math.cos(r),o.y,-p.y-t*Math.sin(r))
   frame.rotation.y=r;frame.userData.arch=true;frame.userData.openingTrim=op.id
