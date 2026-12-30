@@ -1,5 +1,5 @@
 import {legacyName} from './legacy.mjs'
-import {catalog} from './core-index.mjs'
+import {catalog,isProp} from './environment.mjs'
 const namespace='kars-3d-support'
 export const key=(id,index)=>JSON.stringify([id,'fire-'+index])
 export function linked(l){
@@ -69,7 +69,12 @@ export function plan(scene,map,toBoard){
    if(Object.keys(patch).length)edit.push({_id:doc.id,...patch})
   }
  }
- for(const d of scene.lights){const k=linked(d);if(k&&(!wanted.has(k)||existing.get(k)!==d))remove.push(d.id)}
+ // An absent library cannot tell us which anchors were removed.
+ const unresolved=new Set(map.fixtures.filter(f=>isProp(f.asset)&&!catalog.get(f.asset)).map(f=>f.id))
+ for(const d of scene.lights){
+  const k=linked(d)
+  if(k&&!unresolved.has(d.flags[namespace].propLight.fixture)&&(!wanted.has(k)||existing.get(k)!==d))remove.push(d.id)
+ }
  return {add,edit,remove}
 }
 const tasks=new WeakMap()

@@ -1410,3 +1410,27 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS seeded grass cache on flat terrain, changed exclusion and repeated paint')
 }
+
+{
+ const {environmentIndex,catalog,workerProps,modelURL}=await import('./environment.mjs')
+ const {geometry}=await import('./navigation.mjs')
+ const {plan}=await import('./prop-light.mjs')
+ const first='kars-strahd-environments:object-'
+ const item={label:'QA test stone',id:first+'stone',file:'objects/test.glb',physicalSizeFeetXYZ:[4,5,3],category:'test',mount:'ground',channels:[],collision:'footprint'}
+ const objects=[item,{...item,file:'../escape.glb',id:first+'escape',label:'bad'},{...item,id:first+'other',label:'hidden',placeable:false},
+  {...item,id:first+'core',label:'Spindle chair'},{...item,id:'kars-scene-editor:object-fake',label:'other'},{...item,label:'duplicate'}]
+ const rows=environmentIndex({version:1,objects})
+ assert.equal(rows.size,1)
+ assert.equal(rows.get(item.id).url,'modules/kars-strahd-environments/objects/test.glb')
+ assert.equal(modelURL(item),undefined)
+ const center={x:0,y:0,z:0},f={id:'test',asset:item.id,mount:{center,heading:1,scale:1}}
+ const map={terrain:{west:-10,south:-10,w:20,h:20},objects:[],doors:[],fixtures:[f]}
+ assert.ok(geometry(map).walk(center,center,1,5))
+ const light={id:'keep',flags:{'kars-3d-support':{propLight:{version:1,fixture:'test',anchor:'fire-0'}}}}
+ assert.deepEqual(plan({lights:[light]},map,()=>{}).remove,[])
+ workerProps([...rows.values()])
+ assert.equal(geometry(map).walk(center,center,1,5),false)
+ assert.equal(catalog.get(item.label),undefined)
+ workerProps([])
+ console.log('PASS optional prop validation, missing library lights, Core isolation and worker footprint')
+}

@@ -551,7 +551,7 @@ function flush(){
  if(type==='glass'){mat.userData.glazing=true;mat.transparent=true;mat.opacity=.29;mat.depthWrite=false}
  if(type==='ember'){mat.emissive.setHex(0xff9d30);mat.emissiveIntensity=2}
  const flat=type.startsWith('soil')
- if(flat)Object.assign(mat.userData,{flat:Number(type.slice(4)),paint:ground.surfaceColor})
+ if(flat)Object.assign(mat.userData,{flat:Number(type.slice(4)),paint:ground.surfaceColor,biome:ground.biome})
  if(type==='timber')mat.userData.detail='timber'
  if(type==='stepStone'||type==='stepWood'||type==='beam')Object.assign(mat.userData,{detail:type,layer:type==='stepStone'?2:1})
  if(type==='entry')Object.assign(mat.userData,{detail:'plinth',layer:1})
@@ -1748,7 +1748,7 @@ export function build(a,qa,retainCamera=false,reuse={}){
  mesh.castShadow=mesh.receiveShadow=true
  if(soil){
   tri.setAttribute('karsSoil',new T.BufferAttribute(soil.subarray(0,index/3),1))
-  Object.assign(mesh.material.userData,{land,paint:t.surfaceColor})
+  Object.assign(mesh.material.userData,{land,paint:t.surfaceColor,biome:t.biome})
   if(cache)paintCaches.set(mesh,cache)
   mesh.material.paintMap=paintMap(t,field,mesh.material)
   mesh.material.roadMap=roadMap(t,mesh.material)

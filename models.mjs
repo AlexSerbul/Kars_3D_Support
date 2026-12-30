@@ -1,3 +1,4 @@
+import {modelURL} from './environment.mjs'
 import {shapeOptions} from './base-choice.mjs'
 import * as T from './three.module.js'
 import {resolveAsset,id,defaultMini,miniaturePath} from './scene.mjs'
@@ -220,5 +221,6 @@ export async function configure(t){
 }
 
 export function propModel(entry){
- return get('modules/kars-scene-editor/Core/'+entry.file)
+ const url=modelURL(entry)
+ return url?get(url):Promise.resolve(null)
 }

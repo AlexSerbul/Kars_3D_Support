@@ -20,8 +20,8 @@ export function deckIndex(o){
 export function landIndex(t){
  return t.surface==null?0:catalog.land.indexOf(t.surface)
 }
-async function pixels(name){
- const path='modules/kars-scene-editor/Core/surfaces/'+name+'.png'
+async function pixels(name,winter=false){
+ const path=(winter?'modules/kars-strahd-environments/surfaces/krezk/':'modules/kars-scene-editor/Core/surfaces/')+name+'.png'
  const blob=await bounded((signal,touch)=>download(path,signal,touch,4194304))
  const image=await createImageBitmap(blob,{colorSpaceConversion:'none',imageOrientation:'flipY'})
  try{
@@ -40,14 +40,15 @@ function array(data,color){
  return tex
 }
 let dressed
-function pair(name){
+function pair(name,winter=false){
+ if(winter)return Promise.all([pixels(name,true),pixels(name+'-n',true)]).catch(()=>pair(name))
  if(name==='dressed'&&dressed)return dressed
  const request=Promise.all([pixels(name),pixels(name+'-n')])
  if(name==='dressed'){dressed=request;request.catch(()=>{dressed=null})}
  return request
 }
-async function load(set,names){
- const result=await Promise.allSettled(names.map(name=>pair(name)))
+async function load(set,names,winter){
+ const result=await Promise.allSettled(names.map(name=>pair(name,winter)))
  result.forEach((r,i)=>{if(r.status==='rejected')console.warn('Kars surface unavailable',names[i],r.reason)})
  if(result.some(r=>r.status==='rejected'))set.retryAt=performance.now()+5000
  if(!result.some(r=>r.status==='fulfilled'))return
@@ -142,12 +143,13 @@ export function relief(mat,kind,index,changed){
  const family=kind==='plinth'?'deck':kind==='flat'?'land':kind==='gable'||kind==='stack'?'wall':['door','timber','fascia','stepStone','stepWood','beam'].includes(kind)?'join':kind
  const mapped=['stack','door','join','roof','gable','timber','fascia','stepStone','stepWood','beam'].includes(kind)
  const legacy=family==='land'&&!mat.paintMap&&index<3
- const key=legacy?'classicLand':family
+ const winter=family==='land'&&mat.userData.biome==='krezk'&&globalThis.game?.modules?.has('kars-strahd-environments')
+ const key=(winter?'krezk:':'')+(legacy?'classicLand':family)
  let set=sets.get(key)
  if(!set||set.retryAt<performance.now()){
   set={base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
   sets.set(key,set)
-  load(set,legacy?soils.slice(0,3):catalog[family]).catch(()=>set.ready.value.fill(0)).finally(()=>{
+  load(set,legacy?soils.slice(0,3):catalog[family],winter).catch(()=>set.ready.value.fill(0)).finally(()=>{
    set.pending=false
    if(set.users)changed()
   })

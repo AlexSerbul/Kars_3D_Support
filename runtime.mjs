@@ -1,3 +1,4 @@
+import {environmentProps,prepareProps} from './environment.mjs'
 import {modelFor} from './forms.mjs'
 import {installModelActions} from './forms-ui.mjs'
 import {sceneProgress} from './loading.mjs'
@@ -541,7 +542,7 @@ async function start(fromBuilder=false){if(editing)return
  const serial=epoch
  if(!visible&&!curtain)protect(canvas.scene,fromBuilder===true)
  try{
-  await (loading??=mount())
+  await Promise.all([loading??=mount(),prepareProps(canvas.scene.getFlag(recipe.id,'scene'))])
   if(serial!==epoch||editing||!sceneOK()||!game.settings.get(recipe.id,'enabled'))return
   const key=canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision
   const wasLoaded=loaded?.split(":")[0]===canvas.scene.id
@@ -625,7 +626,7 @@ Hooks.on('getSceneControlButtons',controls=>{
  }
 })
 Hooks.once('init',()=>{
- game.modules.get(recipe.id).api={version:1,registerRules}
+ game.modules.get(recipe.id).api={version:1,registerRules,environmentProps}
  const id=recipe.id
  installBaseShape(id,refresh)
  for(const [key,name,value,range] of [
@@ -797,7 +798,7 @@ function draftKey({buildHierarchy,objects,rooms,terrain,underground,undergroundF
  return JSON.stringify([buildHierarchy?.floors?.map(f=>[f.id,f.y]),objects.map(o=>o.kind==='Wall'?[o.id,o.points,o.closed,o.y,o.rise]:o),rooms,terrain,underground,undergroundFloors,origin])
 }
 const authoring={
- terrainPaint:1,terrainHit:e=>editing?v.terrainHit(e):null,
+ terrainBiome:1,terrainPaint:1,terrainHit:e=>editing?v.terrainHit(e):null,
  meadow:1,surfaceMaterials:1,materialColors:1,roofSurfaces:5,chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
  highlightFace:hit=>{if(editing)v.highlightFace(hit)},
@@ -806,7 +807,7 @@ const authoring={
  async open(scene,data){
   if(!game.user.isGM||!canvas.ready||canvas.scene.id!==scene.id||!canvas.grid.isGridless)throw Error('View a gridless scene as GM first.')
   const serial=epoch
-  await (loading??=mount())
+  await Promise.all([loading??=mount(),environmentProps()])
   if(canvas.scene!==scene||epoch!==serial||!canvas.ready)return false
   const retain=visible&&loaded?.startsWith(scene.id+':')
   if(retain)v.holdPrograms()

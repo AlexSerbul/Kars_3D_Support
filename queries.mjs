@@ -1,3 +1,4 @@
+import {propGeometry} from './environment.mjs'
 import {roomAt} from './rooms.mjs'
 import {sight} from './spatial.mjs'
 import {discover,apertures} from './exploration.mjs'
@@ -164,7 +165,7 @@ export function scheduler(invalidate,makeWorker=()=>new Worker(new URL('./spatia
    if(!failed)try{
     worker??=makeWorker();worker.onmessage=e=>finish(e.data)
     worker.onerror=fallback;worker.onmessageerror=fallback
-    worker.postMessage(patch?{doors:map.doors}:{map});stats.worker=true
+    worker.postMessage(patch?{doors:map.doors}:{map,props:propGeometry(map)});stats.worker=true
    }catch{fallback()}
   }
   if(done?.key===key){

@@ -1,4 +1,4 @@
-import {catalog} from './core-index.mjs'
+import {catalog} from './environment.mjs'
 import {legacyName} from './legacy.mjs'
 import {crossesLocked,undergroundAt} from './rooms.mjs'
 import {rules} from './rules.mjs'
@@ -170,7 +170,7 @@ export function geometry(map){
   // Seats retain their mounting footprint but do not obstruct movement.
   const asset=legacyName(f)??f.asset
   const spec=catalog.get(f.asset),tags=spec?.tags??[]
-  if(!f.mount||!Object.hasOwn(sizes,asset)&&(!spec||spec.mount!=='ground'||tags.some(k=>['floor','floor-decor','grass','foliage'].includes(k))))continue
+  if(!f.mount||!Object.hasOwn(sizes,asset)&&(!spec||spec.collision==='none'||spec.mount!=='ground'||tags.some(k=>['floor','floor-decor','grass','foliage'].includes(k))))continue
   const seat=asset==='Chair'||tags.includes('seat')||tags.includes('bench')
   let {w,d,h}=footprint(f)
   const {center:p,heading:r=0,scale:s=1}=f.mount

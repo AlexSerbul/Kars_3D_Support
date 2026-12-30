@@ -2,7 +2,7 @@ import {paintField} from './paint.mjs'
 import {continued} from './roads.mjs'
 import * as T from './three.module.js'
 import {terrainHeight,cliff,slope} from './terrain.mjs'
-import {catalog} from './core-index.mjs'
+import {catalog} from './environment.mjs'
 
 function contains(poly,p){
  let inside=false
