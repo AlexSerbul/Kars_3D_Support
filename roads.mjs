@@ -127,10 +127,27 @@ export function continued(t,l){
  if(!start&&!end)return l
  return {...l,points:[...(start?[start]:[]),...pts,...(end?[end]:[])]}
 }
-const tracks=Uint8Array.from({length:256},(_,i)=>{
- const d=Math.abs(i/255-.56)
- return Math.round(255*(.68*smooth(1-d/.19)+.32*smooth(1-d/.075)))
-})
+// World-space soil firmness. Broad patches interrupt both ruts while
+// smaller ones wear one side away. Evaluate once when building the mask.
+function sample(x,z){
+ let h=Math.imul(x,1597334677)^Math.imul(z,3812015801)
+ h=Math.imul(h^(h>>>16),0x7feb352d)
+ return ((h^(h>>>15))>>>0)/4294967296
+}
+function patch(x,z){
+ const i=Math.floor(x),j=Math.floor(z),a=smooth(x-i),b=smooth(z-j)
+ return (1-b)*((1-a)*sample(i,j)+a*sample(i+1,j))+b*((1-a)*sample(i,j+1)+a*sample(i+1,j+1))
+}
+function wheel(value,x,z){
+ if(value<65||value>221)return 0
+ const bed=patch(.063*x+.047*z+27,.063*z-.047*x-13)
+ const grit=patch(x*.36-21,z*.36+37)
+ const pressure=smooth((.62*bed+.38*grit-.31)*2.8)
+ if(!pressure)return 0
+ const drift=patch(x*.14+53,z*.14-41)-.5
+ const d=Math.abs(value/255-.56+.129*drift)
+ return Math.round(255*pressure*(.68*smooth(1-d/(.13+.11*grit))+.32*smooth(1-d/.075)))
+}
 export function roadField(t){
  if(!Array.isArray(t.layers)||![t.w,t.h,t.west,t.south].every(Number.isFinite)||t.w<1||t.h<1)return null
  const eligible=t.layers.filter(l=>l?.tool==='Road'&&types.includes(l.surface)&&Array.isArray(l.points)&&l.points.length>1&&Number.isFinite(l.radius)&&l.radius>0&&l.radius<=100)
@@ -191,7 +208,10 @@ export function roadField(t){
  }
  // Convert nearest centerline distance to wheel wear before combining
  // junctions and before mip filtering. Reuse the existing RG texture.
- for(let i=1;i<data.length;i+=2)data[i]=tracks[data[i]]
+ for(let row=0;row<height;row++)for(let col=0;col<width;col++){
+  const i=2*(row*width+col)+1
+  if(data[i])data[i]=wheel(data[i],t.west+(col+.5)/sx,t.south+(row+.5)/sy)
+ }
  if(roads.length>1)soften(data,width,height,sx,sy,t,roads)
  // Perturb the final union, never individual strokes. A shift of .15
  // in the feather changes a typical radius by at most seven percent.
@@ -223,16 +243,23 @@ export function hoofField(t){
   let seed=193
   for(let j=0;j<key.length;j++)seed=Math.imul(seed^key.charCodeAt(j),16777619)
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
-  let next=1.3+random()*2,side=1,along=0,budget=8*(width+height)+512
+  let run=0,offset=0,next=1.3+random()*3,side=1,along=0,budget=8*(width+height)+512
   for(let j=1;j<pts.length;j++){
    const a=pts[j-1],b=pts[j],dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz)
    if(!len||!Number.isFinite(len))continue
    const ux=dx/len,uz=dz/len
-   for(;next<along+len&&budget-- > 0;next+=1.85+.64*random()){
+   for(;next<along+len&&budget-- > 0;next+=1.46+1.15*random()){
+    // Short traces in soft ground, separated by stretches of hard dirt.
+    if(run===0){
+     run=2+Math.floor(random()*4)
+     offset=(random()-.5)*Math.min(1.6,r*.44)
+     if(next>5){next+=3+random()*9;continue}
+    }
+    run--
     side=-side
-    const drift=(side*.35+.27*Math.sin(next*.33)+.2*(random()-.5))*Math.min(1,r*.43)
-    const angle=Math.atan2(uz,ux)+.31*(random()-.5)
-    if(random()<.22||r<.8)continue
+    const drift=(offset+side*.33+.21*Math.sin(next*.33)+.32*(random()-.5))*Math.min(1,r*.43)
+    const angle=Math.atan2(uz,ux)+.52*(random()-.5)
+    if(random()<.15||r<.8)continue
     const x=(a.x+ux*(next-along)-uz*drift-t.west)/cell,z=(a.y+uz*(next-along)+ux*drift-t.south)/cell
     const span=.48/cell
     const x0=Math.max(0,Math.floor(x-span)),x1=Math.min(width-1,Math.floor(x+span))
@@ -302,7 +329,7 @@ export const roadShader=`
      vec2 delta=(fract(cellP)+.5-mark.rg/127.)*hoofCell;
      vec2 shoe=vec2(dot(delta,axis),dot(delta,vec2(-axis.y,axis.x)));
      float d=length(vec2(max(0.,shoe.x-.024),shoe.y))+grit*.038;
-     float pressure=.42+.51*fract(dot(mark.ba,vec2(.037,.153)));
+     float pressure=.23+.73*fract(dot(mark.ba,vec2(.037,.153)));
      float aa=.022+footprint*.53;
      float fade=pressure*(1.-smoothstep(.033,.135,footprint))*smoothstep(-.196-aa,-.12+aa,shoe.x);
      float rim=1.-smoothstep(.018,.055+aa,abs(d-.18));

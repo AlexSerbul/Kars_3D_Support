@@ -978,12 +978,22 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual(roadField({...t,layers:t.layers.slice().reverse()}),f)
  assert.equal(roadField({...t,layers:[line(undefined,0,14,0,25),null]}),null)
  // Crossings carry surface detail but soften the wheel impressions.
- assert.ok(pixel(1,24,1)>210)
+ const single=roadField({...t,layers:[t.layers[0]]})
+ assert.ok(single.data[2*(50*f.width+115)+1]>120) // same spot without crossing
+ assert.ok(pixel(3,24,1)>150)
  assert.ok(pixel(11,24,1)<55)
  const reversed=t.layers.map(l=>({...l,points:l.points.slice().reverse()}))
  assert.deepEqual(roadField({...t,layers:[...reversed,...t.layers]}),f)
  const extension=roadField({...t,layers:[line('dirt',-12,23,0,23),line('dirt',0,23,28,23)]})
- assert.equal(extension.data[2*(50*f.width+60)+1],pixel(1,24,1))
+ assert.equal(extension.data[2*(50*f.width+60)+1],pixel(0,24,1))
+ const lane=roadField({west:-80,south:-10,w:160,h:20,layers:[line('dirt',-80,0,80,0,5)]})
+ const [left,right]=[30,54].map(start=>Array.from({length:lane.width},(_,i)=>
+  Math.max(...Array.from({length:16},(_,j)=>lane.data[2*((start+j)*lane.width+i)+1]))))
+ for(const side of [left,right]){
+  assert.ok(side.filter(v=>v<40).length>lane.width*.2)
+  assert.ok(side.filter(v=>v>155).length>lane.width*.2)
+ }
+ assert.ok(left.filter((v,i)=>Math.abs(v-right[i])>100).length>lane.width*.15)
  assert.equal(roadField({...t,w:600}).width,1536)
  const mat=new T.MeshStandardMaterial(),u=roadMap(t,mat)
  const hoof=hoofField(t)
