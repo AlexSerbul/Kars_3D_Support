@@ -51,7 +51,8 @@ async function load(set,names,winter){
  const result=await Promise.allSettled(names.map(name=>{
   if(name!=='frost')return pair(name,winter)
   return Promise.all([pixels('frost',true),pixels('frost-n',true)]).then(data=>{
-   set.tintBase.value=.230
+   set.snow.value=true
+   set.tintBase.value=.06109
    return data
   }).catch(()=>pair('slate'))
  }))
@@ -155,7 +156,7 @@ export function relief(mat,kind,index,changed){
  const key=frost?'krezk:frost':(winter?'krezk:':'')+(legacy?'classicLand':family)
  let set=sets.get(key)
  if(!set||set.retryAt<performance.now()){
-  set={tintBase:{value:frost?.11:.16},base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
+  set={snow:{value:false},tintBase:{value:frost?.11:.16},base:{value:null},detail:{value:null},ready:{value:new Float32Array(5)},pending:true,users:0}
   sets.set(key,set)
   load(set,frost?['frost']:legacy?soils.slice(0,3):catalog[family],winter).catch(()=>set.ready.value.fill(0)).finally(()=>{
    set.pending=false
@@ -170,7 +171,7 @@ export function relief(mat,kind,index,changed){
  if(kind==='timber'||kind==='fascia')index=1
  const luminance={wall:[.49,.235,.14,.32],roof:[.16,.11,.155,.28,.185],deck:[.195,.24,.2],land:[.180,.162,.20,.120,.106],join:[.14,.09,.32]}
  return shader=>{
-  Object.assign(shader.uniforms,{selectedColor:{value:rgb(mat.userData.paint)??-1},roofTintBase:set.tintBase,reliefBase:set.base,reliefData:set.detail,reliefReady:set.ready,reliefLayer:{value:index}})
+  Object.assign(shader.uniforms,{selectedColor:{value:rgb(mat.userData.paint)??-1},roofSnow:set.snow,roofTintBase:set.tintBase,reliefBase:set.base,reliefData:set.detail,reliefReady:set.ready,reliefLayer:{value:index}})
   if(kind==='deck'){
    // Replace the old .035 ft board boxes at their visible top plane.
    // Leave the navigation slab and its ray intersections unchanged.
@@ -248,6 +249,7 @@ export function relief(mat,kind,index,changed){
      float value=dot(paint,vec3(.2126,.7152,.0722))/${kind==='roof'?'(layer==0?roofTintBase:bases[layer])':'bases[layer]'};
      paint=dye*min(1.,value)+(1.-dye)*clamp((value-1.)*.25,0.,.5);
     }
+    ${kind==='roof'?frostCoat:''}
     ${kind==='plinth'?'if(abs(face.y)<.7)paint*=.72;':''}
     ${kind==='beam'?'paint*=vec3(.53,.44,.37);':kind==='stepWood'?'paint*=vec3(1.34,1.28,1.18);':kind==='stepStone'?'paint*=vec3(1.21,1.17,1.11);':''}
     ${kind==='stack'?'paint*=vColor.rgb;':''}
@@ -283,6 +285,7 @@ export function relief(mat,kind,index,changed){
    ${mat.roadMap?'uniform highp sampler2D roadMask; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
+   ${kind==='roof'?frostFunctions:''}
    uniform float roofTintBase;
    uniform int reliefLayer;
    uniform highp float selectedColor;
@@ -337,5 +340,42 @@ const brushShader=`
    grainData=mix(grainData,detailSum/total,min(total,1.));
    coat=true;
   }
+ }
+`
+
+// Stable world-space accumulation independent of shingle UVs and the
+// triangulation of adjacent roof patches. The slate remains at 8 ft.
+const frostFunctions=`
+ uniform bool roofSnow;
+ float frostHash(vec2 p){
+  vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+ }
+ float frostNoise(vec2 p){
+  vec2 cell=floor(p),f=fract(p);
+  f=f*f*(3.-2.*f);
+  return mix(mix(frostHash(cell),frostHash(cell+vec2(1,0)),f.x),
+             mix(frostHash(cell+vec2(0,1)),frostHash(cell+vec2(1)),f.x),f.y);
+ }
+`
+const frostCoat=`
+ if(roofSnow){
+  vec3 worldP=cameraPosition-vViewPosition*mat3(viewMatrix);
+  mat2 turn=mat2(.8,.6,-.6,.8);
+  vec2 drift=(turn*worldP.xz)*vec2(.063,.095)+vec2(3.72,5.13);
+  float banks=frostNoise(drift);
+  float curl=frostNoise(turn*drift*2.36+vec2(7.1,banks));
+  float crust=frostNoise(drift*6.4+curl);
+  float fleck=frostNoise(turn*drift*19.7);
+  float reliefEdge=grainData.g-.502;
+  float mass=.54*banks+.26*curl+.14*crust+.06*fleck+.085*reliefEdge;
+  float aa=clamp(.7*fwidth(mass),.009,.07);
+  float snow=smoothstep(.5-aa,.544+aa,mass);
+  float lip=smoothstep(.46-aa,.51+aa,mass)*(1.-snow);
+  vec3 frost=vec3(.60,.68,.78)*(.80+.18*crust+.09*fleck+.08*curl);
+  paint=mix(paint*(1.-.29*lip),frost,snow);
+  grainData.rg=mix(grainData.rg,vec2(128./255.),snow*.78);
+  grainData.b=mix(grainData.b,.94,snow);
  }
 `
