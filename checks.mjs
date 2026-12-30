@@ -977,6 +977,13 @@ import {playElevations} from './rooms.mjs'
  assert.ok(pixel(6,25,0)>0&&pixel(6,25,0)<255)
  assert.deepEqual(roadField({...t,layers:t.layers.slice().reverse()}),f)
  assert.equal(roadField({...t,layers:[line(undefined,0,14,0,25),null]}),null)
+ // Crossings carry surface detail but soften the wheel impressions.
+ assert.ok(pixel(1,24,1)>210)
+ assert.ok(pixel(11,24,1)<55)
+ const reversed=t.layers.map(l=>({...l,points:l.points.slice().reverse()}))
+ assert.deepEqual(roadField({...t,layers:[...reversed,...t.layers]}),f)
+ const extension=roadField({...t,layers:[line('dirt',-12,23,0,23),line('dirt',0,23,28,23)]})
+ assert.equal(extension.data[2*(50*f.width+60)+1],pixel(1,24,1))
  assert.equal(roadField({...t,w:600}).width,1536)
  const mat=new T.MeshStandardMaterial(),u=roadMap(t,mat)
  let n=0;u.roadMask.value.addEventListener('dispose',()=>n++)
