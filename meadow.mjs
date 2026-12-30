@@ -141,10 +141,13 @@ function blades(m,editing,field,complete){
  const t=m.terrain
  const seed=t.meadowSeed,base=plantingArea(editing?{...m,fixtures:[]}:m),faces=new Map(t.faces?.map(f=>[f.cell,f]))
  const step=Math.max(.72,Math.sqrt(t.w*t.h/22500))
- const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)
+ const winter=t.biome==='krezk'
+ const densityScale=!winter&&[1.5,2,3].includes(t.meadowDensity)?t.meadowDensity:1
+ const count=Math.ceil(t.w/step)*Math.ceil(t.h/step)*Math.ceil(densityScale)
  const pos=new Float32Array(count*13*9),rgb=new Uint8Array(pos.length)
  const colors=[0x929337,0x799741,0x698338,0xa19841,0x60823a].map(c=>new T.Color(c))
  const fresh=new T.Color(0xa9bf59),tip=new T.Color(0xc8bf63),bud=new T.Color(0xf5da91),mint=new T.Color(0x92af52)
+ const summer=[0xb59141,0x999444,0x829340,0x6b893f,0x5e8242,0x497845].map(c=>new T.Color(c))
  const patches=complete||editing?[]:null
  let n=0
  function vertex(x,y,z,c,k){
@@ -157,35 +160,40 @@ function blades(m,editing,field,complete){
   state=(Math.imul(1664525,state)+1013904223)>>>0
   return state/4294967296
  }
+ // Extra passes leave authored seed placements in place, including at 1.5x.
+ for(let pass=0;pass<densityScale;pass++)
  for(let j=0;j<t.h/step;j++)for(let i=0;i<t.w/step;i++){
-  state=seed^Math.imul(i+1,1597334677)^Math.imul(j+1,3812015801)
+  state=seed^Math.imul(pass,0x4af113bd)^Math.imul(i+1,1597334677)^Math.imul(j+1,3812015801)
   const x=t.west+(i+random())*step,z=t.south+(j+random())*step
-  const winter=t.biome==='krezk'
+  const thin=pass+1>densityScale
   const value=.66*patch(x/13,z/13,seed)+.34*patch(x/4,z/4,seed^2345)
   const lush=winter?Math.min(1,Math.max(0,(value-.26)*1.87)):growthAt(x,z)
-  const roll=random(),density=winter?.33+.65*lush:.17+.81*lush
+  const clump=Math.max(0,Math.min(1,(value-.26)*2))
+  const roll=random(),density=winter?.33+.65*lush:Math.max(.05,Math.min(.99,.15+.84*lush+.78*(clump-.48)))
   if(roll>=density*(complete?1:(field?.grass(x,z)??1)))continue
+  if(thin&&((state>>>8)&1))continue
   const y=base(x,z)
   if(y==null)continue
   const start=n
-  const tone=colors[Math.floor(random()*colors.length)]
+  const tone=winter?colors[Math.floor(random()*colors.length)]:summer[Math.floor(4*lush+random()*1.95)]
+  const mass=winter?0:clump*(.3+.7*lush)
   const h=(.23+.75*lush*lush)*(.75+.52*random())
   const angle=random()*6.283
   const sun=.86+random()*.28
   const blades=4+Math.floor(random()*4)
   for(let b=0;b<blades;b++){
-   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*.21
+   const a=angle+b*2.4,dx=Math.cos(a),dz=Math.sin(a),spread=random()*(.21+.18*mass)
    const X=x+dx*spread,Z=z+dz*spread
    const rise=h*(.48+.56*random()),lean=rise*(.15+.54*random())
-   const width=.036+rise*.032
+   const width=(.036+rise*.032)*(1+.28*mass)
    const Y=terrainHeight(t,{x:X,z:Z},faces)-.04
    const k=sun*(.84+.36*random())
    const bx=X+dx*lean+.34*rise,bz=Z+dz*lean
    vertex(X-dz*width,Y,Z+dx*width,tone,k*108)
    vertex(X+dz*width,Y,Z-dx*width,tone,k*108)
-   vertex(bx,Y+rise,bz,random()<.28?(lush>.64?fresh:tip):tone,k*343)
+   vertex(bx,Y+rise,bz,random()<(winter?.28:.12+.12*clump)?(lush>.64?fresh:tip):tone,k*343)
   }
-  if(random()<(winter?.075:.02+.11*(1-Math.abs(2*lush-1)))){
+  if(random()<(winter?.075:.007+.29*clump*clump*(1-Math.abs(2*lush-1)))){
    // Broad, low leaves and occasional pale seed heads interrupt the thin grass.
    for(let k=0;k<4;k++){
     const dx=Math.cos(angle+k*1.57),dz=Math.sin(angle+k*1.57)
@@ -206,7 +214,7 @@ function blades(m,editing,field,complete){
 // removing a whole tuft cannot affect the random sequence of another.
 // Keep ordered, compact buffers for the same bounds and shadow behavior.
 function paintedBlades(m,field,cache){
- const key=JSON.stringify([m.objects,m.rooms])
+ const key=JSON.stringify([m.objects,m.rooms,m.terrain.meadowSeed,m.terrain.meadowDensity])
  if(cache.layout!==key){
   const all=blades(m,true,null,true)
   cache.layout=key

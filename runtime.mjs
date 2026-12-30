@@ -831,7 +831,7 @@ function draftKey({buildHierarchy,objects,rooms,terrain,underground,undergroundF
 }
 const authoring={
  cellar:1,bars:1,breach:1,terrainBiome:1,terrainPaint:1,terrainHit:e=>editing?v.terrainHit(e):null,
- meadow:1,surfaceMaterials:1,materialColors:1,get roofSurfaces(){return globalThis.game?.modules?.has("kars-strahd-environments")?6:5},chimney:1,
+ meadow:1,meadowDensity:1,surfaceMaterials:1,materialColors:1,get roofSurfaces(){return globalThis.game?.modules?.has("kars-strahd-environments")?6:5},chimney:1,
  wallFace:e=>editing?v.wallFace(e):null,
  highlightFace:hit=>{if(editing)v.highlightFace(hit)},
  stairRim:opening,railRuns,roofClear,
