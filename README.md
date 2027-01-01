@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.57
+## Kars 3D Support 0.4.58
+
+Token effects and conditions fill from the top with consistent icon size and spacing at every zoom. Extra rows fold into a single arc per side when space allows. Round controls sit against the miniature base. Cover and flank icons show current rulings and include tooltips.
 
 Outdoor mist now affects miniatures and their bases at the same strength as nearby scenery. Target outlines show hostile tokens in red, neutral tokens in yellow and allies in blue. Unidentified targets stay yellow. Area previews stay white.
 
