@@ -2,8 +2,7 @@ import * as T from './three.module.js'
 
 // Use only the presentation team. Unknown figures must never disclose disposition.
 export function outlineColor(team,targeted,areaHit){
- if(areaHit)return 0xffffff
- if(!targeted)return null
+ if(!targeted&&!areaHit)return null
  return team===0?0x449aff:team===2?0xff4141:0xffdc38
 }
 

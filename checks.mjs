@@ -2273,7 +2273,7 @@ import {playElevations} from './rooms.mjs'
  for(const [team,color] of [[0,0x449aff],[1,0xffdc38],[2,0xff4141],[3,0xffdc38],[undefined,0xffdc38]]){
   assert.equal(outlineColor(team,true,false),color)
   assert.equal(outlineColor(team,false,false),null)
-  for(const target of [true,false])assert.equal(outlineColor(team,target,true),0xffffff)
+  for(const target of [true,false])assert.equal(outlineColor(team,target,true),color)
  }
  console.log('PASS friendly, neutral, hostile and unidentified target outlines and area preview')
 }
