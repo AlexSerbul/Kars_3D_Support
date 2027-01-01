@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.62
+## Kars 3D Support 0.4.63
+
+Movement now respects the Blocks movement checkbox on individual props and railings. Existing placements keep their defaults. Sight and targeting are unchanged. Use Scene Editor 0.1.32 to edit this setting.
 
 Tokens can move out of overlapping tokens and solid props to a clear destination. Bushes, bedrolls and loose ground cover allow movement and stops. Sight and targeting are unchanged.
 
