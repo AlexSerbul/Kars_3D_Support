@@ -1,10 +1,14 @@
 # Kars 3D Support
 
-## Unreleased
+## Kars 3D Support 0.4.64
+
+Logan from the Curse of Strahd pack now has animated head flames in Core and Grim. The existing miniature works without a pack update.
+
+Grim prepares the fog transition images on joining the world.
 
 When joining a published 3D scene, Support starts preparing static shaders while Foundry loads the board. Players on maps with secret doors wait for the normal visibility check. Tokens and newly arriving materials still finish during scene entry. The animation samples the latest native token position before drawing each 3D frame.
 
-Publishing a 0% weather slider clears that effect even when another slider stays active. Reopen affected scenes in Build and publish the desired values once.
+Publishing a 0% weather slider clears that effect even when another slider stays active. Use Scene Editor 0.1.33 for the matching draft fix. Reopen affected scenes in Build and publish the desired values once.
 
 ## Kars 3D Support 0.4.63
 
