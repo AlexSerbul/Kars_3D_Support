@@ -2104,6 +2104,25 @@ import {playElevations} from './rooms.mjs'
   assert.equal(snapshot(scene).weather.mist,.83)
   await publish(scene,landing(),2)
   assert.equal(snapshot(scene).weather,null)
+  // Foundry merges nested flags. Missing keys retain the old intensity.
+  scene.update=patch=>{
+   const next=Object.values(patch)[0]
+   if(next.weather)next.weather={...flag.weather,...next.weather}
+   flag=next
+  }
+  const full={rain:1,mist:.8,mud:.6}
+  for(const key of Object.keys(full)){
+   await publish(scene,{...landing(),weather:full},flag.revision)
+   const reduced={...full,[key]:.13}
+   await publish(scene,{...landing(),weather:reduced},flag.revision)
+   assert.deepEqual(snapshot(scene).weather,reduced)
+   delete reduced[key]
+   await publish(scene,{...landing(),weather:reduced},flag.revision)
+   assert.deepEqual(snapshot(scene).weather,{...full,[key]:0})
+   assert.ok(!(key in reduced))
+  }
+  await publish(scene,landing(),flag.revision)
+  assert.equal(snapshot(scene).weather,null)
  }finally{globalThis.game=savedGame}
  for(const mist of [-1,NaN,1.001,'0',false])assert.ok(validate({...landing(),weather:{mist}}).includes('Invalid weather'))
  const square=(x,y,d)=>[{x,y},{x:x+d,y},{x:x+d,y:y+d},{x,y:y+d}]

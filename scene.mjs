@@ -98,6 +98,11 @@ async function commit(scene,data,expected,size){
  if(prior)for(const key of Object.keys(prior))if(!(key in next))next[key]=null
  const issues=validate(next)
  if(issues.length)throw Error(issues.join(', '))
+ // Foundry recursively merges flags. When another slider remains active,
+ // omitting a disabled effect would silently keep its old intensity.
+ if(next.weather&&prior?.weather)for(const key of ['mist','rain','mud']){
+  if(prior.weather[key]!=null&&next.weather[key]===undefined)next.weather[key]=0
+ }
  const patch={['flags.'+id+'.scene']:next}
  if(size&&(size.width!==scene.width||size.height!==scene.height)){
   const {width,height}=size
