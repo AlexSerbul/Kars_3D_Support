@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.55
+## Kars 3D Support 0.4.56
+
+Build opens faster by reusing Play shaders. Rapid camera movement skips redundant redraws and shadow updates. Campfires cast softer shadows around the stone ring. Compatible with Scene Editor 0.1.30.
 
 Each player can choose **3D token shadows** in Kars 3D Support settings. **Simple** (default) draws soft circles beneath tokens. **Dynamic** restores directional miniature shadows and self-shadowing. Changes take effect immediately. The **3D shadows** switch disables both token and scenery shadows.
 
