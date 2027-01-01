@@ -1,3 +1,4 @@
+import {groundWeather} from './weather.mjs'
 import {pasture} from './growth.mjs'
 import {soils} from './paint.mjs'
 import {bounded,download} from './transfer.mjs'
@@ -226,6 +227,7 @@ export function relief(mat,kind,index,changed){
   // Build retains material programs while changing the terrain palette.
   // Use a uniform so a warm grass program cannot tint Krezk or vice versa.
   if(family==='land')shader.uniforms.growthEnabled={value:!winter&&(index===0||!!mat.paintMap)}
+  if(family==='land')Object.assign(shader.uniforms,groundWeather)
   if(mat.paintMap)Object.assign(shader.uniforms,mat.paintMap)
   if(mat.roadMap)Object.assign(shader.uniforms,mat.roadMap)
   const sample=`
@@ -320,15 +322,18 @@ export function relief(mat,kind,index,changed){
     diffuseColor.rgb=${mat.userData.previewTint?'mix(paint,vec3(.168,.854,.604),.55)':'paint'};
    }
    ${mat.paintMap?brushShader:''}
+   ${family==='land'?'float trackWet=0.;':''}
    ${mat.roadMap?roadShader:''}
+   ${family==='land'?wetSoil:''}
   `
+  if(family==='land')shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',wetReflection+'#include <opaque_fragment>')
   const place=wall?'if(faceStyle.x>=0.&&karsHover':'#include <roughnessmap_fragment>'
   shader.fragmentShader=`
    ${mat.paintMap?'uniform highp sampler2D soilMask,shaleMask; uniform vec4 soilBounds;':''}
    ${mat.roadMap?'uniform highp sampler2D roadMask,hoofMask; uniform float hoofCell; uniform vec4 roadBounds;':''}
    uniform highp sampler2DArray reliefBase,reliefData;
    uniform float reliefReady[5];
-   ${family==='land'?grassFunctions:''}
+   ${family==='land'?noiseFunctions+grassFunctions:''}
    ${kind==='roof'?frostFunctions:''}
    uniform float roofTintBase;
    uniform int reliefLayer;
@@ -355,6 +360,9 @@ export function relief(mat,kind,index,changed){
 }
 const grassFunctions=`
  uniform bool growthEnabled;
+ uniform float mudAmount,mudAir;
+ uniform int mudLayer;
+
  vec3 grassColor(vec3 pigment,float growth,float tint){
   float lush=smoothstep(.15,.84,growth);
   if(tint>=0.)return pigment*mix(1.21,.79,lush);
@@ -398,8 +406,7 @@ const brushShader=`
 
 // Stable world-space accumulation independent of shingle UVs and the
 // triangulation of adjacent roof patches. The slate remains at 8 ft.
-const frostFunctions=`
- uniform bool roofSnow;
+const noiseFunctions=`
  float frostHash(vec2 p){
   vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
   q+=dot(q,q.yzx+33.33);
@@ -412,6 +419,7 @@ const frostFunctions=`
              mix(frostHash(cell+vec2(0,1)),frostHash(cell+vec2(1)),f.x),f.y);
  }
 `
+const frostFunctions='uniform bool roofSnow;'+noiseFunctions
 const frostCoat=`
  if(roofSnow){
   vec3 worldP=cameraPosition-vViewPosition*mat3(viewMatrix);
@@ -430,5 +438,49 @@ const frostCoat=`
   paint=mix(paint*(1.-.29*lip),frost,snow);
   grainData.rg=mix(grainData.rg,vec2(128./255.),snow*.78);
   grainData.b=mix(grainData.b,.94,snow);
+ }
+`
+
+// Fixed drainage basins in map feet. The slider raises the waterline
+// without changing the pattern or depending on the meadow scatter seed.
+const wetSoil=`
+ float pool=0.,skyPatch=0.;
+ if(mudAmount>0.&&coat&&loc.y>=mudAir-.01){
+  vec2 p=vec2(loc.x,-loc.z);
+  vec2 coverUV=(p-weatherBounds.xy)*weatherBounds.zw;
+  bool covered=mudLayer>0&&all(greaterThanEqual(coverUV,vec2(0.)))&&all(lessThan(coverUV,vec2(1.)))&&texelFetch(weatherMap,ivec3(ivec2(coverUV*vec2(textureSize(weatherMap,0).xy)),mudLayer),0).r>=loc.y-.04;
+  vec3 faceUp=normalize(cross(dFdx(loc),dFdy(loc)));
+  float level=1.-smoothstep(.04,.19,length(faceUp.xz));
+  mat2 turn=mat2(.8,.6,-.6,.8);
+  vec2 q=turn*p*vec2(.126,.172)+vec2(.35,7.8);
+  float bed=frostNoise(q*.43);
+  float hollow=frostNoise(turn*q+bed*.64);
+  float ripple=frostNoise(q*2.7+hollow*.6);
+  float grit=frostNoise(turn*q*8.2);
+  float basin=.035*(grainData.g-.5)+.26*bed+.48*hollow+.18*ripple+.08*grit+trackWet-.08*growth;
+  float aa=clamp(.55*fwidth(basin),.006,.1);
+  float front=basin+.31*mudAmount;
+  float damp=covered?0.:smoothstep(0.,.3,mudAmount)*mix(.34,1.,level);
+  float mud=damp*smoothstep(.53-aa,.83+aa,front);
+  pool=damp*level*smoothstep(.906-aa,.932+aa,front);
+  vec3 sediment=vec3(.108,.067,.040)*(.56+.58*grit+.55*grainData.g);
+  diffuseColor.rgb=mix(diffuseColor.rgb,sediment,.72*mud);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.041,.035,.025),.78*pool);
+  grainData.rg=mix(grainData.rg,vec2(128./255.)+.013*vec2(grit-.5,ripple-.5),pool);
+  grainData.b=mix(mix(grainData.b,.59,mud),.21,pool);
+  // Broken sky highlights at grazing angles. Fade wavelets before
+  // the projected wavelength falls below a pixel.
+  vec2 waveUV=turn*p*vec2(1.6,7.2)+ripple*1.7;
+  float fade=1.-smoothstep(.25,1.1,length(fwidth(waveUV)));
+  float wave=(frostNoise(waveUV)-.5)*fade;
+  float lip=4.*pool*(1.-pool);
+  skyPatch=(.53+.44*ripple+.22*grit+.42*wave)*(1.+lip*.33);
+  grainData.g+=pool*.042*wave;
+ }
+`
+const wetReflection=`
+ if(pool>0.){
+  float edge=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),4.);
+  outgoingLight+=pool*skyPatch*vec3(.57,.74,.94)*(.104+.27*edge)*(1.-.88*weatherState.y);
  }
 `

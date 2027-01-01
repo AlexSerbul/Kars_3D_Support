@@ -310,6 +310,7 @@ export const roadShader=`
    vec3 fine=reliefReady[1]>.5?textureGrad(reliefBase,vec3(fineUV,1.),dxRoad*.233,dyRoad*.233).rgb:soil;
    float compression=smoothstep(.03,.32,fine.g+.12*grit);
    float rut=field.g*clamp(1.27-grit*.72-.53*compression,.44,1.);
+   trackWet=weight*(.032+.17*rut);
    float shoulder=1.-smoothstep(.3,.93,reach);
    float chips=smoothstep(.055,.165,fine.g-soil.g*.54-.04)*(.86-.54*rut);
    float wear=clamp(.5+(fine.g-.16)*3.8+grit*.72,0.,1.);

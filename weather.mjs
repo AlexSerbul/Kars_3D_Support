@@ -7,6 +7,7 @@ import {profileHeight,terrainHeight} from './terrain.mjs'
 // cutaways, explored areas and which player currently has sight.
 const field={value:null},rect={value:new T.Vector4()},state={value:new T.Vector3()}
 const drops=rainfall(field,rect)
+export const groundWeather={mudAmount:{value:0},mudLayer:{value:0},mudAir:{value:0}}
 let rain=0
 export function rainFrame(scene,now,night,limit,focus,show,roofs){
  return drops.frame(scene,source,rain,now,night,limit,focus,firstOutdoor,show,roofs)
@@ -22,9 +23,9 @@ function shelters(map){
  for(const o of map.objects??[]){
   if(o.kind==='Wall'&&o.points?.length>1&&o.rise>=4){
    walls.push([o.points,o.y,o.y+o.rise,!!o.closed])
-  }else if(o.points?.length>=3&&(o.roof||o.kind==='Floor')){
-   spans.push([o.points,o.y,'lid'])
-   cuts.add(o.y)
+  }else if(o.points?.length>=3&&(o.roof||o.kind==='Floor'||o.kind==='Roof')){
+   spans.push([o.points,o.y??0,'lid'])
+   cuts.add(o.y??0)
   }
  }
  if(!spans.length)return {spans,walls:[],cuts:[]}
@@ -112,9 +113,9 @@ function different(a,b){
 // Trace air from the perimeter at each storey. A roof or deck alone
 // cannot close an arcade. Intact wall paths include door/window spans,
 // so toggling a door never floods the entire room with weather.
-export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map)){
+export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map),withLids=false){
  const levels=cuts.filter(y=>y>=firstAir(map))
- if(!levels.length&&!t)return null
+ if(!levels.length&&!t&&!spans.length)return null
  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity
  function include(x,z){
   x0=Math.min(x0,x);z0=Math.min(z0,z);x1=Math.max(x1,x);z1=Math.max(z1,z)
@@ -135,7 +136,7 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
  const nx=Math.min(cap,w*3),nz=Math.min(cap,h*3),dx=w/nx,dz=h/nz,size=nx*nz
  const ground=new Uint16Array(size)
  if(t)groundHeights(t,ground,x0,z0,dx,dz,nx,nz)
- if(steps.length<2)return t?{data:ground,nx,nz,x0,z0,w,h,heights:[],depth:1}:null
+ if(steps.length<2&&!(withLids&&spans.length))return t?{data:ground,nx,nz,x0,z0,w,h,heights:[],depth:1}:null
  // No covered pixel exists outside the lid and room bounds. Preserve
  // a full 3 ft feather and one pixel of conservative rasterization.
  const xMin=Math.max(0,Math.floor((left-3-x0)/dx)-1),xMax=Math.min(nx,Math.ceil((right+3-x0)/dx)+1)
@@ -143,7 +144,7 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
  const block=new Uint8Array(size),cover=new Uint8Array(size),queue=new Int32Array(size)
  const dist=new Float32Array(size).fill(3)
  const bounds={nx,nz,xMin,xMax,zMin,zMax,dx,dz,diag:Math.hypot(dx,dz)}
- function fill(points,value){
+ function fill(points,value,target=cover){
   let lo=nz,hi=0
   for(const p of points){const j=(p.y-z0)/dz;lo=Math.min(lo,Math.floor(j));hi=Math.max(hi,Math.ceil(j))}
   for(let j=lo;j<hi;j++){
@@ -154,7 +155,7 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
     a=b
    }
    xs.sort((a,b)=>a-b)
-   for(let k=0;k+1<xs.length;k+=2)cover.fill(value,j*nx+Math.floor(xs[k]),j*nx+Math.ceil(xs[k+1]))
+   for(let k=0;k+1<xs.length;k+=2)target.fill(value,j*nx+Math.floor(xs[k]),j*nx+Math.ceil(xs[k+1]))
   }
  }
  function trace(a,b){
@@ -179,18 +180,27 @@ export function weatherField(map,{spans,walls,cuts}=shelters(map),t=relief(map))
   if(heights.length&&!different(slice,layers.at(-1)))continue
   heights.push(y);layers.push(slice)
  }
- if(!heights.length&&!t)return null
+ // One extra slice of the existing array keeps fully painted, lit roads
+ // within the WebGL2 minimum 16 fragment samplers. High lids win.
+ const lids=withLids?spans.filter(a=>a[2]!=='sky').sort((a,b)=>a[1]-b[1]):[]
+ if(!heights.length&&!t&&!lids.length)return null
+ const mudLayer=lids.length?layers.length:0
+ if(mudLayer){
+  const roof=new Uint16Array(size).fill(T.DataUtils.toHalfFloat(-65504))
+  for(const [points,y] of lids)fill(points,T.DataUtils.toHalfFloat(y),roof)
+  layers.push(roof)
+ }
  if(heights.length)heights.push(steps.at(-1))
  const data=new Uint16Array(size*layers.length)
  layers.forEach((a,i)=>data.set(a,i*size))
- return {data,nx,nz,x0,z0,w,h,heights,depth:layers.length}
+ return {data,nx,nz,x0,z0,w,h,heights,mudLayer,depth:layers.length}
 }
 function firstAir(map){
  return undergroundAt(map,-Infinity)?(floorChanges(map?.undergroundFloors)[0]??Infinity):-Infinity
 }
 export function releaseWeather(){
  field.value?.dispose();field.value=null;source=signature=prepared=null
- drops.release();rain=0;state.value.x=0
+ drops.release();groundWeather.mudLayer.value=groundWeather.mudAmount.value=0;rain=0;state.value.x=0
 }
 export function prepareWeather(map){
  source=map
@@ -199,13 +209,17 @@ export function prepareWeather(map){
 }
 export function setWeather(weather){
  rain=Number.isFinite(weather?.rain)?Math.min(1,Math.max(0,weather.rain)):0
+ const mud=Number.isFinite(weather?.mud)?Math.min(1,Math.max(0,weather.mud)):0
+ groundWeather.mudAmount.value=mud
+ groundWeather.mudAir.value=Math.max(-65504,Math.min(65504,firstOutdoor))
  const strength=weather?.mist
  state.value.x=Number.isFinite(strength)?Math.min(1,Math.max(0,strength)):0
- if(!(state.value.x||rain)||!source||prepared===source)return
+ if(!(state.value.x||rain||mud)||!source||prepared===source)return
  const spans=shelters(source),t=relief(source)
  const key=JSON.stringify([firstOutdoor,spans,t?.samples&&[t.west,t.south,t.w,t.h,t.samples,t.faces]])
  if(key===signature){prepared=source;return}
- const mask=weatherField(source,spans,t)
+ const mask=weatherField(source,spans,t,true)
+ groundWeather.mudLayer.value=mask?.mudLayer??0
  if(!mask){
   bands.value=0;rect.value.set(0,0,0,0)
   field.value?.dispose();field.value=null;signature=key;prepared=source

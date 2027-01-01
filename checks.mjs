@@ -2018,6 +2018,14 @@ import {playElevations} from './rooms.mjs'
   {kind:'Wall',points:[{x:14,y:-18},{x:16,y:-18}],y:0,rise:9.6}
  ]}
  const field=weatherField(model)
+ const packed=weatherField(model,undefined,undefined,true)
+ assert.equal(packed.mudLayer,field.depth)
+ assert.deepEqual(packed.data.subarray(0,field.data.length),field.data)
+ const lidAt=(x,z)=>{
+  const i=Math.floor((x-packed.x0)*packed.nx/packed.w),j=Math.floor((z-packed.z0)*packed.nz/packed.h)
+  return DataUtils.fromHalfFloat(packed.data[i+packed.nx*(j+packed.nz*packed.mudLayer)])
+ }
+ assert.deepEqual([lidAt(5,-18),lidAt(-10,14),lidAt(8,8)],[18,11,-65504])
  const air=(x,y,z)=>{
   const layer=field.heights.filter(base=>base<=y).length
   if(!layer||layer>=field.depth)return 1
@@ -2139,7 +2147,8 @@ import {playElevations} from './rooms.mjs'
  const {Scene,Vector3}=await import('./three.module.js')
  const {leavesOnly}=await import('./queries.mjs')
  const {publish,snapshot}=await import('./scene.mjs')
- const base=landing(),map={...base,weather:{mist:.21,rain:.75}}
+ const base=landing(),map={...base,weather:{mist:.21,rain:.75,mud:.62}}
+ for(const mud of [NaN,1.1,-.01,'1',null])assert.ok(validate({...map,weather:{mud}}).includes('Invalid weather'))
  for(const rain of [NaN,1.1,-.01,'1',null])assert.ok(validate({...map,weather:{rain}}).includes('Invalid weather'))
  assert.deepEqual(validate(map),[])
  assert.ok(leavesOnly(base,map))
@@ -2159,6 +2168,22 @@ import {playElevations} from './rooms.mjs'
  assert.deepEqual([at(2),at(4),at(12),at(18)],[10,18,8,-65504])
  const scene=new Scene(),focus=new Vector3()
  const frame=(limit=Infinity)=>rainFrame(scene,1500,0,limit,focus,true,[])
+ const {groundWeather:g}=await import('./weather.mjs')
+ prepareWeather({objects:[{kind:'Floor',points:points(0),y:10}],weather:{mud:.65}})
+ assert.equal(frame(),false)
+ assert.equal(scene.children.length,0)
+ const mask=g.mudLayer.value
+ assert.ok(mask>0)
+ assert.equal(g.mudAmount.value,.65)
+ setWeather({rain:.3,mud:.85})
+ assert.equal(frame(),true)
+ assert.equal(g.mudLayer.value,mask)
+ assert.equal(g.mudAmount.value,.85)
+ setWeather({rain:.3})
+ assert.equal(g.mudAmount.value,0)
+ releaseWeather()
+ assert.equal(g.mudLayer.value,0)
+ console.log('PASS mud alone, rain independence, packed shelter mask and reset')
  prepareWeather({objects:[],weather:{rain:.5},undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}]})
  assert.equal(frame(0),false)
  assert.equal(frame(),true)
