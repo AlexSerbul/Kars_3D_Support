@@ -1502,6 +1502,32 @@ import {playElevations} from './rooms.mjs'
 }
 
 {
+ const {sectors}=await import('./sectors.mjs')
+ const flat={surface:()=>0,walk:()=>true,clear:()=>true}
+ const pawn=(angle,r=7)=>cylinder(-r*Math.cos(angle),0,-r*Math.sin(angle))
+ const foe=cylinder(0),mover=cylinder(7)
+ const zone=(allies,geo=flat)=>sectors(foe,mover,allies,[foe,...allies],10,1.5,geo)
+ const turn=2*Math.PI
+ for(const angle of [0,.13,2.7,Math.PI,turn-.09]){
+  const partner=pawn(angle),paths=zone([partner])
+  const half=Math.asin(2.5/7)+Math.asin(2.5/(10.5-1e-6))
+  const width=paths.reduce((sum,p)=>sum+p.b-p.a,0)
+  assert.ok(Math.abs(width-2*half)<1e-7)
+  for(const {a,b,near,far} of paths){
+   assert.ok(near===1.5&&Math.abs(far-10.5)<.00001)
+   for(const edge of [a,b])assert.ok(math.flankGeometry(pawn(edge,-far),partner,foe))
+  }
+ }
+ const merged=zone([pawn(.2),pawn(-.2)])
+ assert.ok(merged.every((s,i)=>!i||merged[i-1].b<=s.a+1e-9))
+ const blocked=zone([pawn(0)],{...flat,clear:p=>p.x<6||p.x>8})
+ const center=blocked.filter(s=>s.a===0)
+ assert.ok(center.length===2&&center[0].far<6.2&&center[1].near>7.8)
+ assert.deepEqual(zone([]),[])
+ console.log('PASS straight flanking cones, wraparound, overlapping allies and blocked strips')
+}
+
+{
  const {paintField,paintMap,updatePaintMap}=await import('./paint.mjs')
  const dab=(surface,x)=>({tool:'Paint',surface,opacity:1,hardness:1,radius:2,points:[{x,y:5}]})
  const t={west:0,south:0,w:20,h:10,layers:[dab('earth',4)]},cache={}

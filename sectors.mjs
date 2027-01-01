@@ -2,6 +2,33 @@ import * as T from './three.module.js'
 import {terrainPatch} from './terrain-index.mjs'
 import {center,distance,flankGeometry,reachBoundary} from './spatial.mjs'
 
+// Aiming guide only. Each cone points away from a partner. At maximum
+// reach the two tangents to the foe's footprint give the narrowest legal
+// half-angle. Keep that angle all the way in, so the sides stay straight.
+function cones(foe,partners,outer){
+ const turn=2*Math.PI,edges=[0,turn]
+ const tangent=d=>Math.asin(Math.min(1,foe.radius/d))
+ const spans=partners.map(ally=>{
+  const x=foe.x-ally.x,z=foe.z-ally.z,d=Math.hypot(x,z)
+  // A directly overhead partner has no horizontal bearing.
+  if(!d)return {ally,axis:0,limit:-1}
+  const axis=Math.atan2(z,x),half=Math.min(Math.PI/3,tangent(d)+tangent(outer))
+  for(const edge of [axis-half,axis+half])edges.push((edge+turn)%turn)
+  return {ally,axis,limit:Math.cos(half)}
+ })
+ edges.sort((a,b)=>a-b)
+ const rays=[]
+ for(let k=1;k<edges.length;k++){
+  const a=edges[k-1],b=edges[k]
+  if(b-a<1e-9)continue
+  const allies=spans.filter(s=>Math.cos((a+b)/2-s.axis)>=s.limit).map(s=>s.ally)
+  if(!allies.length)continue
+  const n=Math.ceil((b-a)*180/Math.PI)
+  for(let i=0;i<n;i++)rays.push({a:a+(b-a)*i/n,b:a+(b-a)*(i+1)/n,allies})
+ }
+ return rays
+}
+
 // A sector paints the approach to a legal center, never a new collision radius.
 // Test the centers first. Extend only the innermost contact strip to the mini.
 export function sectors(foe,mover,partners,others,reach,base,geo,terrain=null){
@@ -9,22 +36,21 @@ export function sectors(foe,mover,partners,others,reach,base,geo,terrain=null){
  const paths=[]
  if(outer<contact||!Number.isFinite(outer))return paths
  const steps=Math.max(1,Math.min(96,Math.ceil((outer-contact)/.2)))
- const slices=360,delta=Math.PI*2/slices
  const target=center(foe)
- for(let i=0;i<slices;i++){
-  const angle=(i+.5)*delta,dx=Math.cos(angle),dz=Math.sin(angle)
+ for(const {a,b,allies} of cones(foe,partners,outer)){
+  const angle=(a+b)/2,dx=Math.cos(angle),dz=Math.sin(angle)
   let start=null,end=null,y,land
   function finish(){
    if(start===null)return
    const near=start===contact?base:Math.max(base,start-.1)
-   paths.push({x:foe.x,z:foe.z,y,land,near,far:Math.min(outer,end+.1),a:i*delta,b:(i+1)*delta})
+   paths.push({x:foe.x,z:foe.z,y,land,near,far:Math.min(outer,end+.1),a,b})
    start=null
   }
   for(let j=0;j<=steps;j++){
    const d=contact+(outer-contact)*j/steps
    const p={...mover,x:foe.x+dx*d,z:foe.z+dz*d,y:foe.y}
    p.y=geo.surface(p)
-   if(p.y==null||distance(p,foe)>reach+1e-6||!partners.some(a=>flankGeometry(p,a,foe))||
+   if(p.y==null||distance(p,foe)>reach+1e-6||!allies.some(ally=>flankGeometry(p,ally,foe))||
       !geo.walk(p,p,p.radius,p.height,others)||!geo.clear(center(p),target)){
     finish();continue
    }
