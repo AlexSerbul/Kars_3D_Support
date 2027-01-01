@@ -12,7 +12,11 @@ export function tokenShadows(scene){
    const canvas=document.createElement('canvas')
    canvas.width=canvas.height=128
    const ctx=canvas.getContext('2d'),gradient=ctx.createRadialGradient(64,64,0,64,64,64)
-   for(const [k,a] of [[0,.82],[.56,.72],[.72,.42],[.86,.12],[1,0]])gradient.addColorStop(k,'rgba(0,0,0,'+a+')')
+   // Feather from the center with a level tangent at both ends.
+   for(let i=0;i<=32;i++){
+    const r=i/32,alpha=.64*(1-r*r)**2
+    gradient.addColorStop(r,'rgba(0,0,0,'+alpha+')')
+   }
    ctx.fillStyle=gradient;ctx.fillRect(0,0,128,128)
    map=new T.CanvasTexture(canvas)
   }
