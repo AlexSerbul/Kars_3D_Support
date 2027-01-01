@@ -41,7 +41,7 @@ export function validate(s){
  if(!number(s.origin?.x)||!number(s.origin?.z))errors.push('Invalid origin')
  if(s.underground!=null&&typeof s.underground!=='boolean')errors.push('Invalid underground mode')
  if(s.weather!=null&&(!s.weather||typeof s.weather!=='object'||Array.isArray(s.weather)||
-   (s.weather.mist!==undefined&&(!Number.isFinite(s.weather.mist)||s.weather.mist<0||s.weather.mist>1))))errors.push('Invalid weather')
+   ['mist','rain'].some(k=>s.weather[k]!==undefined&&(!Number.isFinite(s.weather[k])||s.weather[k]<0||s.weather[k]>1))))errors.push('Invalid weather')
  const floors=s.undergroundFloors
  if(floors!=null&&(!Array.isArray(floors)||floors.some((f,i)=>!number(f?.y)||typeof f.underground!=='boolean'||i>0&&f.y<=floors[i-1].y)||
     floorChanges(floors).length>64))errors.push('Invalid Underground floors or more than 64 changes between modes')
@@ -68,10 +68,10 @@ export function validate(s){
  if(!Array.isArray(s.doors)||!s.doors.every(d=>unique(d)&&point(d.hinge)&&point(d.closed)&&point(d.swung)&&typeof d.open==='boolean'))errors.push('Invalid door')
  return errors
 }
-// Mist changes only a render uniform. Unknown weather properties still
+// Mist and rain can update without rebuilding the scene. Unknown weather properties still
 // invalidate geometry so a future feature cannot silently reuse old data.
 export function structuralWeather(weather){
- const {mist,...other}=weather??{}
+ const {mist,rain,...other}=weather??{}
  return Object.keys(other).length?other:undefined
 }
 export function snapshot(scene){

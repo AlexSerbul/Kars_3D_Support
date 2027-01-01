@@ -155,7 +155,7 @@ function completedFrame(){
 }
 export function frames(){return displayFrames}
 let wraithsActive=false
-let mistFrame=false,idleMist=false,fireFrame=false,onlyAmbient=false,fence=null
+let rainActive=false,mistFrame=false,idleMist=false,fireFrame=false,onlyAmbient=false,fence=null
 const gpu=renderer.getContext()
 const entry=entryPrograms(renderer,scene,cam)
 function dropFence(){
@@ -197,7 +197,7 @@ function draw(time){
   pending=false
   if(turnMarker.visible||again||continuous)invalidate()
   else{
-   idleMist=!(fireFrame&&(wraithsActive||visibleFlames()))
+   idleMist=!rainActive&&!(fireFrame&&(wraithsActive||visibleFlames()))
    if(idleMist&&!mistFrame)return
    onlyAmbient=true
    if(!moving)fence=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
@@ -256,7 +256,7 @@ resize();addEventListener('resize',resize)
 scene.background=new T.Color(0x12212a)
 import {glow,clearGlow} from './glow.mjs'
 import {mapFrame,containOrbit} from './camera-border.mjs'
-import {prepareWeather,setWeather,weatherFrame,releaseWeather} from './weather.mjs'
+import {rainFrame,prepareWeather,setWeather,weatherFrame,releaseWeather} from './weather.mjs'
 export {releaseWeather,prepareWeather}
 export function previewWeather(weather){setWeather(weather);invalidate()}
 import {prepareVeils,restoreVeils,figureFinish,prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
@@ -1449,6 +1449,7 @@ function lightFrame(now){
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
  wraithsActive=animateWraiths(pawns,flameFrustum,now)
  const active=!canvas.parentElement?.hidden
+ rainActive=rainFrame(scene,now,night,storeyLimit,controls.target,roofEnabled,levels[2].children)&&active
  mistFrame=weatherFrame(now,night,storeyLimit)&&active
  fireFrame=(props.frame(now)||wraithsActive)&&active
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true

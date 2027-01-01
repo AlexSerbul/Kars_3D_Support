@@ -2133,3 +2133,42 @@ import {playElevations} from './rooms.mjs'
  status.stage=5;assert.equal(matches(rule,actor),false)
  console.log('PASS stage transitions, hidden counter, comparisons, inactive copies and affliction onset')
 }
+{
+ const {weatherFrame,rainFrame,prepareWeather,setWeather,releaseWeather}=await import('./weather.mjs')
+ const {rainField}=await import('./rain.mjs')
+ const {Scene,Vector3}=await import('./three.module.js')
+ const {leavesOnly}=await import('./queries.mjs')
+ const {publish,snapshot}=await import('./scene.mjs')
+ const base=landing(),map={...base,weather:{mist:.21,rain:.75}}
+ for(const rain of [NaN,1.1,-.01,'1',null])assert.ok(validate({...map,weather:{rain}}).includes('Invalid weather'))
+ assert.deepEqual(validate(map),[])
+ assert.ok(leavesOnly(base,map))
+ const old=globalThis.game
+ try{
+  const user={id:'gm',isGM:true}
+  globalThis.game={user,users:{activeGM:user}}
+  let state=base
+  const doc={walls:[],getFlag:()=>state,update:v=>{state=Object.values(v)[0]}}
+  await publish(doc,map,1)
+  assert.deepEqual(snapshot(doc).weather,map.weather)
+ }finally{globalThis.game=old}
+ const points=x=>[{x,y:0},{x:x+6,y:0},{x:x+6,y:6},{x,y:6}]
+ const grid=rainField({objects:[{kind:'Floor',points:points(0),y:10},{kind:'Gable',roof:{},points:points(3),y:18}],
+  rooms:[{points:points(10),top:8},{points:points(17),top:9,openTop:true},{points:points(25),top:9}]})
+ const at=x=>grid.data[Math.floor((x-grid.x0)*grid.nx/grid.w)+grid.nx*Math.floor((3-grid.z0)*grid.nz/grid.h)]
+ assert.deepEqual([at(2),at(4),at(12),at(18)],[10,18,8,-65504])
+ const scene=new Scene(),focus=new Vector3()
+ const frame=(limit=Infinity)=>rainFrame(scene,1500,0,limit,focus,true,[])
+ prepareWeather({objects:[],weather:{rain:.5},undergroundFloors:[{y:-10,underground:true},{y:0,underground:false}]})
+ assert.equal(frame(0),false)
+ assert.equal(frame(),true)
+ const [rain]=scene.children
+ assert.equal(rain.geometry.instanceCount,9000)
+ setWeather({rain:1,mist:.2});assert.equal(frame(),true)
+ assert.equal(rain.geometry.instanceCount,18000)
+ assert.equal(scene.children.length,1)
+ setWeather({mist:.2});assert.equal(frame(),false);assert.equal(rain.visible,false)
+ assert.equal(weatherFrame(1,0),true)
+ releaseWeather();assert.equal(scene.children.length,0)
+ console.log('PASS rain save, shelter heights, cutaway, underground suppression, independent intensity and cleanup')
+}

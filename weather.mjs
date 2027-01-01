@@ -1,3 +1,4 @@
+import {rainfall} from './rain.mjs'
 import * as T from './three.module.js'
 import {floorChanges,undergroundAt} from './rooms.mjs'
 import {profileHeight,terrainHeight} from './terrain.mjs'
@@ -5,6 +6,11 @@ import {profileHeight,terrainHeight} from './terrain.mjs'
 // World-space exposure belongs to the physical scene, independent of
 // cutaways, explored areas and which player currently has sight.
 const field={value:null},rect={value:new T.Vector4()},state={value:new T.Vector3()}
+const drops=rainfall(field,rect)
+let rain=0
+export function rainFrame(scene,now,night,limit,focus,show,roofs){
+ return drops.frame(scene,source,rain,now,night,limit,focus,firstOutdoor,show,roofs)
+}
 let source,signature,prepared,firstOutdoor=-Infinity
 const breaks={value:new Float32Array(64)},bands={value:0}
 function shelters(map){
@@ -184,7 +190,7 @@ function firstAir(map){
 }
 export function releaseWeather(){
  field.value?.dispose();field.value=null;source=signature=prepared=null
- state.value.x=0
+ drops.release();rain=0;state.value.x=0
 }
 export function prepareWeather(map){
  source=map
@@ -192,9 +198,10 @@ export function prepareWeather(map){
  setWeather(map?.weather)
 }
 export function setWeather(weather){
+ rain=Number.isFinite(weather?.rain)?Math.min(1,Math.max(0,weather.rain)):0
  const strength=weather?.mist
  state.value.x=Number.isFinite(strength)?Math.min(1,Math.max(0,strength)):0
- if(!state.value.x||!source||prepared===source)return
+ if(!(state.value.x||rain)||!source||prepared===source)return
  const spans=shelters(source),t=relief(source)
  const key=JSON.stringify([firstOutdoor,spans,t?.samples&&[t.west,t.south,t.w,t.h,t.samples,t.faces]])
  if(key===signature){prepared=source;return}
