@@ -71,14 +71,35 @@ function editHP(el,t){
  }
 }
 // Project height and footprint separately so tall figures keep their badges close.
-export function placeRing(el,p,bottom,radius){
+export function placeRing(el,p,bottom,radius,baseY=null){
  const height=Math.abs(bottom[1]-p[1])
- const r=Math.max(46,radius*1.1+14,height*.9+28)
- el.classList.toggle('compact',r<84)
+ // Keep controls at a fixed CSS size. Only the anchors follow the projection.
+ const size=32
+ const side=Math.max(size*2.78,radius+size*.5+6,height*.77)
+ const r=Math.max(side*.81+size*.82+15,height*.9+28)
+ el.style.setProperty('--icon',size+'px')
+ el.style.setProperty('--side',side+'px')
  el.style.setProperty('--r',r+'px')
- el.style.setProperty('--foot',radius+'px')
  el.style.left=p[0]+'px'
- el.style.top=(p[1]*.6+bottom[1]*.4)+'px'
+ const center=p[1]*.6+bottom[1]*.4
+ el.style.top=center+'px'
+ if(baseY!=null)el.style.setProperty('--base-bottom',(baseY-center)+'px')
+ // Wrap lower icons before they reach the pinned controls at distant zoom.
+ const limit=baseY==null?Infinity:baseY-center-size*.32
+ const slots=limit>=side*.81?5:limit>=side*.46?4:limit>=0?3:2
+ layoutIcons(el,slots)
+}
+function layoutIcons(el,slots){
+ if(el.iconSlots!==slots){
+  el.iconSlots=slots
+  for(const badge of el.querySelectorAll('.status-icon')){
+   const {index,sign}=badge
+   const angle=(index%slots-2)*Math.PI*.15
+   badge.style.setProperty('--dx',sign*Math.cos(angle))
+   badge.style.setProperty('--dy',Math.sin(angle))
+   badge.style.setProperty('--row',Math.floor(index/slots))
+  }
+ }
 }
 function tool(parent,cls,icon,label){
  const btn=node(parent,'button',cls)
@@ -95,12 +116,9 @@ function icons(el,t,effects){
   const items=type==='effect'?effects:rules.icons(t,type)
   for(const item of items){
    const badge=node(el,'span','status-icon')
-   const row=Math.floor(i/5)
-   const angle=(i%5-2)*Math.PI*.15
-   badge.style.setProperty('--dx',side*Math.cos(angle))
-   badge.style.setProperty('--dy',Math.sin(angle))
-   badge.style.setProperty('--row',row)
-   i++
+   badge.index=i++
+   badge.sign=side
+   badge.style.setProperty('--sign',side)
    const img=node(badge,'img','art')
    img.src=rules.iconImage(item)
    const rank=rules.iconRank(item)
@@ -152,6 +170,9 @@ export function paint(el,t,observer,body,pinned,view,canGhost){
   if(view.flank)symbol('people-arrows','Flank from selected attacker')
  }
  icons(el,t,effects)
+ const slots=el.iconSlots??5
+ el.iconSlots=null
+ layoutIcons(el,slots)
  if(pinned){
   const tools=node(el,'div','ring-tools')
   if(b){

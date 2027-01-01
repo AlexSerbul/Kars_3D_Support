@@ -2260,3 +2260,19 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS friendly, neutral, hostile and unidentified target outlines and area preview')
 }
+
+{
+ const {placeRing}=await import('./ring.mjs')
+ const style=()=>({setProperty(k,v){this[k]=v}})
+ const badges=Array.from({length:10},(_,index)=>({index,sign:1,style:style()}))
+ const el={style:style(),querySelectorAll:()=>badges}
+ for(const zoom of [.05,.25,.5,1,2,4,.25]){
+  const base=400+30*zoom
+  placeRing(el,[200,400-140*zoom],[200,400],55*zoom,base)
+  assert.equal(el.style['--icon'],'32px')
+  const y=parseFloat(el.style.top),r=parseFloat(el.style['--side'])
+  assert.equal(y+parseFloat(el.style['--base-bottom']),base)
+  for(const {style:s} of badges)assert.ok(y+s['--dy']*r+(.5-.32)*32<base)
+ }
+ console.log('PASS fixed badge size, pinned toolbar anchor and overflow across zoom changes')
+}

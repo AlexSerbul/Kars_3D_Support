@@ -2311,6 +2311,22 @@ export function projectLight(x,y,z){
   const p=new V(x,y,-z).project(cam)
   return [(p.x+1)*innerWidth/2,(1-p.y)*innerHeight/2,p.z]
 }
+// Only the pinned HUD needs the low point of the projected sole and bevel.
+const baseClip=new T.Matrix4()
+export function baseBottom(pawn,bottom){
+ const base=pawn.children[0],indices=base.geometry.userData.lowerEdge
+ if(!indices||!base.visible)return bottom
+ base.updateWorldMatrix(true,false)
+ const m=baseClip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(base.matrixWorld).elements
+ const pos=base.geometry.attributes.position
+ let low=bottom
+ for(const i of indices){
+  const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
+  const w=m[3]*x+m[7]*y+m[11]*z+m[15]
+  if(w>cam.near)low=Math.max(low,(1-(m[1]*x+m[5]*y+m[9]*z+m[13])/w)*innerHeight/2)
+ }
+ return low
+}
 export function project(x,y,z){
   const q=new V(x,y,-z).project(cam)
   return [(q.x+1)*innerWidth/2,(1-q.y)*innerHeight/2]

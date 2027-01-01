@@ -41,10 +41,11 @@ function build(shape){
  function bevel(...rows){
   let prev
   for(const row of rows){const next=ring(...row);if(prev)band(prev,next);prev=next}
+  return prev
  }
  const sole=ring(.468,0,0x22222b),origin=point(0,0,0,0x22222b)
  for(let i=0;i<n;i++)indices.push(origin,sole[(i+1)%n],sole[i])
- bevel([.468,0,0x20212b],[.5,.14,0x35333b])
+ const rim=bevel([.468,0,0x20212b],[.5,.14,0x35333b])
  bevel([.5,.14,0x292934],[.5,.32,0x34333c])
  bevel([.5,.32,0x514f56,.28],[.485,.45,0x383640])
  bevel([.485,.45,0x26232c],[.485,.55,0x22212c])
@@ -73,6 +74,7 @@ function build(shape){
  slate([...arc(a,b),...arc(c,d)],0x484951,0x50515a)
  slate(arc(d,n+a),0x45454c,0x4a494e)
  const g=new T.BufferGeometry()
+ g.userData.lowerEdge=[...sole,...rim]
  g.name='Worked iron and slate / '+shape
  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
  g.setAttribute('color',new T.Float32BufferAttribute(color,3))

@@ -144,7 +144,7 @@ function redraw(){
     const edge=v.project(q.x+v.miniDiameter(pawn.userData)/2,q.y,-q.z)
     const edgeZ=v.project(q.x,q.y,-q.z+v.miniDiameter(pawn.userData)/2)
     const radius=Math.hypot(edge[0]-bottom[0],edgeZ[0]-bottom[0])
-    placeRing(el,p,bottom,radius)
+    placeRing(el,p,bottom,radius,id===pinned?v.baseBottom(pawn,bottom[1]):null)
     el.style.zIndex=id===hover?.id?3:id===pinned?2:1
    }
  }
