@@ -53,6 +53,10 @@ function inside(p,poly){
  return hit
 }
 const polygon=o=>o.points.map(p=>({x:p.x,y:o.y,z:p.y}))
+// Retain sight edges as for seats. Full-size beds also have the sleep tag.
+const yieldingTags=new Set(['seat','bench','bush','shrub','thicket','undergrowth','bedroll','sleeping-bag','litter','fungi'])
+const yieldingProps=new Set(['Chair','Open bedroll','Autumn litter','Stacked leather hides','Hemp coil'])
+const overlapsToken=(p,r,h,t)=>p.y<t.y+t.height-eps&&p.y+h>t.y+eps&&flat(p,t)<r+t.radius-eps
 const sizes={'Round pillar':[2,2,10],'Square pillar':[2,2,10],Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
 export function footprint(f){
  const spec=legacyName(f)?null:catalog.get(f.asset),[x,y,z]=spec?.physicalSizeFeetXYZ??[0,0,0]
@@ -181,19 +185,22 @@ export function geometry(map){
   if(f.rail)for(const {p,q,post} of railRuns(map.objects,f,map.fixtures)){
    if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,'rail')
   }
-  // Seats retain their mounting footprint but do not obstruct movement.
   const asset=legacyName(f)??f.asset
   const spec=catalog.get(f.asset),tags=spec?.tags??[]
   if(!f.mount||!Object.hasOwn(sizes,asset)&&(!spec||spec.collision==='none'||spec.mount!=='ground'||tags.some(k=>['floor','floor-decor','grass','foliage'].includes(k))))continue
-  const seat=asset==='Chair'||tags.includes('seat')||tags.includes('bench')
+  const passable=yieldingProps.has(asset)||tags.some(tag=>yieldingTags.has(tag))
   let {w,d,h}=footprint(f)
   const {center:p,heading:r=0,scale:s=1}=f.mount
   if(!tags.includes('log')&&(tags.includes('tree')||tags.includes('trees')))w=d=Math.min(2.4,Math.min(w,d)*.17)
   if(!w||!d||!h)continue
-  if(!seat)addVolume({x:p.x,z:p.z,c:Math.cos(r),s:Math.sin(r),w:w*s/2,d:d*s/2,base:p.y,top:p.y+(f.height??h*s)})
+  const box={x:p.x,z:p.z,c:Math.cos(r),s:Math.sin(r),w:w*s/2,d:d*s/2,base:p.y,top:p.y+(f.height??h*s)}
+  if(!passable)addVolume(box)
   const points=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>({
    x:p.x+s*(a*w*Math.cos(r)-b*d*Math.sin(r))/2,y:p.y,z:p.z+s*(a*w*Math.sin(r)+b*d*Math.cos(r))/2}))
-  points.forEach((a,i)=>edge(a,points[(i+1)%4],0,p.y,p.y+(f.height??h*s),seat?'seat':'prop'))
+  points.forEach((a,i)=>{
+   edge(a,points[(i+1)%4],0,p.y,box.top,passable?'seat':'prop')
+   if(!passable)edges.at(-1).box=box
+  })
  }
  const decks=cellarDecks(map).map(polygon)
  const excavated=p=>decks.some(poly=>inside(p,poly))
@@ -284,7 +291,29 @@ export function geometry(map){
   const u=Math.abs(x*box.c+z*box.s)-box.w,v=Math.abs(z*box.c-x*box.s)-box.d
   return u<0&&v<0||Math.max(0,u)**2+Math.max(0,v)**2<(r-eps)**2
  }
- function walk(a,b,r,h,others=[]){
+ // Only the actual start grants exemptions. Search nodes cannot acquire
+ // new ones and later routes share no mutable collision state.
+ function departure(a,b,r,h,fly){
+  const skip=new Set(),radius=fly?r:Math.max(0,r-.01)
+  for(let x=Math.floor((a.x-r)/10);x<=Math.floor((a.x+r)/10);x++)
+   for(let z=Math.floor((a.z-r)/10);z<=Math.floor((a.z+r)/10);z++){
+    const key=x+':'+z
+    for(const box of volumes.get(key)??[]){
+     if(box.step||!overlaps(box,a,radius,h))continue
+     if(overlaps(box,b,radius,h))return null
+     skip.add(box)
+    }
+    // Brushing a wall is insufficient. Only a centre embedded in the
+    // wall can leave that segment. Closed doors remain authoritative.
+    for(const e of bins.get(key)??[]){
+     if(e.type!=='solid'||!e.r||a.y>=e.top||a.y+h<=e.base||pointGap(a,e.a,e.b)>=e.r)continue
+     if(b.y<e.top&&b.y+h>e.base&&pointGap(b,e.a,e.b)<r+e.r-eps)return null
+     skip.add(e)
+    }
+   }
+  return skip
+ }
+ function walk(a,b,r,h,others=[],skip){
   const t=map.terrain
   const follows=t?.samples&&onTerrain(a)&&onTerrain(b)
   if(Math.abs(a.y-b.y)>1.01&&!follows)return false
@@ -299,8 +328,8 @@ export function geometry(map){
    const z1=b.x===a.x?a.z:at(10*x-r),z2=b.x===a.x?b.z:at(10*x+10+r)
    for(let z=Math.floor((Math.min(z1,z2)-r)/10);z<=Math.floor((Math.max(z1,z2)+r)/10);z++){
     const key=x+':'+z
-    for(const box of volumes.get(key)??[])boxes.add(box)
-    for(const e of bins.get(key)??[])if(e.type!=='seat'&&e.right>=left&&e.left<=right&&e.front<=back&&e.back>=front)nearby.add(e)
+    for(const box of volumes.get(key)??[])if(!skip?.has(box))boxes.add(box)
+    for(const e of bins.get(key)??[])if(e.type!=='seat'&&e.right>=left&&e.left<=right&&e.front<=back&&e.back>=front&&!skip?.has(e.box??e))nearby.add(e)
    }
   }
   let prior
@@ -356,11 +385,11 @@ export function geometry(map){
  }
  // Only an authored stair chain can use the nominal square between
  // wall centrelines. The approach and departure still use full walk().
- function stairClear(a,b,stops,r,h,others){
+ function stairClear(a,b,stops,r,h,others,skip){
   if(widths.get(stops)<2*r-eps)return false
   const top=stops.at(-1),low=Math.min(a.y,b.y),high=Math.max(a.y,b.y)+h
   for(const e of edges){
-   if(e.type==='seat'||e.base>=high-eps||e.top<=low+eps||e.type==='void')continue
+   if(e.type==='seat'||e.base>=high-eps||e.top<=low+eps||e.type==='void'||skip.has(e.box??e))continue
    if(e.type==='foundation'&&entries.get(stops)?.stairs.slab===e.foundation)continue
    if(e.right<Math.min(a.x,b.x)-r||e.left>Math.max(a.x,b.x)+r||e.front>Math.max(a.z,b.z)+r||e.back<Math.min(a.z,b.z)-r)continue
    if(e.cut){if(breachHit(e,a,b,Math.max(0,r-eps),h))return false;continue}
@@ -427,8 +456,10 @@ export function geometry(map){
   const legal=(u,v)=>!locked.length||!crossesLocked(locked,[u,v],()=>true)
   if(others.some(t=>b.y<t.y+t.height&&b.y+h>t.y&&flat(b,t)<r+t.radius-eps))return null
   // Allies may cross a route but cannot share its destination.
-  others=others.filter(t=>!t.passThrough)
-  if(mode==='fly')return flight().plan(a,b,r,h,others,legal)
+  others=others.filter(t=>!t.passThrough&&!overlapsToken(a,r,h,t))
+  const skip=departure(a,b,r,h,mode==='fly')
+  if(!skip)return null
+  if(mode==='fly')return flight().plan(a,b,r,h,others,legal,skip)
   // A native correction midway through a tread animation has a real
   // interpolated elevation. Accept only points along the authored path.
   // A generated entry is straight. Project onto its grade for the step
@@ -461,7 +492,7 @@ export function geometry(map){
   }
   const grounded=p=>Math.abs((surface(p)??Infinity)-p.y)<.11||flights.some(stops=>stairIndex(stops,p)!==null)
   if(!grounded(a)||!grounded(b))return null
-  const valid=(x,y)=>legal(x,y)&&walk(x,y,r,h,others)
+  const valid=(x,y)=>legal(x,y)&&walk(x,y,r,h,others,skip)
   const sameBand=(u,v)=>Math.abs(u.y-v.y)<=1.01||map.terrain?.samples&&onTerrain(u)&&onTerrain(v)
   // PlaneGeometry changes slope at cell boundaries and the u=v diagonal.
   // Keep true crests and hollows; an evenly sampled chord can miss them
@@ -596,7 +627,7 @@ export function geometry(map){
        }
       }
       const crossing=[approach.at(-1),...run,end]
-      if(crossing.some((p,k)=>k&&(!legal(crossing[k-1],p)||!stairClear(crossing[k-1],p,stops,r,h,others))))continue
+      if(crossing.some((p,k)=>k&&(!legal(crossing[k-1],p)||!stairClear(crossing[k-1],p,stops,r,h,others,skip))))continue
       const path=[...route,...approach.slice(1),...run,end]
       if(goal!=null)return path
       seen.add(end)
@@ -703,7 +734,7 @@ export function trigger(action,inside){
 // preview, shared path and advisory markers never contain unseen blockers.
 export function contactPath(start,points,blockers){
  if(!blockers.length)return points
- const expanded=blockers.map(b=>({...b,y:b.y-start.height+eps,
+ const expanded=blockers.filter(t=>!overlapsToken(start,start.radius,start.height,t)).map(b=>({...b,y:b.y-start.height+eps,
   height:b.height+start.height-2*eps,radius:b.radius+start.radius-eps}))
  for(let i=0;i<points.length;i++){
   const a=points[i-1]??start,b=points[i]

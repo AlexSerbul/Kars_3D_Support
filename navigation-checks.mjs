@@ -1,7 +1,7 @@
 // node navigation-checks.mjs [local Tavern export]
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {geometry,nearby} from './navigation.mjs'
+import {geometry,nearby,contactPath} from './navigation.mjs'
 import {alliedTravel,freeStop,mayRedirect} from './walk.mjs'
 import {catalog} from './core-index.mjs'
 import {terrainHeight} from './terrain.mjs'
@@ -37,7 +37,42 @@ for(const other of [ally,foe]){
  self.onmessage({data:{seq:1,input:{route:structuredClone(route)}}})
  assert.deepEqual(result.path,hall.plan(...route))
 }
+const fixture=(asset,x=0)=>({asset,mount:{center:p(x),scale:1,heading:.57}})
+const trapped={...corridor,fixtures:[fixture('Table')]}
+const table=geometry(trapped)
+for(const mode of ['walk','fly']){
+ const route=[body(p(0)),end,1.5,5,[foe],mode,[]]
+ assert.deepEqual(table.plan(...route),[route[0],end])
+ assert.ok(hall.plan(body(p(-1)),end,1.5,5,[foe],mode))
+ assert.equal(table.plan(p(0),p(.5),1.5,5,[],mode),null)
+ assert.equal(hall.plan(p(0),p(1),1.5,5,[foe],mode),null)
+ self.onmessage({data:{map:structuredClone(trapped)}})
+ self.onmessage({data:{seq:2,input:{route:structuredClone(route)}}})
+ assert.deepEqual(result.path,table.plan(...route))
+}
+assert.equal(table.plan(start,end,1.5,5),null)
+assert.equal(table.plan(end,p(0),1.5,5),null)
+assert.equal(table.plan(p(0),p(9),1.5,5,[body(p(5))]),null)
+assert.equal(geometry({...trapped,fixtures:[fixture('Table'),fixture('Table',6)]}).plan(p(0),p(9.9),1.5,5),null)
+assert.equal(hall.plan(p(-3),end,1.5,5,[foe]),null)
+const wall={kind:'Wall',rise:10,y:0,points:[{x:0,y:-4},{x:0,y:4}],openings:[]}
+const walled=geometry({...corridor,objects:[wall]})
+assert.ok(walled.plan(p(0),end,1.5,5))
+assert.equal(walled.plan(start,end,1.5,5),null)
+assert.equal(walled.plan(p(-1),end,1.5,5),null)
+const door={hinge:p(4,0,-4),closed:p(4,0,4),height:10}
+assert.equal(geometry({...trapped,doors:[door]}).plan(p(0),end,1.5,5),null)
+assert.deepEqual(contactPath(body(p(0)),[end],[foe]),[end])
+assert.ok(contactPath(body(p(0)),[end],[foe,body(p(5))]).at(-1).x<2)
+for(const tag of ['bush','thicket','undergrowth','bedroll']){
+ const id='kars-strahd-environments:object-test'
+ const props=[{id,mount:'ground',tags:[tag],physicalSizeFeetXYZ:[4,3,4]}]
+ self.onmessage({data:{map:{...corridor,fixtures:[fixture(id)]},props}})
+ self.onmessage({data:{seq:3,input:{route:[start,end,1.5,5,[],'walk',[]]}}})
+ assert.deepEqual(result.path,[start,end])
+}
 delete globalThis.self
+console.log('PASS escape initial overlaps, distinct obstacles, occupied stops, flight and worker parity')
 assert.ok(!freeStop(p(0),start,[ally])&&freeStop(p(3),start,[ally]))
 assert.ok(hall.plan(start,end,1.5,5,[ally],'fly'))
 assert.equal(hall.plan(start,p(0),1.5,5,[ally],'fly'),null)
@@ -46,11 +81,15 @@ console.log('PASS teammate transit, occupied stops, opponents, redirect selectio
 let total=0
 for(const [asset,spec] of catalog){
  if(spec.mount!=='ground')continue
- const pass=spec.tags.some(t=>['seat','bench','floor','floor-decor','grass','foliage'].includes(t))
+ const pass=['Open bedroll','Hazel bush','Low juniper','Wild rose bush','Amber sumac','Boxwood hedge','Berry thicket','Scattered bones','Scree fan','Scarlet caps','Mooncap colony','Shelf fungus','Autumn litter','Stacked leather hides','Hemp coil'].includes(asset)||spec.tags.some(t=>['seat','bench','floor','floor-decor','grass','foliage'].includes(t))
  const f={asset,mount:{center:p(1),scale:1.3,heading:Math.PI*.37}}
  const g=geometry({...ground,fixtures:[f]})
  assert.equal(g.walk(p(1),p(1),1.5,5),pass,asset)
  assert.equal(g.walk(p(-12),p(12),1.5,5),pass,asset)
+ if(pass){
+  assert.ok(g.plan(p(-12),p(1),1.5,5),asset)
+  assert.ok(g.flight().free(p(-12),p(12),1.5,5,[]),asset)
+ }
  total++
 }
 console.log('PASS',total,'ground props, rotated and scaled')

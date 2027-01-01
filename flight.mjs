@@ -59,7 +59,7 @@ export function airspace(map,edges,floors,terrain,{inside,mix,gap,length}){
   const hull=half(pts).concat(half(pts.reverse())),zero={x:0,y:0,z:0}
   return inside(zero,hull)||close(zero,zero,hull,r)
  }
- function free(a,b,r,h,others){
+ function free(a,b,r,h,others,skip){
   r-=.0005
   const x=Math.min(a.x,b.x)-r,X=Math.max(a.x,b.x)+r,z=Math.min(a.z,b.z)-r,Z=Math.max(a.z,b.z)+r
   const far=e=>x>e.right||X<e.left||z>e.back||Z<e.front
@@ -67,7 +67,7 @@ export function airspace(map,edges,floors,terrain,{inside,mix,gap,length}){
    const range=interval(a,b,e.base-h+.0005,e.top-.0005)
    return range&&gap(mix(a,b,range[0]),mix(a,b,range[1]),p,q)<r+e.r
   }
-  for(const e of edges)if(e.type!=='seat'&&e.type!=='void'&&!far(e)&&(e.cut?breachHit(e,a,b,Math.max(0,r),h):hits(e,e.a,e.b)))return false
+  for(const e of edges)if(e.type!=='seat'&&e.type!=='void'&&!far(e)&&!skip?.has(e.box??e)&&(e.cut?breachHit(e,a,b,Math.max(0,r),h):hits(e,e.a,e.b)))return false
   for(const o of others)if(hits({base:o.y,top:o.y+o.height,r:o.radius},o,o))return false
   for(const f of solids){
    if(far(f))continue
@@ -84,8 +84,8 @@ export function airspace(map,edges,floors,terrain,{inside,mix,gap,length}){
   }
   return true
  }
- function plan(a,b,r,h,others,legal=()=>true){
-  const valid=(p,q)=>legal(p,q)&&free(p,q,r,h,others)
+ function plan(a,b,r,h,others,legal=()=>true,skip){
+  const valid=(p,q)=>legal(p,q)&&free(p,q,r,h,others,skip)
   if(!valid(a,a)||!valid(b,b))return null
   if(valid(a,b))return [a,b]
   // A deck lip often blocks a diagonal even with an open vertical shaft.
