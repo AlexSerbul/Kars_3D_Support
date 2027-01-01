@@ -30,6 +30,8 @@ In Play, the camera stays near the map. Below an overhead floor or roof you can 
 
 The GM selects **3D shader style** in the Kars 3D Support settings. Core is the default. Grim adds cool shadows, warm firelight and pale blue fog around terrain edges. The world choice applies in Play and Build. It does not modify the scene.
 
+Grim prepares the two fog images in the background when you join with 3D enabled. Scene changes reuse them for both closing and opening. Core skips this download.
+
 Use Foundry's **Preload Scene** before moving the group. Foundry handles the broadcast and its usual sounds and textures. Each client with 3D enabled also prepares scenery, surface maps and eligible figures from the published 3D scene in the background. Players only preload their own non-hidden figures. Other figures wait for normal Play visibility. The cache is local and bounded, so a large scene or a changed asset can still require loading on entry. Preloading does not open the map or run a fog transition.
 
 When leaving Grim Play for a different scene, mist gathers over the old view for about one second. A new 3D view stays covered until its visibility check and first rendered frame are ready. Reduced motion skips the animated transition. Redrawing the same scene does not trigger the closing effect.

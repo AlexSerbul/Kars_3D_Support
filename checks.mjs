@@ -2368,3 +2368,36 @@ import {playElevations} from './rooms.mjs'
  }
  console.log('PASS fixed badge size, pinned toolbar anchor and overflow across zoom changes')
 }
+
+{
+ const {preloadFog}=await import('./fog-curtain.mjs?check')
+ const {readFile}=await import('node:fs/promises')
+ const saved={fetch:globalThis.fetch,Image:globalThis.Image,CSS:globalThis.CSS}
+ const calls=[]
+ let fail=true,decoded=0
+ try{
+  globalThis.CSS={supports:()=>true}
+  globalThis.Image=class{async decode(){assert.match(this.src,/^blob:/);decoded++}}
+  globalThis.fetch=async url=>{
+   calls.push(url.pathname.split('/').pop())
+   if(fail&&url.pathname.endsWith('hole.png'))return new Response(null,{status:404})
+   const bytes=await readFile(url)
+   assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[320,320])
+   return new Response(bytes,{headers:{'Content-Type':'image/png'}})
+  }
+  assert.equal(await preloadFog(),false)
+  fail=false
+  const join=preloadFog()
+  assert.equal(preloadFog(),join)
+  assert.equal(await join,true)
+  assert.equal(preloadFog(),join)
+  assert.equal(decoded,3)
+  assert.deepEqual(calls,['fog-texture.png','fog-hole.png','fog-texture.png','fog-hole.png'])
+ }finally{
+  for(const [key,value] of Object.entries(saved)){
+   if(value===undefined)delete globalThis[key]
+   else globalThis[key]=value
+  }
+ }
+ console.log('PASS fog join preload, shared decode, failed asset retry and scene reuse')
+}

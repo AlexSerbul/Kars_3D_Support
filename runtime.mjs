@@ -3,7 +3,7 @@ import {installPreload} from './preload.mjs'
 import {environmentProps,prepareProps} from './environment.mjs'
 import {modelFor} from './forms.mjs'
 import {installModelActions} from './forms-ui.mjs'
-import {fogCurtain} from './fog-curtain.mjs'
+import {fogCurtain,preloadFog} from './fog-curtain.mjs'
 import {sceneProgress} from './loading.mjs'
 import {installBaseShape} from './base-choice.mjs'
 import {installGhost,isGhost,setGhost,toggleButton} from './ghost.mjs'
@@ -656,7 +656,7 @@ Hooks.once('init',()=>{
   ['fps','3D FPS cap',30,{min:15,max:60,step:5}]
  ])game.settings.register(id,key,{name,scope:'client',config:true,type:typeof value==='boolean'?Boolean:Number,default:value,...(range?{range}:{}),requiresReload:key==='aa',onChange:()=>key==='fogSoftness'?v?.updateFog():v?.quality()})
  game.settings.register(id,'tokenShadows',{name:'3D token shadows',hint:'Simple adds a soft shadow beneath each token. Dynamic casts shadows from the miniature. Both require 3D shadows.',scope:'client',config:true,type:String,choices:{simple:'Simple',dynamic:'Dynamic'},default:'simple',onChange:()=>v?.quality()})
- game.settings.register(id,'shaderStyle',{name:'3D shader style',hint:'Choose the lighting and materials for all 3D scenes in this world. Core preserves the original look. Grim adds cooler shadows, warm firelight and atmospheric depth.',scope:'world',config:true,restricted:true,type:String,choices:{core:'Core',grim:'Grim'},default:'core',onChange:style=>{styleCurtain(style);v?.invalidate()}})
+ game.settings.register(id,'shaderStyle',{name:'3D shader style',hint:'Choose the lighting and materials for all 3D scenes in this world. Core preserves the original look. Grim adds cooler shadows, warm firelight and atmospheric depth.',scope:'world',config:true,restricted:true,type:String,choices:{core:'Core',grim:'Grim'},default:'core',onChange:style=>{if(style==='grim'&&game.settings.get(id,'enabled'))preloadFog();styleCurtain(style);v?.invalidate()}})
  game.settings.register(id,'vignette',{name:'3D camera vignette (%)',hint:'Darken the corners of the 3D scene on this client. Set to 0 to turn it off. The center and interface stay unchanged.',scope:'client',config:true,type:Number,default:8,range:{min:0,max:20,step:1},onChange:value=>v?.vignette(value)})
  game.settings.register(id,'adaptive',{name:'Adaptive 3D resolution',hint:'Limit the 3D buffer before applying 3D resolution (%). At 16:9 the limits are 1920 × 1080 at rest and about 1066 × 600 in motion. Turn off to use the selected percentage of the viewport at all times.',scope:'client',type:Boolean,default:true,config:true,onChange:()=>v?.quality()})
  game.settings.register(id,'movementSpeed',{name:'Token Movement Animation Speed',hint:'Feet per second for new 3D movement. Does not change rules or action costs.',scope:'world',config:true,type:new foundry.data.fields.NumberField({nullable:false,min:5,max:100,step:5}),default:20})
@@ -668,7 +668,8 @@ Hooks.once('init',()=>{
   hint:'Requires “Skip covered 2D drawing in 3D”. Applies to individual fog in 3D Play. Leave off if another module needs the live 2D image.',
   onChange:()=>{if(visible)coverStage()}
  })
- game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>{if(on)start();else stop()}})
+ game.settings.register(id,'enabled',{name:'Use 3D on Kars scenes',scope:'client',type:Boolean,default:true,config:true,onChange:on=>{if(on){if(game.settings.get(id,'shaderStyle')==='grim')preloadFog();start()}else stop()}})
+ if(supported()&&game.settings.get(id,'enabled')&&game.settings.get(id,'shaderStyle')==='grim')preloadFog()
  game.keybindings.register(id,'cancel',{
   name:'Cancel active 3D interaction',editable:[{key:'Escape'}],
   precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,
