@@ -1,10 +1,10 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.54
+## Kars 3D Support 0.4.55
 
 Each player can choose **3D token shadows** in Kars 3D Support settings. **Simple** (default) draws soft circles beneath tokens. **Dynamic** restores directional miniature shadows and self-shadowing. Changes take effect immediately. The **3D shadows** switch disables both token and scenery shadows.
 
-Pair with Scene Editor 0.1.29 for outdoor mist, grass density, broken walls, barred gates, fitted pillars and cellars. The optional environment pack supplies additional scenery and winter materials. Players can use published scenes with the Editor disabled.
+Pair with Scene Editor 0.1.30 for weather controls, grass density, broken walls, barred gates, fitted pillars and cellars. The optional environment pack supplies additional scenery and winter materials. Players can use published scenes with the Editor disabled.
 
 In Build, open **Weather** on the left toolbar. Adjust **Outdoor mist**, **Outdoor rain** and **Mud & puddles** independently. Set any to 0% to turn it off. Mud darkens exposed terrain and roads. Puddles spread across gentler ground and collect in wheel ruts. The pattern stays in place when you adjust the slider, even with rain off. Rain stops at roofs and upper floors, including balconies. Authoring rain requires the paired Scene Editor with the Weather tab. Players only need the updated Support module. Mist is lighter near the camera and reaches its usual density at 48 feet. Mist follows open air under balconies and walkways. Enclosed rooms stay clear. At zero, Grim still softens terrain edges. Generated grass follows the ground pattern and leaves road crossings clear. Changing density preserves the seed. Winter hides the blades while the winter textures are installed.
 
