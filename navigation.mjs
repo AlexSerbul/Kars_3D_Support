@@ -58,6 +58,19 @@ const yieldingTags=new Set(['seat','bench','bush','shrub','thicket','undergrowth
 const yieldingProps=new Set(['Chair','Open bedroll','Autumn litter','Stacked leather hides','Hemp coil'])
 const overlapsToken=(p,r,h,t)=>p.y<t.y+t.height-eps&&p.y+h>t.y+eps&&flat(p,t)<r+t.radius-eps
 const sizes={'Round pillar':[2,2,10],'Square pillar':[2,2,10],Table:[5,3,3],Shelf:[4,1.4,6],Bed:[4,7,2.5],Chest:[3,1.8,2],Chair:[1.8,1.8,3.25]}
+// The inspector and routing use one default. Missing models and pure lights
+// have no footprint. Movement overrides never create or remove sight edges.
+function sightFootprint(asset,spec){
+ return Object.hasOwn(sizes,asset)||spec?.collision!=='none'&&spec?.mount==='ground'&&
+  !spec.tags.some(k=>['floor','floor-decor','grass','foliage'].includes(k))
+}
+export function blocksMovement(f){
+ if(f.rail)return f.blocksMovement!==false
+ const asset=legacyName(f)??f.asset,spec=catalog.get(f.asset)
+ if(!f.mount||!spec&&!Object.hasOwn(sizes,asset))return null
+ if(typeof f.blocksMovement==='boolean')return f.blocksMovement
+ return sightFootprint(asset,spec)&&!yieldingProps.has(asset)&&!spec?.tags.some(tag=>yieldingTags.has(tag))
+}
 export function footprint(f){
  const spec=legacyName(f)?null:catalog.get(f.asset),[x,y,z]=spec?.physicalSizeFeetXYZ??[0,0,0]
  // The crosshead is above the walking lane. Use the foot for walking clearance.
@@ -183,12 +196,12 @@ export function geometry(map){
  doors(map.doors)
  for(const f of map.fixtures){
   if(f.rail)for(const {p,q,post} of railRuns(map.objects,f,map.fixtures)){
-   if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,'rail')
+   if(!post)edge(p,q,.1,Math.min(p.y,q.y)-1.26,Math.max(p.y,q.y)+.1,blocksMovement(f)?'rail':'seat')
   }
   const asset=legacyName(f)??f.asset
   const spec=catalog.get(f.asset),tags=spec?.tags??[]
-  if(!f.mount||!Object.hasOwn(sizes,asset)&&(!spec||spec.collision==='none'||spec.mount!=='ground'||tags.some(k=>['floor','floor-decor','grass','foliage'].includes(k))))continue
-  const passable=yieldingProps.has(asset)||tags.some(tag=>yieldingTags.has(tag))
+  const passable=!blocksMovement(f),sight=sightFootprint(asset,spec)
+  if(!f.mount||f.rail||passable&&!sight)continue
   let {w,d,h}=footprint(f)
   const {center:p,heading:r=0,scale:s=1}=f.mount
   if(!tags.includes('log')&&(tags.includes('tree')||tags.includes('trees')))w=d=Math.min(2.4,Math.min(w,d)*.17)
@@ -200,6 +213,7 @@ export function geometry(map){
   points.forEach((a,i)=>{
    edge(a,points[(i+1)%4],0,p.y,box.top,passable?'seat':'prop')
    if(!passable)edges.at(-1).box=box
+   if(!sight)edges.at(-1).movementOnly=true
   })
  }
  const decks=cellarDecks(map).map(polygon)
@@ -263,7 +277,7 @@ export function geometry(map){
    if(inside(hit,lid.poly)&&!lid.holes.some(poly=>inside(hit,poly)))return false
   }
   for(const e of near){
-   if(e.type==='void'||(sight&&(e.type==='glass'||e.bars)))continue
+   if(e.movementOnly||e.type==='void'||(sight&&(e.type==='glass'||e.bars)))continue
    const dy=b.y-a.y
    if(Math.min(a.y,b.y)>e.top||Math.max(a.y,b.y)<e.base)continue
    if(Math.min(a.x,b.x)>e.right||Math.max(a.x,b.x)<e.left||Math.min(a.z,b.z)>e.back||Math.max(a.z,b.z)<e.front)continue

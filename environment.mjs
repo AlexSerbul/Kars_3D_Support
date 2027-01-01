@@ -56,7 +56,7 @@ export function propGeometry(map){
  const rows=new Map()
  for(const f of map.fixtures??[]){
   const o=props.get(f.asset)
-  if(o?.collision==='footprint')rows.set(o.id,{id:o.id,mount:o.mount,tags:o.tags,physicalSizeFeetXYZ:o.physicalSizeFeetXYZ})
+  if(o&&(o.collision==='footprint'||f.blocksMovement===true))rows.set(o.id,{id:o.id,mount:o.mount,tags:o.tags,physicalSizeFeetXYZ:o.physicalSizeFeetXYZ,collision:o.collision})
  }
  return [...rows.values()]
 }

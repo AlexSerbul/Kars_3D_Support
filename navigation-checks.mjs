@@ -1,7 +1,7 @@
 // node navigation-checks.mjs [local Tavern export]
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {geometry,nearby,contactPath} from './navigation.mjs'
+import {geometry,nearby,contactPath,blocksMovement} from './navigation.mjs'
 import {alliedTravel,freeStop,mayRedirect} from './walk.mjs'
 import {catalog} from './core-index.mjs'
 import {terrainHeight} from './terrain.mjs'
@@ -71,6 +71,46 @@ for(const tag of ['bush','thicket','undergrowth','bedroll']){
  self.onmessage({data:{seq:3,input:{route:[start,end,1.5,5,[],'walk',[]]}}})
  assert.deepEqual(result.path,[start,end])
 }
+// A placement override must not change the asset default or the sight mesh.
+const {propGeometry,workerProps}=await import('./environment.mjs')
+const {validate,landing}=await import('./scene.mjs')
+const deco='kars-strahd-environments:object-decor'
+workerProps([{id:deco,mount:'ground',collision:'none',tags:[],physicalSizeFeetXYZ:[4,2,4]}])
+for(const [asset,defaultBlock] of [['Table',true],['Chair',false],['Hazel bush',false],['Open bedroll',false],['Hearth rug',false],[deco,false]]){
+ const f=fixture(asset),a=p(-8,.02),b=p(8,.02)
+ const map={...corridor,fixtures:[f]},before=geometry(map)
+ assert.equal(blocksMovement(f),defaultBlock,asset)
+ for(const block of [true,false]){
+  f.blocksMovement=block
+  const g=geometry(map),route=[start,end,1.5,5,[],'walk',[]]
+  assert.equal(blocksMovement(f),block,asset)
+  assert.equal(Boolean(g.plan(...route)),!block,asset)
+  assert.equal(g.flight().free(start,end,1.5,5,[]),!block,asset)
+  for(const sight of [true,false]){
+   assert.equal(g.clear(a,b,sight),before.clear(a,b,sight),asset)
+   assert.equal(g.clear.bundle(body(a),body(b))(a,b,sight),before.clear(a,b,sight),asset)
+  }
+  if(asset===deco){
+   const props=propGeometry(map)
+   self.onmessage({data:{map:structuredClone(map),props}})
+   self.onmessage({data:{seq:4,input:{route:structuredClone(route)}}})
+   assert.deepEqual(result.path,g.plan(...route))
+  }
+ }
+ assert.equal(blocksMovement(fixture('Table')),true)
+}
+workerProps([])
+const deck={id:'deck',kind:'Floor',y:0,closed:true,points:[{x:0,y:-5},{x:0,y:5},{x:9,y:5},{x:9,y:-5}]}
+const rail={host:'deck',asset:'Railing',scale:1,rail:{side:1,gaps:[],nodes:[0,10]}}
+const railing=()=>geometry({...ground,objects:[deck],fixtures:[rail]})
+assert.equal(railing().walk(start,end,1.5,5),false)
+rail.blocksMovement=false
+assert.ok(railing().walk(start,end,1.5,5))
+assert.equal(blocksMovement(fixture('Light')),null)
+const invalid=landing()
+invalid.fixtures.push({...fixture('Table'),blocksMovement:'false'})
+assert.ok(validate(invalid).includes('Invalid fixtures'))
+console.log('PASS per-placement movement overrides, railings, unchanged sight, environment worker and validation')
 delete globalThis.self
 console.log('PASS escape initial overlaps, distinct obstacles, occupied stops, flight and worker parity')
 assert.ok(!freeStop(p(0),start,[ally])&&freeStop(p(3),start,[ally]))

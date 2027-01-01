@@ -64,7 +64,7 @@ export function validate(s){
   if(o?.kind==='Wall'&&(!number(o.rise)||!Array.isArray(o.openings)||!o.openings.every(x=>number(x?.distance)&&number(x.width)&&number(x.height)&&x.width>0&&x.height>0&&(x.type!=="breach"||validCut(o,x)))))errors.push('Invalid wall')
  }
  for(const o of s.objects)if(o?.kind==='FloorCut'&&!s.objects.some(f=>f?.kind==='Floor'&&f.id===o.floorOwner))errors.push('Orphan opening')
- if(!Array.isArray(s.fixtures)||s.fixtures.length>8192||!s.fixtures.every(f=>f&&(!f.mount||point(f.mount.center)&&number(f.mount.heading)&&number(f.mount.scale))))errors.push('Invalid fixtures')
+ if(!Array.isArray(s.fixtures)||s.fixtures.length>8192||!s.fixtures.every(f=>f&&(f.blocksMovement===undefined||typeof f.blocksMovement==='boolean')&&(!f.mount||point(f.mount.center)&&number(f.mount.heading)&&number(f.mount.scale))))errors.push('Invalid fixtures')
  if(!Array.isArray(s.doors)||!s.doors.every(d=>unique(d)&&point(d.hinge)&&point(d.closed)&&point(d.swung)&&typeof d.open==='boolean'))errors.push('Invalid door')
  return errors
 }
