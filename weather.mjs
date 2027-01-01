@@ -268,6 +268,8 @@ export function weatherShader(shader,figure=false){
    float height=1.-smoothstep(0.,6.+16.*body,h);
    float density=(.09+.58*smoothstep(.16,.88,body))*height;
    float falloff=.52+.48*smoothstep(6.,70.,distanceToEye);
+   // Fade only the nearby weather banks. Keep distant haze and the terrain border intact.
+   falloff*=mix(.27,1.,smoothstep(5.,48.,distanceToEye));
    vec3 veil=mix(vec3(.54,.685,.8),vec3(.069,.106,.159),weatherState.y);
    result=mix(c,veil,density*exposure*falloff*weatherState.x*${figure?'.46':'1.'});
   }
