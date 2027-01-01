@@ -1,6 +1,6 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.52
+## Kars 3D Support 0.4.53
 
 Each player can choose **3D token shadows** in Kars 3D Support settings. **Simple** (default) draws soft circles beneath tokens. **Dynamic** restores directional miniature shadows and self-shadowing. Changes take effect immediately. The **3D shadows** switch disables both token and scenery shadows.
 
