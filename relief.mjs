@@ -213,9 +213,7 @@ export function relief(mat,kind,index,changed){
   if(kind==='deck'){
    // Replace the old .035 ft board boxes at their visible top plane.
    // Leave the navigation slab and its ray intersections unchanged.
-   shader.uniforms.deckTop={value:mat.userData.deckTop}
-   shader.vertexShader='uniform float deckTop;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\n if(position.y>=deckTop-.0001)transformed.y+=.0175;')
+   liftDeck(shader,mat.userData.deckTop)
   }
   if(kind==='join')shader.uniforms.frameTints={value:mat.userData.frameTints??[-2,-2]}
   const vary=(kind==='join'?'flat varying highp float frameTint;':'')+(paired?'flat varying vec2 finishColor;':'')+(kind==='door'?'varying vec2 doorEdge;varying vec2 detailUV;flat varying float reliefSurface;':mapped?'varying vec2 detailUV;flat varying float reliefSurface;':wall?'flat varying float reliefSide;flat varying vec2 ends;':'flat varying float reliefSurface;')
@@ -472,7 +470,7 @@ const wetSoil=`
   // the projected wavelength falls below a pixel.
   vec2 waveUV=turn*p*vec2(1.6,7.2)+ripple*1.7;
   float fade=1.-smoothstep(.25,1.1,length(fwidth(waveUV)));
-  float wave=(frostNoise(waveUV)-.5)*fade;
+  float wave=pool>0.&&fade>0.?(frostNoise(waveUV)-.5)*fade:0.;
   float lip=4.*pool*(1.-pool);
   skyPatch=(.53+.44*ripple+.22*grit+.42*wave)*(1.+lip*.33);
   grainData.g+=pool*.042*wave;
@@ -484,3 +482,10 @@ const wetReflection=`
   outgoingLight+=pool*skyPatch*vec3(.57,.74,.94)*(.104+.27*edge)*(1.-.88*weatherState.y);
  }
 `
+
+// Depth and color must agree along the upper edge of every plank slab.
+export function liftDeck(shader,top){
+ shader.uniforms.deckTop={value:top}
+ shader.vertexShader='uniform float deckTop;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+  '#include <begin_vertex>\n if(position.y>=deckTop-.0001)transformed.y+=.0175;')
+}

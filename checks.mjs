@@ -2197,3 +2197,39 @@ import {playElevations} from './rooms.mjs'
  releaseWeather();assert.equal(scene.children.length,0)
  console.log('PASS rain save, shelter heights, cutaway, underground suppression, independent intensity and cleanup')
 }
+
+{
+ const T=await import('./three.module.js')
+ const {lampFloors,fireCurve}=await import('./daylight.mjs')
+ fireCurve()
+ const {karsBase:base,karsBins:bins}=T.ShaderLib.standard.uniforms
+ const collection=Array.from({length:20},(_,i)=>{
+  const l=new T.PointLight(0xffffff,1,2+i)
+  l.position.set(i*19-190,i-10,77-i*12)
+  l.castShadow=i===4||i===8
+  return l
+ })
+ for(const x of [0,517,-269]){
+  lampFloors(collection,new T.Vector3(x,-x,x))
+  const axis=(v,k)=>bins.value[k*32+Math.min(31,Math.max(0,Math.floor((v-base.value[k])/8)))]
+  const candidates=({x,y,z})=>axis(x,0)&axis(y,1)&axis(z,2)
+  const sorted=collection.slice().sort((a,b)=>Number(b.castShadow)-Number(a.castShadow))
+  for(const [i,l] of sorted.entries())for(const direction of ['x','y','z'])for(const sign of [-1,0,1]){
+   const at=l.position.clone()
+   at[direction]+=sign*l.distance
+   assert.equal(!!(candidates(at)&(1<<i)),!l.castShadow)
+  }
+ }
+ for(const l of collection)l.intensity=0
+ lampFloors(collection)
+ assert.ok(bins.value.every(v=>v===0))
+ collection[19].intensity=1;collection[19].distance=0
+ lampFloors(collection)
+ assert.ok(bins.value.every(v=>v===(1<<19)))
+ collection[19].userData.low=2;collection[19].userData.high=7
+ lampFloors(collection,new T.Vector3())
+ assert.equal(bins.value[32],0)
+ assert.equal(bins.value[48],1<<19)
+ assert.equal(bins.value[63],0)
+ console.log('PASS conservative light bins, sorted shadow slots, vertical bands, unbounded and inactive lights')
+}

@@ -269,10 +269,16 @@ export function weatherShader(shader,figure=false){
   float ground=0.,exposure=1.;
   if(weatherBounds.z>0.&&all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
    ground=textureLod(weatherMap,vec3(uv,0.),0.).r;
+   // Four storey thresholds per read. Ignore unused lanes in the
+   // last vector, including data retained from a previous scene.
    int layer=0;
-   for(int i=0;i<weatherCount;i++){
-    if(world.y+.02<weatherFloors[i/4][i%4])break;
-    layer++;
+   for(int i=0;i<weatherCount;i+=4){
+    vec4 floors=weatherFloors[i/4];
+    if(world.y+.02<floors.x)break;
+    if(i+1>=weatherCount||world.y+.02<floors.y){layer+=1;break;}
+    if(i+2>=weatherCount||world.y+.02<floors.z){layer+=2;break;}
+    if(i+3>=weatherCount||world.y+.02<floors.w){layer+=3;break;}
+    layer+=4;
    }
    if(layer>0&&layer<weatherCount)
     exposure=smoothstep(0.,1.,textureLod(weatherMap,vec3(uv,float(layer)),0.).r);

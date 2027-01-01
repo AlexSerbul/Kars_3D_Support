@@ -2,12 +2,28 @@ import * as T from './three.module.js'
 import {lampCapacity} from './light-pool.mjs'
 // Three sorts shadow casters first and keeps insertion order within each
 // group. The same uniform array backs every built-in lit material.
+// Intersect conservative X, Y and Z light lists. The two boundary
+// buckets extend to infinity. Always keep the original summation order.
+const bins=new Int32Array(96),base=new Float32Array(3)
+function occupy(axis,min,max,bit){
+ const offset=axis*32
+ const cell=v=>offset+Math.max(0,Math.min(31,Math.floor((v-base[axis])*.125)))
+ for(let i=cell(min-.1);i<=cell(max+.1);i++)bins[i]|=bit
+}
 const bands=new Float32Array((lampCapacity+2)*2)
 export const fireBowls=new Float32Array(lampCapacity+2)
 export const fireWidths=new Float32Array(lampCapacity+2)
-export function lampFloors(lamps){
+export function lampFloors(lamps,focus){
+ bins.fill(0)
+ if(focus){base[0]=focus.x-128;base[1]=focus.y-128;base[2]=focus.z-128}
  let index=0
  for(const shadow of [true,false])for(const l of lamps)if(l.castShadow===shadow){
+  if(!shadow&&l.intensity&&l.distance>=0&&l.position){
+   const r=l.distance||Infinity,{x,y,z}=l.position,bit=1<<(index>>1)
+   occupy(0,x-r,x+r,bit)
+   occupy(1,Math.max(y-r,l.userData.low??-1e7),Math.min(y+r,l.userData.high??1e7),bit)
+   occupy(2,z-r,z+r,bit)
+  }
   fireBowls[index>>1]=l.userData.beacon?1:0
   fireWidths[index>>1]=l.userData.fireWidth??0
   bands[index++]=l.userData.low??-1e7
@@ -25,8 +41,8 @@ export function fireCurve(){
  if(chunks.lights_pars_begin.includes('karsBright'))return
  if(!chunks.lights_pars_begin.includes(old)||!chunks.lights_fragment_begin.includes(point))throw Error('Unexpected lighting shader')
 
- for(const lib of Object.values(T.ShaderLib))if(lib.uniforms.pointLights)lib.uniforms.karsBands={value:bands}
- chunks.lights_pars_begin='uniform vec2 karsBands['+(lampCapacity+2)+'];\n'+chunks.lights_pars_begin
+ for(const lib of Object.values(T.ShaderLib))if(lib.uniforms.pointLights)Object.assign(lib.uniforms,{karsBands:{value:bands},karsBins:{value:bins},karsBase:{value:base}})
+ chunks.lights_pars_begin='uniform highp ivec4 karsBins[24]; uniform vec3 karsBase; uniform vec2 karsBands['+(lampCapacity+2)+'];\n'+chunks.lights_pars_begin
  const shadows=chunks.shadowmap_pars_fragment
  const at=shadows.indexOf('float getPointShadow(')
  const insert=shadows.indexOf('vec2 offset',at)
@@ -129,7 +145,18 @@ export function fireCurve(){
  }
  #pragma unroll_loop_end
  #if NUM_POINT_LIGHTS > NUM_POINT_LIGHT_SHADOWS
+ #if NUM_POINT_LIGHTS - NUM_POINT_LIGHT_SHADOWS > 3
+ vec3 lampWorld=cameraPosition+geometryPosition*mat3(viewMatrix);
+ ivec3 tileIndex=ivec3(clamp((lampWorld-karsBase)*.125,0.,31.));
+ highp int litList=karsBins[tileIndex.x/4][tileIndex.x%4]&karsBins[8+tileIndex.y/4][tileIndex.y%4]&karsBins[16+tileIndex.z/4][tileIndex.z%4];
+ while(litList!=0){
+  // The lowest set bit is a power of two exactly representable in FP32.
+  int karsIndex=(floatBitsToInt(float(litList&(-litList)))>>23)-127;
+  litList&=litList-1;
+  if(karsIndex>=NUM_POINT_LIGHTS)break;
+ #else
  for(int karsIndex=NUM_POINT_LIGHT_SHADOWS;karsIndex<NUM_POINT_LIGHTS;++karsIndex){
+ #endif
   pointLight=pointLights[karsIndex];
   if(pointLight.distance<0.)break; // End of the packed Build lights.
   ${shade(`

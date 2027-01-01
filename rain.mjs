@@ -77,6 +77,8 @@ const vertexShader=`
    float cover=lid(foot);
    if(cover>floorY+.2&&cover>=opening)alpha=0.;
   }
+  // A zero-alpha streak cannot affect color or depth.
+  if(alpha<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
   vec4 eye=viewMatrix*vec4(world,1.);
   vec3 axis=mat3(viewMatrix)*vec3(-.083,1.,.025);
   vec2 dir=axis.xy*eye.z-eye.xy*axis.z;

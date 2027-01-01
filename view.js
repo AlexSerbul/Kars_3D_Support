@@ -9,7 +9,7 @@ import {paintField,paintMap,updatePaintMap} from './paint.mjs'
 import {roadMap} from './roads.mjs'
 import {legacyName} from './legacy.mjs'
 import {surround as openingTrim,fittings,grille} from './joinery.mjs'
-import {rgb,leaded,readySurfaces,relief,deckIndex,landIndex} from './relief.mjs'
+import {rgb,leaded,readySurfaces,relief,liftDeck,deckIndex,landIndex} from './relief.mjs'
 import {preparePreviews} from './preview.mjs'
 import {shadowCache} from './shadow-cache.mjs'
 import {selectionLayer} from './build-selection.mjs'
@@ -600,6 +600,7 @@ function flush(){
  if(type==='stepStone'||type==='stepWood'||type==='beam')Object.assign(mat.userData,{detail:type,layer:type==='stepStone'?2:1})
  if(type==='entry')Object.assign(mat.userData,{detail:'plinth',layer:1})
  let b=new T.InstancedMesh(shapes[type==="panel"||type==='timber'||type==='entry'||flat?"box":type],mat,transforms.length)
+ if(b.geometry===cube&&mat.isMeshStandardMaterial&&!mat.transparent&&!flat)b.userData.blockDepth=true
  if(type==='panel'||type==='timber'||type!=='quad'&&transforms.some(m=>m.zone)){
   b.geometry=b.geometry.clone()
   b.geometry.setAttribute('karsGroup',new T.InstancedBufferAttribute(Float32Array.from(transforms,m=>m.zone||0),1))
@@ -1415,6 +1416,7 @@ export const resetDraftProps=()=>props.resetMoves()
 export const pickObject=e=>draftWalls?selection.pick(e):null
 export const highlightSelection=ids=>selection.select(draftWalls?ids:[])
 export function releaseProps(){
+ releaseBlocks()
  selection.select([])
  props.clear(false);props.clear(true);releasePreviews()
 }
@@ -1481,7 +1483,7 @@ function lightFrame(now){
    }
   }
  }
- lampFloors(lamps.children)
+ lampFloors(lamps.children,controls.target)
 }
 function shadowLamp(l){
  l.userData.flame=true;l.castShadow=sun.castShadow;l.shadow.autoUpdate=false;l.shadow.needsUpdate=true;l.shadow.mapSize.set(256,256);l.shadow.camera.near=.18
@@ -1908,6 +1910,7 @@ export function patchPaint(data){
  return true
 }
 export function build(a,qa,retainCamera=false,reuse={}){
+ releaseBlocks()
  standalonePaint=reuse.paintable===true
  prepareClimate(a)
  prepareWeather(a)
@@ -2345,6 +2348,88 @@ function showOverhead(){
   }
  }
 }
+// Seed the existing camera depth buffer without rearranging any color
+// draws. No additional target or texture. Never participate in picking,
+// shadows, a floor transition or a miniature cutaway.
+const coversByPart=new WeakMap(),coversNow=[]
+function deckPrepass(m){
+ const cached=coversByPart.get(m)
+ if(cached)return cached.material
+ const deckDepth=new T.MeshBasicMaterial({colorWrite:false})
+ deckDepth.onBeforeCompile=shader=>liftDeck(shader,m.material.userData.deckTop)
+ m.geometry.addEventListener('dispose',()=>deckDepth.dispose())
+ return deckDepth
+}
+const capDepth=new T.MeshBasicMaterial({colorWrite:false,side:T.DoubleSide})
+const wallDepth=new T.MeshBasicMaterial({colorWrite:false})
+// Pack the exact same unit boxes, with the same instance transforms,
+// across materials. Rebuild only when a partition or a cutaway changes.
+let blockDepth
+const groupsDepth=[],identityDepth=new T.Matrix4()
+function releaseBlocks(){
+ groupsDepth.length=0
+ blockDepth?.dispose()
+ blockDepth=null
+}
+function fillBlocks(){
+ let index=0,count=0,changed=false
+ for(const group of levels)if(group.visible)for(const m of group.children){
+  if(!m.userData.blockDepth||!m.visible||!m.count||original.has(m)||!m.material.visible||
+     !m.material.depthWrite||m.material.transparent||m.material.side!==T.FrontSide)continue
+  m.updateWorldMatrix(true,false)
+  if(!identityDepth.equals(m.matrixWorld))continue
+  const attr=m.instanceMatrix
+  if(groupsDepth[index]!==attr||groupsDepth[index+1]!==attr.version||groupsDepth[index+2]!==m.count){
+   groupsDepth[index]=attr;groupsDepth[index+1]=attr.version;groupsDepth[index+2]=m.count
+   changed=true
+  }
+  index+=3;count+=m.count
+ }
+ if(index!==groupsDepth.length){changed=true;groupsDepth.length=index}
+ if(!count)return
+ if(!blockDepth||blockDepth.instanceMatrix.count<count){
+  blockDepth?.dispose()
+  blockDepth=new T.InstancedMesh(cube,wallDepth,2**Math.ceil(Math.log2(count)))
+  blockDepth.frustumCulled=false;blockDepth.renderOrder=-40
+  changed=true
+ }
+ if(changed){
+  let pos=0
+  for(let i=0;i<index;i+=3){
+   const n=16*groupsDepth[i+2]
+   blockDepth.instanceMatrix.array.set(groupsDepth[i].array.subarray(0,n),pos)
+   pos+=n
+  }
+  blockDepth.instanceMatrix.needsUpdate=true
+  blockDepth.count=count
+ }
+ coversNow.push(blockDepth);scene.add(blockDepth)
+}
+function depthFirst(){
+ if(draftWalls||floorFade.y>0||miniRect.z>0||tiles.value>0||!hasRoof)return
+ const add=(m,mat)=>{
+  let part=coversByPart.get(m)
+  if(!part){
+   part=new T.Mesh(m.geometry,mat)
+   part.matrixAutoUpdate=false
+   part.renderOrder=-40
+   coversByPart.set(m,part)
+  }
+  m.updateWorldMatrix(true,false)
+  part.matrix.copy(m.matrixWorld)
+  coversNow.push(part);scene.add(part)
+ }
+ for(const m of levels[2].children){
+  if(!m.userData.roofFaces||!levels[2].visible||!m.visible||original.has(m)||fadingRoofs.has(m))continue
+  if(!m.material.every(mat=>mat.visible&&mat.opacity===1&&mat.depthWrite))continue
+  add(m,capDepth)
+ }
+ fillBlocks()
+ for(const m of surfaces){
+  if(!m.userData.slab||!m.parent?.visible||!m.visible||original.has(m)||!m.material.visible||!m.material.depthWrite)continue
+  if(m.userData.y>0)add(m,m.material.userData.deck==null?wallDepth:deckPrepass(m))
+ }
+}
 export function render(){
  const before=performance.now()
  const revealingRooms=tickRooms(before)
@@ -2375,8 +2460,10 @@ export function render(){
  // receives these materials, so skip their ordinary draws on cached frames.
  const skip=!renderer.shadowMap.enabled||(!renderer.shadowMap.autoUpdate&&!renderer.shadowMap.needsUpdate)
  if(skip)for(const mask of masks.values())mask.visible=false
- try{prepareVeils(pawns);showOverhead();renderer.render(scene,cam)}
+ try{prepareVeils(pawns);showOverhead();depthFirst();renderer.render(scene,cam)}
  finally{
+  for(const part of coversNow)scene.remove(part)
+  coversNow.length=0
   restoreVeils()
   for(let i=0;i<skinRestore.length;i+=2)skinRestore[i].material=skinRestore[i+1]
   skinRestore.length=0
