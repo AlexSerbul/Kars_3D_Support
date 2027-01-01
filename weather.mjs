@@ -239,7 +239,7 @@ export function weatherFrame(now,night,limit=Infinity){
  state.value.z=now*.0001
  return state.value.x>0&&limit>firstOutdoor
 }
-export function weatherShader(shader,figure=false){
+export function weatherShader(shader){
  Object.assign(shader.uniforms,{weatherMap:field,weatherFloors:breaks,weatherCount:bands,weatherBounds:rect,weatherState:state})
  // At partially covered pixels, the pixel center can project far below
  // a thin leg or trim. Interpolate inside the primitive for weather only.
@@ -298,7 +298,7 @@ export function weatherShader(shader,figure=false){
    // Fade only the nearby weather banks. Keep distant haze and the terrain border intact.
    falloff*=mix(.27,1.,smoothstep(5.,48.,distanceToEye));
    vec3 veil=mix(vec3(.54,.685,.8),vec3(.069,.106,.159),weatherState.y);
-   result=mix(c,veil,density*exposure*falloff*weatherState.x*${figure?'.46':'1.'});
+   result=mix(c,veil,density*exposure*falloff*weatherState.x);
   }
   return result;
  }

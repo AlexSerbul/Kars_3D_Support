@@ -1682,10 +1682,15 @@ import {playElevations} from './rooms.mjs'
 
 {
  const T=await import('./three.module.js')
- const {figureFinish,environmentShader}=await import('./grim.mjs')
+ const {figureFinish,environmentShader,terrainMist}=await import('./grim.mjs')
  const shader=()=>({uniforms:{},fragmentShader:T.ShaderLib.standard.fragmentShader})
  const floor=shader()
- environmentShader(floor)
+ environmentShader(floor);terrainMist(floor)
+ const focusDeclaration=src=>{
+  assert.equal(src.split('uniform float grimFocus;').length,2)
+  assert.equal(src.indexOf('grimFocus'),src.indexOf('uniform float grimFocus;')+'uniform float '.length)
+ }
+ focusDeclaration(floor.fragmentShader)
  const original=new T.MeshStandardMaterial({map:new T.Texture()})
  const coat=figureFinish(original)
  assert.notEqual(coat,original)
@@ -1698,13 +1703,19 @@ import {playElevations} from './rooms.mjs'
  for(const m of [coat,ghost]){
   const s=shader()
   m.onBeforeCompile(s)
-  for(const k of ['grimActive','grimFirst','grimCount','grimCuts','grimNight']){
+  for(const k of ['grimActive','grimFirst','grimCount','grimCuts','grimNight','grimFocus','weatherState','weatherMap','weatherFloors','weatherBounds','grimMist','grimTerrain']){
    assert.ok(s.uniforms[k])
    assert.equal(s.uniforms[k],floor.uniforms[k])
   }
   assert.equal(s.fragmentShader.split('bool grimCellar=').length,2)
   assert.equal(s.fragmentShader.split('#include <opaque_fragment>').length,2)
   assert.ok(s.fragmentShader.includes('if(grimActive){'))
+  focusDeclaration(s.fragmentShader)
+  const weather=src=>src.slice(src.indexOf('vec3 bankMist('),src.indexOf('return result;',src.indexOf('vec3 bankMist(')))
+  assert.ok(weather(s.fragmentShader).includes('density*exposure*falloff*weatherState.x);'))
+  assert.equal(weather(s.fragmentShader),weather(floor.fragmentShader))
+  assert.ok(s.fragmentShader.indexOf('outgoingLight=bankMist')>s.fragmentShader.indexOf('*lift*shadow'))
+  assert.ok(s.fragmentShader.includes('farDepth>42.&&weatherExposure>0.'))
  }
  console.log('PASS shared climate, independent pawn shader, texture reuse and owned ghost')
 }

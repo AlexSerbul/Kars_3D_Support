@@ -54,6 +54,7 @@ function climate(shader){
  shader.uniforms.grimCount=count
  shader.uniforms.grimCuts=cuts
  shader.uniforms.grimActive=enabled
+ shader.uniforms.grimFocus=focus
  shader.fragmentShader=`
  #define GRIM_CLIMATE
  uniform float grimBowls[${fireBowls.length}];
@@ -70,11 +71,10 @@ export function environmentShader(shader){
  climate(shader)
  shader.uniforms.grimNight=dusk
  shader.uniforms.grimWidths={value:fireWidths}
- shader.uniforms.grimFocus=focus
  shader.fragmentShader=`
  #define GRIM_SURFACES
- uniform float grimWidths[${fireWidths.length}];
  uniform float grimFocus;
+ uniform float grimWidths[${fireWidths.length}];
  uniform float grimNight;
  vec3 grimLight(vec3 src,vec3 eye,float night){
   float l=dot(src,vec3(.2126,.7152,.0722));
@@ -97,8 +97,8 @@ export function environmentShader(shader){
  #include <opaque_fragment>`)
 }
 
-// Use the authored terrain rectangle in feet. Scenery shares the ground
-// fade per fragment. Miniatures and overlays have separate materials.
+// Use the authored terrain rectangle in feet. Scenery and figures share
+// the ground fade per fragment. UI overlays remain independent.
 const boundary={value:new T.Vector4()},mist={value:new T.Color()}
 const dawn=new T.Color(0xa3bada),midnight=new T.Color(0x435a82)
 // A static, world-anchored wisp pattern, shared by the terrain blend and
@@ -284,7 +284,7 @@ const figures=new WeakMap()
 function miniatureCoat(shader){
  climate(shader)
  shader.uniforms.grimNight=dusk
- shader.fragmentShader='uniform float grimNight;\n'+shader.fragmentShader
+ shader.fragmentShader='uniform float grimFocus; uniform float grimNight;\n'+shader.fragmentShader
  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
  if(grimActive){
   float sky=clamp(.5+.5*dot(viewMatrix[1].xyz,normal),0.,1.);
@@ -302,14 +302,15 @@ function miniatureCoat(shader){
   outgoingLight+=vec3(.69,.825,1.)*lift*shadow;
  }
  #include <opaque_fragment>`)
- weatherShader(shader,true)
+ // Apply haze after the rim light so the silhouette recedes with scenery.
+ terrainMist(shader)
 }
 export function figureFinish(material,owned=false){
  if(!material?.isMeshStandardMaterial)return material
  if(!owned&&figures.has(material))return figures.get(material)
  const m=owned?material:material.clone()
  m.onBeforeCompile=miniatureCoat
- m.customProgramCacheKey=()=>'kars-figure-grim-2'
+ m.customProgramCacheKey=()=>'kars-figure-grim-3'
  if(!owned)figures.set(material,m)
  return m
 }
