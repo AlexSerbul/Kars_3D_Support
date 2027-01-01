@@ -100,8 +100,10 @@ export function miniatureFit(meta,bounds){
  return {height,x:c[0],z:c[1]}
 }
 async function load(url,entry,signal,touch){
- const [{GLTFLoader},{clone}]=await Promise.all([import('./GLTFLoader.js'),import('./SkeletonUtils.js')])
- const buffer=await (await download(url,signal,touch,33554432)).arrayBuffer()
+ const [{GLTFLoader},{clone},blob]=await Promise.all([
+  import('./GLTFLoader.js'),import('./SkeletonUtils.js'),download(url,signal,touch,33554432)
+ ])
+ const buffer=await blob.arrayBuffer()
  const json=inspectGLB(buffer)
  const meta=json.scenes?.[json.scene??0]?.extras?.karsMiniature
  const manager=new T.LoadingManager()

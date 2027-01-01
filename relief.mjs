@@ -22,13 +22,18 @@ export function deckIndex(o){
 export function landIndex(t){
  return t.surface==null?0:catalog.land.indexOf(t.surface)
 }
+// Read these pixels on the CPU. GPU-backed canvases can stall on every
+// readback behind the entire pending WebGL shader compilation queue.
+// No await between drawing and copying, so one scratch surface suffices.
+let scratch
 async function pixels(name,winter=false){
  const path=(winter?'modules/kars-strahd-environments/surfaces/krezk/':'modules/kars-scene-editor/Core/surfaces/')+name+'.png'
  const blob=await bounded((signal,touch)=>download(path,signal,touch,4194304))
  const image=await createImageBitmap(blob,{colorSpaceConversion:'none',imageOrientation:'flipY'})
  try{
   if(image.width!==side||image.height!==side)throw Error('Unexpected surface size')
-  const canvas=new OffscreenCanvas(side,side),ctx=canvas.getContext('2d')
+  const ctx=scratch??=new OffscreenCanvas(side,side).getContext('2d',{willReadFrequently:true})
+  ctx.clearRect(0,0,side,side)
   ctx.drawImage(image,0,0)
   return ctx.getImageData(0,0,side,side).data
  }finally{image.close()}

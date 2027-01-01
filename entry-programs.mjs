@@ -66,7 +66,11 @@ export function entryPrograms(renderer,scene,cam){
     traverseVisible(){}, // Lights come from the real target scene.
     traverse(visit){
      scene.traverseVisible(m=>{
-      if(m.layers.test(cam.layers)&&(m.isMesh||m.isSprite||m.isLine||m.isPoints))visit(m)
+      if(m.layers.test(cam.layers)&&(m.isMesh||m.isSprite||m.isLine||m.isPoints)){
+       visit(m)
+       // Forest depth twins are switched on by the first render callback.
+       if(m.userData?.preDepth)visit(m.userData.preDepth)
+      }
      })
     }
    }
@@ -79,7 +83,7 @@ export function entryPrograms(renderer,scene,cam){
     else if(state.currentProgram)programs.add(state.currentProgram)
    }
    for(const program of programs)allowCompletion(program)
-   linking={ticket:painted,programs,start,version:populationVersion,wave:current?linking.wave+1:1}
+   linking={ticket:painted,programs,reflect:new Set(programs),start,version:populationVersion,wave:current?linking.wave+1:1}
    gpu.flush()
   }
   if(performance.now()-linking.start>30000)return false
@@ -91,7 +95,15 @@ export function entryPrograms(renderer,scene,cam){
    }
    linking.programs.delete(program)
   }
-  return linking.wave<3&&linking.version!==populationVersion
+  if(linking.wave<3&&linking.version!==populationVersion)return true
+  // Resolve lazy shader locations in small batches, after parallel linking.
+  const until=performance.now()+6
+  for(const program of linking.reflect){
+   linking.reflect.delete(program)
+   if(program.program)program.getUniforms?.()
+   if(performance.now()>=until)return true
+  }
+  return false
  }
  return {pending,cancel(){linking=null}}
 }

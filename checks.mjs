@@ -1769,10 +1769,12 @@ import {playElevations} from './rooms.mjs'
 
 {
  const {entryPrograms}=await import('./entry-programs.mjs')
- let linked=false,deleted=0,calls=0,contextLost=false,lose
- const front={program:1,isReady:()=>linked,destroy(){deleted++;this.program=undefined}}
+ let linked=false,deleted=0,calls=0,contextLost=false,lose,reflected=0,depthCalls=0
+ const twin={isMesh:true}
+ const front={program:1,getUniforms(){assert.ok(linked);reflected++},isReady:()=>linked,destroy(){deleted++;this.program=undefined}}
  const back={...front,program:2},dispose=front.destroy
  const camera={layers:{}},mat={},mesh={isMesh:true,layers:{test:l=>l===camera.layers}}
+ mesh.userData={preDepth:twin}
  const scene={traverseVisible:fn=>{fn(mesh);fn({...mesh,layers:{test:()=>false}})}}
  const gpu={flush(){},isContextLost:()=>contextLost}
  const renderer={
@@ -1781,7 +1783,7 @@ import {playElevations} from './rooms.mjs'
   properties:{get:()=>({currentProgram:front,programs:new Map([[1,front],[2,back]])})},
   compile(batch,cam,target){
    assert.equal(cam,camera);assert.equal(target,scene)
-   batch.traverse(m=>{assert.equal(m,mesh);calls++})
+   batch.traverse(m=>{if(m===twin)depthCalls++;else{assert.equal(m,mesh);calls++}})
    return [mat,mat]
   }
  }
@@ -1789,12 +1791,15 @@ import {playElevations} from './rooms.mjs'
  assert.equal(queue.pending(ticket,1),true)
  assert.equal(queue.pending(ticket,2),true)
  assert.equal(calls,1)
+ assert.equal(depthCalls,1)
+ assert.equal(reflected,0)
  queue.cancel()
  back.destroy()
  back.destroy()
  assert.equal(deleted,0)
  linked=true
  assert.equal(queue.pending(()=>{},2),false)
+ assert.equal(reflected,2)
  assert.equal(front.destroy,dispose)
  await new Promise(r=>setTimeout(r,80))
  assert.equal(deleted,1)
@@ -1941,7 +1946,18 @@ import {playElevations} from './rooms.mjs'
   globalThis.fetch=async()=>new Response('stub')
   globalThis.createImageBitmap=async()=>({width:512,height:512,close(){}})
   const data=new Uint8Array(512*512*4).fill(255)
-  globalThis.OffscreenCanvas=class{getContext(){return {drawImage(){},getImageData:()=>({data})}}}
+  let contexts=0,cleared=false,draws=0
+  globalThis.OffscreenCanvas=class{
+   getContext(type,options){
+    assert.equal(type,'2d');assert.equal(options.willReadFrequently,true)
+    contexts++
+    return {
+     clearRect(...args){assert.deepEqual(args,[0,0,512,512]);cleared=true},
+     drawImage(){assert.ok(cleared);cleared=false;draws++},
+     getImageData:()=>({data})
+    }
+   }
+  }
   async function program(biome,surface='grass',paint=false){
    await prepareSurfaces({terrain:{surface,biome,layers:paint?[{tool:'Paint'}]:[]},objects:[],doors:[]})
    const mat={userData:{biome},paintMap:paint?{}:null,addEventListener(){}}
@@ -1962,6 +1978,7 @@ import {playElevations} from './rooms.mjs'
     assert.equal(snow.uniforms.reliefData.value.image.data[i*4+3],255)
    }
   }
+  assert.equal(contexts,1);assert.ok(draws>1)
   const {meadowMesh}=await import('./meadow.mjs')
   const terrain={west:0,south:0,w:42,h:31,surface:'grass',meadowDensity:2,meadowSeed:0,layers:[]}
   const map={terrain,objects:[],fixtures:[],rooms:[]},cache={}
