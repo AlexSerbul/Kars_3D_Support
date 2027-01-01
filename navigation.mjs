@@ -274,6 +274,10 @@ export function geometry(map){
   return true
  }
  const onTerrain=p=>!excavated(p)&&!below(p)&&Math.abs(p.y-(terrainHeight(map.terrain,p,faces)??Infinity))<.11
+ // A walkable slab wins a height tie for display. The movement tolerance
+ // alone would drape the guide beneath a floor on a shallow hillside.
+ const guideOnTerrain=p=>onTerrain(p)&&!floors.some(f=>
+  !f.noWalk&&Math.abs(f.y-p.y)<=eps&&inside(p,f.poly)&&!f.cuts.some(c=>inside(p,c)))
  function overlaps(box,p,r,h){
   if(p.y>=box.top-eps||p.y+h<=box.base+eps)return false
   const x=p.x-box.x,z=p.z-box.z
@@ -605,7 +609,7 @@ export function geometry(map){
   }
   return null
  }
- return {surface,walk,clear,plan,flight,edges,landings,doors,entryAlternatives}
+ return {surface,guideOnTerrain,walk,clear,plan,flight,edges,landings,doors,entryAlternatives}
 }
 // Accumulate unrounded distance across pins. Only the displayed movement
 // debit rounds up to a whole foot. Split at the exact last affordable point.

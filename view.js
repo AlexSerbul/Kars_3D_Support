@@ -648,6 +648,9 @@ function gradient(color,add){
 const glows={shade:gradient('#170b0bee',false)}
 function disc(x,y,z,w,d=w,type='shade'){emit('quad',type,x,y+.04,z,w,1,d)}
 let surfaces=[],treads=[]
+export function guideTerrain(){
+ return ground?.samples?surfaces.find(m=>m.userData.terrain):null
+}
 // Continuous dressed coping. Keep the walkable deck and stair datum unchanged.
 function coping(o){
  const P=o.points.map(p=>new T.Vector2(p.x,p.y))

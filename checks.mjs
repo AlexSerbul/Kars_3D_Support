@@ -1461,6 +1461,47 @@ import {playElevations} from './rooms.mjs'
 }
 
 {
+ const T=await import('./three.module.js'),{indexTerrain,terrainPatch}=await import('./terrain-index.mjs')
+ const {sectors}=await import('./sectors.mjs')
+ const height=(x,z)=>.12*x+.05*z+.2*Math.sin(.5*x)
+ const samples=Array.from({length:41*41},(_,i)=>height(i%41-20,Math.floor(i/41)-20))
+ const terrain={west:-20,south:-20,w:40,h:40,samples}
+ const geo=geometry({terrain,objects:[],doors:[],fixtures:[]})
+ const g=new T.PlaneGeometry(40,40,40,40).rotateX(-Math.PI/2).toNonIndexed()
+ const pos=g.attributes.position
+ for(let i=0;i<pos.count;i++)pos.setY(i,height(pos.getX(i),-pos.getZ(i)))
+ const mesh=new T.Mesh(g)
+ indexTerrain(mesh)
+ const patch=terrainPatch(mesh,2,-1,16,16)
+ assert.ok(patch.attributes.position.count<pos.count/2)
+ const surface=new T.Mesh(patch)
+ for(let i=0;i<96;i++){
+  const theta=2*Math.PI*i/96,x=2+7.96*Math.cos(theta),z=-1+7.96*Math.sin(theta)
+  const ray=new T.Raycaster(new T.Vector3(x,10,-z),new T.Vector3(0,-1,0))
+  const [hit]=ray.intersectObject(surface,false)
+  assert.ok(hit&&Math.abs(hit.point.y-geo.surface({x,z,y:0}))<1e-5)
+  assert.ok(Math.abs(hit.uv.x-(x+6)/16)<1e-5&&Math.abs(hit.uv.y-(z+9)/16)<1e-5)
+ }
+ const body=x=>cylinder(x,height(x,0)),foe=body(0),ally=body(-7)
+ const strips=sectors(foe,body(7),[ally],[foe,ally],10,1.5,geo,mesh).filter(s=>s.a===0)
+ assert.equal(strips.length,1)
+ assert.ok(strips[0].land&&strips[0].near===1.5&&strips[0].far>10.49)
+ assert.ok(!geo.guideOnTerrain({...foe,y:12}))
+ const square=n=>[[-n,-n],[n,-n],[n,n],[-n,n]].map(([x,y])=>({x,y}))
+ for(const kind of ['Floor','Foundation']){
+  const slab={kind,id:'slab',points:square(14),y:0}
+  const cut={kind:'FloorCut',floorOwner:'slab',points:square(2),y:0}
+  for(const offset of [0,.1,.5]){
+   const land={...terrain,samples:samples.map((_,i)=>-.2*Math.abs(i%41-20)-offset)}
+   const test=objects=>geometry({terrain:land,objects,doors:[],fixtures:[]}).guideOnTerrain(foe)
+   assert.equal(test([slab]),false)
+   assert.equal(test([slab,cut]),offset<.11)
+  }
+ }
+ console.log('PASS terrain-following ring UVs, continuous flank mask, slab ties, openings and elevated tokens')
+}
+
+{
  const {paintField,paintMap,updatePaintMap}=await import('./paint.mjs')
  const dab=(surface,x)=>({tool:'Paint',surface,opacity:1,hardness:1,radius:2,points:[{x,y:5}]})
  const t={west:0,south:0,w:20,h:10,layers:[dab('earth',4)]},cache={}

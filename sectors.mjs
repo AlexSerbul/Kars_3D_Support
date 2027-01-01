@@ -1,9 +1,10 @@
 import * as T from './three.module.js'
+import {terrainPatch} from './terrain-index.mjs'
 import {center,distance,flankGeometry,reachBoundary} from './spatial.mjs'
 
 // A sector paints the approach to a legal center, never a new collision radius.
 // Test the centers first. Extend only the innermost contact strip to the mini.
-export function sectors(foe,mover,partners,others,reach,base,geo){
+export function sectors(foe,mover,partners,others,reach,base,geo,terrain=null){
  const contact=foe.radius+mover.radius,outer=contact+reachBoundary(reach)-1e-6-5
  const paths=[]
  if(outer<contact||!Number.isFinite(outer))return paths
@@ -12,11 +13,11 @@ export function sectors(foe,mover,partners,others,reach,base,geo){
  const target=center(foe)
  for(let i=0;i<slices;i++){
   const angle=(i+.5)*delta,dx=Math.cos(angle),dz=Math.sin(angle)
-  let start=null,end=null,y
+  let start=null,end=null,y,land
   function finish(){
    if(start===null)return
    const near=start===contact?base:Math.max(base,start-.1)
-   paths.push({x:foe.x,z:foe.z,y,near,far:Math.min(outer,end+.1),a:i*delta,b:(i+1)*delta})
+   paths.push({x:foe.x,z:foe.z,y,land,near,far:Math.min(outer,end+.1),a:i*delta,b:(i+1)*delta})
    start=null
   }
   for(let j=0;j<=steps;j++){
@@ -27,8 +28,9 @@ export function sectors(foe,mover,partners,others,reach,base,geo){
       !geo.walk(p,p,p.radius,p.height,others)||!geo.clear(center(p),target)){
     finish();continue
    }
-   if(start!==null&&Math.abs(y-p.y)>.15)finish()
-   if(start===null){start=d;y=p.y}
+   const grounded=!!terrain&&geo.guideOnTerrain(p)
+   if(start!==null&&(land!==grounded||!land&&Math.abs(y-p.y)>.15))finish()
+   if(start===null){start=d;y=p.y;land=grounded}
    end=d
   }
   finish()
@@ -37,12 +39,12 @@ export function sectors(foe,mover,partners,others,reach,base,geo){
 }
 
 // Union the radial strips before drawing an edge. No bright internal seams.
-export function surfaceZones(paths,layer){
+export function surfaceZones(paths,layer,terrain=null){
  const groups=[]
  for(const path of paths){
-  const {x,z,y,far:r}=path
-  const matches=groups.filter(g=>Math.abs(g.y-y)<.15&&x+r>=g.l&&x-r<=g.r&&z+r>=g.b&&z-r<=g.t)
-  const g=matches.shift()??{y,l:x-r,r:x+r,b:z-r,t:z+r,paths:[]}
+  const {x,z,y,land,far:r}=path
+  const matches=groups.filter(g=>g.land===land&&(land||Math.abs(g.y-y)<.15)&&x+r>=g.l&&x-r<=g.r&&z+r>=g.b&&z-r<=g.t)
+  const g=matches.shift()??{y,land,l:x-r,r:x+r,b:z-r,t:z+r,paths:[]}
   if(!g.paths.length)groups.push(g)
   for(const other of matches){
    g.paths.push(...other.paths);groups.splice(groups.indexOf(other),1)
@@ -85,8 +87,10 @@ export function surfaceZones(paths,layer){
      gl_FragColor.a*=a;
     }`
   })
-  const surface=new T.Mesh(new T.PlaneGeometry(w,h).rotateX(-Math.PI/2),mat)
-  surface.position.set((g.l+g.r)/2,g.y+.085,-(g.b+g.t)/2)
+  const x=(g.l+g.r)/2,z=(g.b+g.t)/2
+  const surface=new T.Mesh(g.land?terrainPatch(terrain,x,z,w,h):new T.PlaneGeometry(w,h).rotateX(-Math.PI/2),mat)
+  if(g.land)surface.position.y=.085
+  else surface.position.set(x,g.y+.085,-z)
   surface.userData.disposeZone=()=>{mat.dispose();texture.dispose()}
   surface.renderOrder=2
   layer.add(surface)
