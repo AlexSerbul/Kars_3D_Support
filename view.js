@@ -172,8 +172,29 @@ export function invalidate(){
  onlyAmbient=false
  requestFrame()
 }
+// Warm real visible material variants on the first hidden scene, in the
+// same context Play will use. Never paint an unmasked frame during join.
+let priming,queuedSync
+export function primeScene(){
+ priming={}
+ invalidate()
+}
+export function endPrime(){
+ if(!priming)return
+ priming=null
+ entry.cancel()
+}
+export function syncNextDraw(fn){
+ queuedSync=fn
+ invalidate()
+}
 function draw(time){
   if(document.hidden){pending=false;return}
+  if(priming){
+   if(entry.pending(priming,populationVersion))requestAnimationFrame(draw)
+   else pending=false
+   return
+  }
   if(painted&&!localSwap&&!draftWalls&&entry.pending(painted,populationVersion)){requestAnimationFrame(draw);return}
   // The fastest mist front moves under half a foot per second.
   // A camera, input, visible flame or any other animation restores full cadence.
@@ -184,6 +205,10 @@ function draw(time){
    requestAnimationFrame(draw);return
   }
   dropFence()
+  if(queuedSync){
+   const fn=queuedSync;queuedSync=null
+   try{fn()}catch(error){pending=false;throw error}
+  }
   onlyAmbient=false
   last=Math.max(time-interval*.48,last+interval)
   again=false
@@ -196,7 +221,7 @@ function draw(time){
   }
   priorFrame=time
   pending=false
-  if(turnMarker.visible||again||continuous)invalidate()
+  if(turnMarker.visible||again||continuous||queuedSync)invalidate()
   else{
    idleMist=!rainActive&&!(fireFrame&&(wraithsActive||visibleFlames()))
    if(idleMist&&!mistFrame)return

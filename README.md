@@ -1,5 +1,11 @@
 # Kars 3D Support
 
+## Unreleased
+
+When joining a published 3D scene, Support starts preparing static shaders while Foundry loads the board. Players on maps with secret doors wait for the normal visibility check. Tokens and newly arriving materials still finish during scene entry. The animation samples the latest native token position before drawing each 3D frame.
+
+Publishing a 0% weather slider clears that effect even when another slider stays active. Reopen affected scenes in Build and publish the desired values once.
+
 ## Kars 3D Support 0.4.63
 
 Movement now respects the Blocks movement checkbox on individual props and railings. Existing placements keep their defaults. Sight and targeting are unchanged. Use Scene Editor 0.1.32 to edit this setting.

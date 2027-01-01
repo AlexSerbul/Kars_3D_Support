@@ -149,10 +149,17 @@ function redraw(){
    }
  }
 }
-function refresh(){if(editing)return
- if(!visible||!sceneOK()||queued)return
- queued=true
- requestAnimationFrame(()=>{queued=false;if(visible&&sceneOK())sync()})
+// Take native animation samples immediately before the next 3D frame.
+// An independent animation-frame callback can run after the camera draw.
+function refresh(){
+ if(editing||!visible||!sceneOK()||queued)return
+ const flush=queued=()=>{
+  if(queued!==flush)return
+  queued=false
+  if(visible&&!editing&&sceneOK())sync()
+ }
+ if(inPlay()&&!document.hidden)v.syncNextDraw(flush)
+ else requestAnimationFrame(flush)
 }
 const observations=coverCache()
 let viewer
@@ -553,6 +560,29 @@ function releaseAfterPaint(){
   }
  },ticket.quick)
 }
+// Foundry has chosen the joining scene, but its native board and token
+// visibility may not exist yet. Prepare only published static geometry.
+// The normal start path still owns tokens, doors, sight and presentation.
+let primed
+async function primeJoin(scene,serial){
+ try{
+  await Promise.all([loading??=mount(),prepareProps(scene.getFlag(recipe.id,'scene'))])
+  if(serial!==epoch||visible||editing||canvas.ready||canvas.scene!==scene||!root.hidden||
+     !game.settings.get(recipe.id,'enabled')||v.surface.getContext('webgl2').isContextLost())return
+  const data=recipe.snapshot(scene)
+  if(!data||!game.user.isGM&&data.doors.some(d=>d.secret))return
+  const key=JSON.stringify(data)
+  v.refreshDraft({...data,native:true,storeys:playElevations(data).slice(1)},false)
+  v.primeScene()
+  primed={scene,serial,key}
+ }catch(error){console.warn('KARS | Scene warm-up skipped',error)}
+}
+function finishPrime(){
+ const prior=primed
+ primed=null
+ v?.endPrime()
+ return prior
+}
 async function start(fromBuilder=false){if(editing)return
  if(!sceneOK())return
  if(!game.settings.get(recipe.id,'enabled'))return
@@ -561,6 +591,7 @@ async function start(fromBuilder=false){if(editing)return
  try{
   await Promise.all([loading??=mount(),prepareProps(canvas.scene.getFlag(recipe.id,'scene'))])
   if(serial!==epoch||editing||!sceneOK()||!game.settings.get(recipe.id,'enabled'))return
+  const warm=finishPrime()
   const key=canvas.scene.id+':'+canvas.scene.getFlag(recipe.id,'scene').revision
   const wasLoaded=loaded?.split(":")[0]===canvas.scene.id
   if(key!==loaded){
@@ -574,7 +605,9 @@ async function start(fromBuilder=false){if(editing)return
     if(!dynamic||loaded===canvas.scene.id+':edited')resetVision(!wasLoaded)
     seenDoors=concealed.join(',')
     const objects=concealed.length?map.objects.map(o=>o.openings?{...o,openings:o.openings.filter(op=>!concealed.includes(op.id))}:o):map.objects
-    if(!dynamic)v.refreshDraft({...map,objects,native:true,storeys:playElevations(map).slice(1)},loaded?.split(':')[0]===canvas.scene.id)
+    const reuse=warm?.scene===canvas.scene&&warm.serial===epoch&&!concealed.length&&
+      !v.surface.getContext('webgl2').isContextLost()&&warm.key===JSON.stringify(map)
+    if(!dynamic&&!reuse)v.refreshDraft({...map,objects,native:true,storeys:playElevations(map).slice(1)},loaded?.split(':')[0]===canvas.scene.id)
     v.doors(map.doors.filter(d=>!concealed.includes(d.opening)).map(d=>({...d,tip:d.open?d.swung:d.closed})))
     v.teamBases(true)
     hints.clear();walk.load(map,dynamic)
@@ -603,6 +636,8 @@ async function start(fromBuilder=false){if(editing)return
  }catch(e){if(serial!==epoch)return;protect(canvas.scene);stop(true);recovery();console.error('KARS',e)}
 }
 function stop(keepShield=false,returning=false){
+ queued=false
+ finishPrime()
  if(!returning)v?.dropParked()
  if(!returning){v?.releasePrograms();v?.releaseWeather()}
  placementGhost?.clear()
@@ -627,6 +662,7 @@ Hooks.on('canvasInit',board=>{
  if(supported()&&board.scene?.grid.isGridless&&board.scene.getFlag(recipe.id,'scene')?.version===1&&game.settings.get(recipe.id,'enabled')){
   const incoming=game.settings.get(recipe.id,'shaderStyle')==='grim'?takeDeparture?.():null
   if(incoming||walk?.transfer()!==board.scene||curtain)protect(board.scene,false,incoming)
+  if(!loading&&!visible&&!editing&&!board.ready)primeJoin(board.scene,epoch)
  }else uncover()
  if(!supported()||board.ready||editing||!board.scene?.grid.isGridless||
     board.scene.getFlag(recipe.id,'scene')?.version!==1||!game.settings.get(recipe.id,'enabled'))return
