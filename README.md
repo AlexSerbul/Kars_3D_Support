@@ -255,4 +255,8 @@ In 3D Play open Token Configuration → Appearance → Dynamic models. GMs and T
 
 The first matching rule wins. Select an active condition, choose an effect or drop an accessible effect item, set a strict HP threshold (fixed or percent, excluding temporary HP), or choose Dropdown. For a manual override put Dropdown first. On a character's Actions tab choose a named model or Automatic to clear the manual choice. A higher priority automatic rule can temporarily supersede a choice.
 
+For **Active effect**, choose **Any stage** (default), **Exactly**, **At least** or **At most**. For a six-stage transformation, choose **Exactly** and enter **6**. The rule stops matching when the counter drops to 5 or the effect ends. Numeric comparisons use the current counter, never the effect level, maximum or duration. Affliction stages can also be matched when the system provides them. Onset does not match a numeric stage.
+
+Turning off **Show token icon** hides that effect on the 3D ring for everyone, including owners and GMs. Its model rule still works, so the visible transformation can give away the effect.
+
 Each authorized viewer loads the base and candidate GLBs into the shared model cache. Use local GLBs with embedded textures. A missing replacement falls back to the base. Blank scale and local offsets inherit the base. Its optional texture returns with the base. Swaps are instant and do not modify native 2D art, movement, facing, or rules. Existing 2D image rules stay separate.

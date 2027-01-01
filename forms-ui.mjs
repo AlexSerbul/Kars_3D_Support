@@ -55,19 +55,33 @@ export function modelEditor(panel,token,doc){
     else field('condition','Condition slug').required=true
    }
    if(r.trigger==='effect'){
-    const options=new Map([['','Choose or drop effect']])
-    for(const effect of (token.actor??doc)?.itemTypes?.effect??[])options.set(identity(effect),effect.name)
+    const options=new Map([['','Choose or drop effect or affliction']])
+    const items=(token.actor??doc)?.itemTypes
+    for(const effect of items?.effect??[])options.set(identity(effect),effect.name)
+    for(const affliction of items?.affliction??[])options.set(identity(affliction),affliction.name+' (affliction)')
     if(r.effect&&!options.has(r.effect))options.set(r.effect,r.effectLabel||r.effect)
-    field('effect','Effect',options).required=true
+    field('effect','Effect or affliction',options).required=true
+    const compare=field('stageMode','Stage or counter',[['any','Any stage'],['exact','Exactly'],['min','At least'],['max','At most']])
+    compare.value=r.stageMode??'any'
+    compare.onchange=()=>{
+     compare.oninput()
+     if(r.stageMode==='any')delete r.stage
+     open.add(r.id);paint()
+    }
+    if(compare.value!=='any'){
+     const value=field('stage','Value')
+     Object.assign(value,{type:'number',min:0,step:1,required:true})
+     node(row,'small','Matches a numeric effect counter or affliction stage.').className='hint'
+    }
     row.ondragover=e=>{e.stopPropagation();e.preventDefault()}
     row.ondrop=async e=>{
      e.preventDefault();e.stopPropagation()
      try{
       const data=JSON.parse(e.dataTransfer.getData('text/plain')),item=await fromUuid(data.uuid)
-      if(item?.type!=='effect'||!item.testUserPermission(game.user,'OBSERVER'))throw Error()
+      if(!['effect','affliction'].includes(item?.type)||!item.testUserPermission(game.user,'OBSERVER'))throw Error()
       if(!row.isConnected)return
       r.effect=identity(item);r.effectLabel=item.name;open.add(r.id);paint()
-     }catch{ui.notifications.warn('Drop an accessible effect.')}
+     }catch{ui.notifications.warn('Drop an accessible effect or affliction.')}
     }
    }
    if(r.trigger==='hp'){
@@ -104,7 +118,7 @@ export function modelEditor(panel,token,doc){
   if(bad<0)return
   e.preventDefault();e.stopImmediatePropagation()
   box.open=list.children[bad].open=true
-  ui.notifications.warn('Choose a local GLB, a valid trigger and a name for each Dropdown.')
+  ui.notifications.warn('Check the GLB, trigger, stage value and Dropdown name.')
  }
  paint()
 }

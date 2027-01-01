@@ -70,11 +70,11 @@ function editHP(el,t){
   }catch(e){console.error(e);ui.notifications.warn('The system could not update HP. Check the sheet.')}
  }
 }
-function icons(el,t){
+function icons(el,t,effects){
  if(!rules)return
  for(const [type,side] of [['condition',-1],['effect',1]]){
   let i=0
-  const items=rules.icons(t,type)
+  const items=type==='effect'?effects:rules.icons(t,type)
   for(const item of items){
    const badge=node(el,'span','status-icon')
    const row=Math.floor(i/5),count=Math.min(5,items.length-row*5)
@@ -101,8 +101,10 @@ export function paint(el,t,observer,body,pinned,view,canGhost){
  const range=observer&&observer!==t?distance(body(observer),body(t))+' ft':''
  const b=budget(t)
  const include=pinned&&canJoin(t)
+ // Apply the token icon preference even when an owner can inspect the full item.
+ const effects=rules?.icons(t,'effect').filter(item=>item.system?.tokenIcon?.show!==false)
  const signature=JSON.stringify([!!canGhost,include,view,pinned,t.isOwner,hp?.value,hp?.max,hp?.temp,range,b,
- rules?.signature(t)])
+ rules?.signature(t),effects?.map(item=>item.id)])
  if(el.signature===signature)return
  el.signature=signature
  el.replaceChildren()
@@ -131,7 +133,7 @@ export function paint(el,t,observer,body,pinned,view,canGhost){
   if(view.reverse!==null)symbol(view.reverse?'eye':'eye-slash',view.reverse?'Reverse sight':'No reverse sight')
   if(view.flank)symbol('people-arrows','Flank from selected attacker')
  }
- icons(el,t)
+ icons(el,t,effects)
  if(pinned){
   const tools=node(el,'div','ring-tools')
   if(b){

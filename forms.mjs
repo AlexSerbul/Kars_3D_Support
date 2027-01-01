@@ -3,11 +3,25 @@ import {isGhost} from './ghost.mjs'
 
 export const identity=item=>item.sourceId??item._stats?.compendiumSource??item.flags?.core?.sourceId??item.uuid
 const path=s=>typeof s==='string'&&s.length<1024&&/^(modules|worlds|assets)\/(?:[\p{L}\p{N} _().-]|%20)+(?:\/(?:[\p{L}\p{N} _().-]|%20)+)*\.glb$/iu.test(s)&&!s.split('/').some(a=>a==='.'||a==='..')
+function validStage(rule){
+ return rule.stageMode==null||rule.stageMode==='any'||
+  (['exact','min','max'].includes(rule.stageMode)&&Number.isSafeInteger(rule.stage)&&rule.stage>=0)
+}
+function stageMatches(rule,item){
+ if(rule.stageMode==null||rule.stageMode==='any')return true
+ if(!validStage(rule))return false
+ const badge=item.badge??item.system?.badge
+ const value=item.type==='affliction'?
+  (item.system?.status?.onset?null:item.stage??item.system?.status?.stage??item.system?.stage):
+  (badge?.type==='counter'?badge.value:null)
+ if(!Number.isSafeInteger(value)||value<0)return false
+ return rule.stageMode==='exact'?value===rule.stage:rule.stageMode==='min'?value>=rule.stage:value<=rule.stage
+}
 export function valid(rule){
  if(!rule||typeof rule.id!=='string'||!rule.id||typeof rule.asset!=='string'||!path(resolveAsset(rule.asset)??rule.asset))return false
  if(rule.trigger==='dropdown')return typeof rule.name==='string'&&!!rule.name.trim()
  if(rule.trigger==='condition')return !!rule.condition
- if(rule.trigger==='effect')return !!rule.effect
+ if(rule.trigger==='effect')return !!rule.effect&&validStage(rule)
  return rule.trigger==='hp'&&Number.isFinite(rule.threshold)&&rule.threshold>=0&&
   (rule.hpMode==='fixed'||rule.hpMode==='percent'&&rule.threshold<=100)
 }
@@ -16,8 +30,11 @@ export function matches(rule,actor,choice){
  switch(rule.trigger){
   case 'dropdown':return choice===rule.id
   case 'condition':return !!actor.hasCondition?.(rule.condition)
-  case 'effect':return (actor.itemTypes?.effect??[]).some(e=>!e.isExpired&&!e.system?.expired&&e.active!==false&&
-   (e.uuid===rule.effect||identity(e)===rule.effect))
+  case 'effect':{
+   const match=e=>!e.isExpired&&!e.system?.expired&&e.active!==false&&
+    (e.uuid===rule.effect||identity(e)===rule.effect)&&stageMatches(rule,e)
+   return !!(actor.itemTypes?.effect?.some(match)||actor.itemTypes?.affliction?.some(match))
+  }
   case 'hp':{
    const hp=actor.hitPoints??actor.system?.attributes?.hp
    return Number.isFinite(hp?.value)&&(rule.hpMode==='percent'?

@@ -2104,3 +2104,32 @@ import {playElevations} from './rooms.mjs'
   console.log('PASS token shadow batching, hidden, detached and ghost exclusion, caster restoration and disposal')
  }finally{if(old===undefined)delete globalThis.document;else globalThis.document=old}
 }
+{
+ const {valid,matches,modelFor}=await import('./forms.mjs')
+ const rule={id:'staged',trigger:'effect',effect:'Item.source',asset:'assets/wolf.glb',stageMode:'exact',stage:6}
+ const item={type:'effect',sourceId:rule.effect,system:{badge:{type:'counter',value:5,max:6},tokenIcon:{show:false}}}
+ const actor={itemTypes:{effect:[item]}}
+ const doc={actor,flags:{'kars-3d-support':{miniature:{asset:'assets/base.glb'},modelRules:[rule]}}}
+ for(const n of [1,2,3,4,5,6,5,4,6]){
+  item.system.badge.value=n
+  assert.equal(modelFor(doc).asset,n===6?rule.asset:'assets/base.glb')
+  for(const [stageMode,expected] of [['min',n>=4],['max',n<=4],['exact',n===4],['any',true]])assert.equal(matches({...rule,stageMode,stage:4},actor),expected)
+ }
+ for(const stage of [null,-1,1.5,'6',NaN])assert.equal(valid({...rule,stage}),false)
+ for(const badge of [null,{type:'value',value:6},{type:'formula',value:6}]){
+  item.system.badge=badge
+  assert.equal(matches(rule,actor),false)
+  assert.equal(matches({...rule,stageMode:undefined},actor),true)
+ }
+ item.badge={type:'counter',value:6};item.isExpired=true
+ assert.equal(matches(rule,actor),false)
+ actor.itemTypes.effect.push({...item,isExpired:false})
+ assert.equal(matches(rule,actor),true)
+ actor.itemTypes.effect=[]
+ const status={stage:6,onset:true}
+ actor.itemTypes.affliction=[{type:'affliction',sourceId:rule.effect,system:{status}}]
+ assert.equal(matches(rule,actor),false)
+ status.onset=false;assert.equal(matches(rule,actor),true)
+ status.stage=5;assert.equal(matches(rule,actor),false)
+ console.log('PASS stage transitions, hidden counter, comparisons, inactive copies and affliction onset')
+}
