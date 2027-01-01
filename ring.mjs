@@ -70,6 +70,24 @@ function editHP(el,t){
   }catch(e){console.error(e);ui.notifications.warn('The system could not update HP. Check the sheet.')}
  }
 }
+// Project height and footprint separately so tall figures keep their badges close.
+export function placeRing(el,p,bottom,radius){
+ const height=Math.abs(bottom[1]-p[1])
+ const r=Math.max(46,radius*1.1+14,height*.9+28)
+ el.classList.toggle('compact',r<84)
+ el.style.setProperty('--r',r+'px')
+ el.style.setProperty('--foot',radius+'px')
+ el.style.left=p[0]+'px'
+ el.style.top=(p[1]*.6+bottom[1]*.4)+'px'
+}
+function tool(parent,cls,icon,label){
+ const btn=node(parent,'button',cls)
+ btn.type='button'
+ btn.title=label
+ btn.setAttribute('aria-label',label)
+ node(btn,'i','fa-solid fa-'+icon).setAttribute('aria-hidden','true')
+ return btn
+}
 function icons(el,t,effects){
  if(!rules)return
  for(const [type,side] of [['condition',-1],['effect',1]]){
@@ -77,11 +95,11 @@ function icons(el,t,effects){
   const items=type==='effect'?effects:rules.icons(t,type)
   for(const item of items){
    const badge=node(el,'span','status-icon')
-   const row=Math.floor(i/5),count=Math.min(5,items.length-row*5)
-   const angle=(i%5-(count-1)/2)*.43/(1+row*.45)
+   const row=Math.floor(i/5)
+   const angle=(i%5-2)*Math.PI*.15
    badge.style.setProperty('--dx',side*Math.cos(angle))
    badge.style.setProperty('--dy',Math.sin(angle))
-   badge.style.setProperty('--row','calc('+row+' * var(--icon) * 1.18)')
+   badge.style.setProperty('--row',row)
    i++
    const img=node(badge,'img','art')
    img.src=rules.iconImage(item)
@@ -140,37 +158,40 @@ export function paint(el,t,observer,body,pinned,view,canGhost){
    const glyphs=node(tools,'div','glyphs')
    for(let i=0;i<=rules.maxActions;i++){
     const available=i===0?b.reaction:i<=b.actions
-    const btn=node(glyphs,'button',available?'':'spent',i?'◆':'↶')
-    btn.title=(available?'Spend ':'Restore ')+(i?'action':'reaction')
+    const btn=tool(glyphs,available?'':'spent',i?'diamond':'rotate-left',
+     (available?'Spend ':'Restore ')+(i?'action':'reaction'))
     btn.onclick=()=>change(t,i?(available?-1:1):0,!i)
    }
   }
   if(view&&rules&&game.user.isGM){
    const grade=view.rulingCover
-   const correction=node(tools,'button','cover-rule',grade==null?'Cover':grade||'None')
-   correction.title='Cover ruling · Auto / None / Lesser / Standard / Greater'
+   const correction=tool(tools,'cover-rule','shield-halved',
+    'Cover ruling · '+(grade==null?'Auto':grade||'None')+' · Cycle Auto / None / Lesser / Standard / Greater')
+   if(grade==='')correction.classList.add('denied')
+   if(grade){
+    const level=['Lesser','Standard','Greater'].indexOf(grade)+1
+    const dots=node(correction,'span','grade')
+    for(let i=0;i<level;i++)node(dots,'span','')
+   }
    correction.onclick=async()=>{
     const key='flags.'+id+'.cover.',grades=['','Lesser','Standard','Greater']
     const next=grades[grades.indexOf(grade)+1]
     await t.document.update(next==null?{[key+'-='+observer.id]:null}:{[key+observer.id]:next})
    }
-   const rule=node(tools,'button','flank-rule',view.ruling===undefined?'Auto':view.ruling?'Flank':'No flank')
-   rule.title='Flank override for the selected attacker · Auto / Flank / No flank'
+   const rule=tool(tools,'flank-rule','people-arrows',
+    'Flank override for selected attacker · '+(view.ruling===undefined?'Auto':view.ruling?'Flank':'No flank')+' · Cycle Auto / Flank / No flank')
+   if(view.ruling!==undefined)rule.classList.add(view.ruling?'forced':'denied')
    rule.onclick=async()=>{
     const key='flags.'+id+'.flank.'
     await t.document.update(view.ruling===false?{[key+'-='+observer.id]:null}:{[key+observer.id]:view.ruling===undefined})
    }
   }
   if(include){
-   const add=node(tools,'button','add-encounter')
-   add.title='Add to Encounter'
-   add.setAttribute('aria-label',add.title)
-   node(add,'i','fa-solid fa-swords')
+   const add=tool(tools,'add-encounter','swords','Add to Encounter')
    add.onclick=()=>join(t,add)
   }
   if(canGhost)toggleButton(node(tools,'button','kars-ghost-token'),t,true,canGhost)
-  const settings=node(tools,'button','settings','⚙')
-  settings.title='Token settings'
+  const settings=tool(tools,'settings','gear','Token settings')
   settings.onclick=()=>t.document.sheet.render(true)
  }
 }

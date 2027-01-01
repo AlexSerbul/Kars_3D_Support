@@ -28,7 +28,7 @@ import {draftBands,playElevations,undergroundAt,roomAt,portalGraph,zonesAt,conce
 let editing=false
 import * as recipe from './scene.mjs'
 import * as spatial from './spatial.mjs'
-import {paint} from './ring.mjs'
+import {paint,placeRing} from './ring.mjs'
 import {activeEncounter,melee,guides} from './melee.mjs'
 import {templates} from './area.mjs'
 let kit,area,map,loaded,walk,combatSpace,hints
@@ -144,12 +144,7 @@ function redraw(){
     const edge=v.project(q.x+v.miniDiameter(pawn.userData)/2,q.y,-q.z)
     const edgeZ=v.project(q.x,q.y,-q.z+v.miniDiameter(pawn.userData)/2)
     const radius=Math.hypot(edge[0]-bottom[0],edgeZ[0]-bottom[0])
-    const r=Math.max(radius*1.55+16,Math.abs(bottom[1]-p[1])*.78+radius*.46+22)
-    const compact=r<93
-    el.classList.toggle('compact',compact)
-    const extent=compact?Math.max(40,r*.82+(r-60)*.51):r
-    el.style.setProperty('--r',extent+'px')
-    el.style.left=p[0]+'px';el.style.top=(p[1]*.6+bottom[1]*.4)+'px'
+    placeRing(el,p,bottom,radius)
     el.style.zIndex=id===hover?.id?3:id===pinned?2:1
    }
  }

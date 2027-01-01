@@ -6,7 +6,7 @@
 #kars3d .life,#kars3d .hp-entry{width:calc(1.75 * var(--r));top:calc(-1 * var(--r));height:18px;line-height:18px;border-radius:9px;outline:1px solid #130f0d;background:linear-gradient(to right,#42a4ffaf var(--temp),transparent var(--temp)),linear-gradient(to right,hsl(var(--hue) 68% 40%) var(--health),#211b1e var(--health))}
 #kars3d .hp-entry{background:#14232e;color:white;text-align:center}
 #kars3d .range{top:calc(19px - var(--r))}
-#kars3d .status-icon{left:calc(var(--dx)*(var(--r) + var(--row)));top:calc(var(--dy)*(var(--r) + var(--row)));width:25px;height:25px}
+#kars3d .status-icon{--orbit:calc(var(--side) + var(--row)*1.26*var(--icon));left:calc(var(--dx)*var(--orbit));top:calc(var(--dy)*var(--orbit))}
 #kars3d .art{width:100%;height:100%;border-radius:50%;border:1px solid #cdb67b;background:#17212a}
 #kars3d .rank{position:absolute;right:-4px;bottom:-3px;border-radius:50%;background:#352821;min-width:15px;font-size:11px}
 #kars3d .pinned .life,#kars3d .pinned .hp-entry,#kars3d .status-icon[title],#kars3d .ring-tools{pointer-events:auto}
@@ -40,7 +40,6 @@
 
 #kars3d .perspective{display:flex;gap:5px;top:calc(-1 * var(--r) - 25px)}
 #kars3d .perspective span{pointer-events:auto;background:#171320;color:#f5e6c9;border:1px solid #997341;line-height:22px;width:24px;border-radius:50%}
-#kars3d .ring-tools :is(.flank-rule,.cover-rule){width:auto;padding-inline:5px;font-size:12px}
 #kars3d .range{background:#160f1be6;padding:1px 5px;border-radius:3px}
 
 /* Screen-space ink is never a pointer target. */
@@ -68,7 +67,7 @@
 #kars3d .area input[type=number]{width:60px}
 #kars3d .area input[type=number],#kars3d .area select{border:1px solid #685745;background:#251d2d;color:#fff}
 #kars3d .area label{gap:4px;white-space:nowrap}
-#kars3d .pawn-label{--icon:clamp(28px,calc(var(--r) * .35),104px)}
+#kars3d .pawn-label{--icon:clamp(28px,calc(var(--r) * .32),40px);--side:max(calc(var(--icon)*2.78),calc(var(--foot) + .5 * var(--icon) + 6px))}
 #kars3d .status-icon{width:var(--icon);height:var(--icon)}
 #kars3d .art{display:block;object-fit:cover;border:2px solid #231a2a;outline:1px solid #e0c083;box-shadow:0 2px 6px #000a}
 #kars3d .rank{display:grid;place-items:center;right:-10%;bottom:-9%;width:54%;height:54%;min-width:16px;min-height:16px;font:700 max(11px,calc(var(--icon)*.31))/1 system-ui;color:#fff9e5;background:#110e16;border:1px solid #dbc699}
@@ -82,7 +81,6 @@
 #kars3d .glyphs{grid-template-columns:repeat(3,35px);gap:3px}
 #kars3d .glyphs button{color:#fff}
 #kars3d .glyphs .spent{color:#07060a;background:#9c8f7c}
-#kars3d .ring-tools :is(.flank-rule,.cover-rule){width:auto;font-size:13px}
 
 #kars3d:has(.area:not([hidden])) .kars-path:not(.area){display:none}
 #kars3d .kars-path.area{bottom:108px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 40px);justify-content:center}
@@ -97,7 +95,7 @@
 
 #kars3d .kars-stop.advisory{color:#bff8f0;border:1px dashed #6fd6c3}
 
-#kars3d .compact{--icon:clamp(20px,calc(var(--r)*.39),30px);--bar:calc(var(--r) + 16px);font-size:11px}
+#kars3d .compact{--icon:clamp(20px,calc(var(--r)*.32),26px);--side:max(calc(var(--icon)*2.78),calc(var(--foot) + .5 * var(--icon) + 4px));--bar:max(70px,calc(var(--r) + 16px));font-size:11px}
 #kars3d .compact :is(.life,.hp-entry){width:clamp(68px,calc(1.35 * var(--r)),110px);top:calc(-1 * var(--bar));height:16px;line-height:16px}
 #kars3d .compact .range{top:calc(19px - var(--bar));padding:0 3px}
 #kars3d .compact .perspective{top:calc(-1 * var(--bar) - 23px);gap:3px}
@@ -105,10 +103,8 @@
 #kars3d .compact .ring-tools{gap:3px;align-items:center;top:calc(var(--r) + 14px)}
 #kars3d .compact .ring-tools:has(.glyphs){top:calc(var(--r) + 31px)}
 #kars3d .compact .ring-tools button{width:26px;height:26px;min-width:26px;min-height:26px;font-size:15px}
-#kars3d .compact .ring-tools :is(.cover-rule,.flank-rule){font-size:11px;width:auto;padding-inline:3px}
 #kars3d .compact .glyphs{grid-template-columns:repeat(3,26px)}
 #kars3d .compact .rank{min-width:12px;min-height:12px;font-size:10px}
-#kars3d .compact .status-icon{top:calc(var(--dy)*(max(53px,var(--r)) + var(--row)))}
 #kars3d .add-encounter i{font-size:.78em;margin:0}
 
 #kars3d .kars-door{position:absolute;width:0;height:0;pointer-events:none;z-index:15}
@@ -152,3 +148,11 @@
 .kars-model-rules label,.kars-model-actions label{display:flex;align-items:center;gap:6px;margin:5px 0}
 .kars-model-rules :is(input,select),.kars-model-actions select{flex:1;min-width:0}
 .kars-model-actions{padding:3px 12px;flex:none;max-height:120px;overflow:auto}
+
+#kars3d .ring-tools button{position:relative;display:grid;place-items:center;line-height:1;border-radius:50%;min-height:0;min-width:0;box-sizing:border-box;margin:0}
+#kars3d .ring-tools button i{margin:0;font-size:.78em;pointer-events:none}
+#kars3d .ring-tools .glyphs button:first-child{width:100%;border-radius:99px}
+#kars3d .ring-tools .forced,#kars3d .ring-tools button:has(.grade){color:#ffd27d;border-color:#efb760}
+#kars3d .ring-tools .denied::after{content:'';position:absolute;width:85%;height:2px;transform:rotate(-45deg);background:#ff796c;box-shadow:0 0 0 1px #211b29}
+#kars3d .ring-tools .grade{position:absolute;bottom:3px;display:flex;gap:2px}
+#kars3d .ring-tools .grade span{width:3px;height:3px;border-radius:50%;background:currentColor}
