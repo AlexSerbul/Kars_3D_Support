@@ -18,7 +18,7 @@ export function sources(f){
   const blaze=kind==='blaze'||asset==='Torch'
   const range=blaze?40:f.asset==='Light'?(f.range??30):9
   const bright=blaze?20:range*.38
-  return {key:key(f.id,i),i,point,range,bright,blaze,kind,fixture:f.id,height:(height??0)*units,
+  return {key:key(f.id,i),i,point,range,bright,blaze,kind,firepit:item?.id==='kars-scene-editor:object-burning-firepit',fixture:f.id,height:(height??0)*units,
    mouth:f.asset==='Open hearth'?{x:1.07*scale*Math.sin(heading),z:1.07*scale*Math.cos(heading)}:null,
    strength:f.power==null?1:Math.max(0,f.power)/(item?9:42),color:f.color??(f.asset==='Light'?0xffbb77:0xffb365),power:f.power??(item?(kind==='wick' ? .78 : 9)*Math.min(1.5,scale)**2:f.asset==='Light'?50:42)}
  })

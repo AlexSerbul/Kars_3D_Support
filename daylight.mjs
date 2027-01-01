@@ -56,7 +56,10 @@ export function fireCurve(){
  })
  chunks.shadowmap_pars_fragment=shadows.slice(0,insert)+`
   float reach = smoothstep(4., 32., lightToPositionLength);
-  float spread = texelSize.y * mix(1.5,shadowRadius,reach);
+  // The low stone ring sees the width of the fire. Taper back to
+  // ordinary filtering beyond the ring so remote walls stay opaque.
+  float ring = shadowRadius>6. ? 1.-smoothstep(3.5,7.,lightToPositionLength) : 0.;
+  float spread = texelSize.y * mix(mix(1.5,min(shadowRadius,5.5),reach),shadowRadius,ring);
   vec3 axisU=normalize(cross(bd3D,abs(bd3D.y)<.95?vec3(0.,1.,0.):vec3(1.,0.,0.)));
   vec3 axisV=cross(bd3D,axisU);
   const vec2 offsets[12]=vec2[12](${disk.join(",")});
@@ -66,6 +69,7 @@ export function fireCurve(){
    shadow+=texture2DCompare(shadowMap,cubeToUV(bd3D+(axisU*o.x+axisV*o.y)*spread,texelSize.y),dp);
   }
   shadow/=12.;
+  shadow+=ring*.22*shadow*(1.-shadow);
  `+shadows.slice(last)
  chunks.lights_pars_begin=chunks.lights_pars_begin.replace(old,`
  if(pointLight.decay<0.){
@@ -209,6 +213,13 @@ export function fireShelter(sources,cover,belowGround){
  }
 }
 export function fireLamp(lamp,s,n,gain){
+ // A broad flame needs a wider filter and less offset at stone
+ // contacts. Restore the ordinary bias when a slot changes hands.
+ if(lamp.shadow){
+  lamp.shadow.radius=s.firepit?40:5.5
+  lamp.shadow.bias=s.firepit?-.0007:-.003
+  lamp.shadow.normalBias=s.firepit?.025:.12
+ }
  const bright=Math.min(s.distance,s.inner??s.bright)
  lamp.decay=-Math.max(.001,bright)
  if(s.mouth){lamp.position.x+=s.mouth.x;lamp.position.z+=s.mouth.z}

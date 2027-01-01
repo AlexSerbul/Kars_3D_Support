@@ -56,7 +56,7 @@ controls.screenSpacePanning=false
 // OrbitControls has no damping. A static scene needs no frame loop.
 let priorFrame=-Infinity
 let pending=false,last=-Infinity,moving=false,continuous=false,settle,again=false
-let displayFrames=0,restoreTimer,soften,restoreDetail=false
+let displayFrames=0,soften,restoreDetail=false
 // A tap should not make two buffer changes. For sustained movement, soften
 // the live 3D surface to the spatial detail of the smaller buffer first.
 // No previous image, UI filter or intermediate render target is involved.
@@ -204,7 +204,9 @@ function draw(time){
    requestFrame()
   }
 }
-controls.addEventListener('change',motion)
+// OrbitControls has no inertia. Input invalidates the latest pose once.
+// Keep continuous draws for tools and animations that explicitly ask.
+controls.addEventListener('change',()=>motion(false))
 export function motion(animate=true){
  invalidate()
  if(animate)continuous=true
@@ -214,15 +216,19 @@ export function motion(animate=true){
  moving=true
  if(!reduced&&!entering&&now-firstMotion>=50&&innerWidth*innerHeight>640000&&setting('adaptive',true))easeDetail(true)
  restoreDetail=false
- clearTimeout(settle)
- clearTimeout(restoreTimer)
- // Stop requesting animation frames independently of the resolution hold.
- settle=setTimeout(()=>{continuous=false;dirtyShadows(false,true);invalidate()},220)
- restoreTimer=setTimeout(()=>{
-  moving=false
-  if(!reduced){if(entering)clearTransition();return}
-  reduced=false;bufferDirty=true;restoreDetail=true;invalidate()
- },quietMs)
+ // A burst of pointer events shares a single quiet-period timer.
+ if(!settle)settle=setTimeout(settleCamera,220)
+}
+function settleCamera(){
+ const elapsed=performance.now()-lastMotion
+ if(elapsed<220){settle=setTimeout(settleCamera,220-elapsed);return}
+ continuous=false
+ if(deferredShadow){dirtyShadows(false,true);invalidate()}
+ if(elapsed<quietMs){settle=setTimeout(settleCamera,quietMs-elapsed);return}
+ settle=null
+ moving=false
+ if(!reduced){if(entering)clearTransition();return}
+ reduced=false;bufferDirty=true;restoreDetail=true;invalidate()
 }
 document.addEventListener('visibilitychange',invalidate)
 canvas.addEventListener('webglcontextrestored',()=>{geometryChanged();invalidate()})
@@ -272,10 +278,11 @@ import {tokenShadows} from './token-shadows.mjs'
 const tokenContacts=tokenShadows(scene)
 let simpleTokens=setting('tokenShadows','simple')==='simple'
 function dirtyTokenShadows(animated){if(!simpleTokens)dirtyShadows(animated,true)}
-let shadowStamp=-Infinity
+let shadowStamp=-Infinity,deferredShadow=false
 function dirtyShadows(animated=false,pawn=animated){
  const now=performance.now()
- if(animated&&moving&&now-shadowStamp<100)return
+ if(animated&&moving&&now-shadowStamp<100){deferredShadow=true;return}
+ deferredShadow=false
  if(!pawn)for(const lamp of lamps.children)if(lamp.castShadow&&!lamp.userData.idle)lamp.shadow.needsUpdate=true
  cachedSun.mark(pawn);shadowStamp=now;renderer.shadowMap.needsUpdate=true
 }
@@ -460,8 +467,9 @@ function ceiling(){
   const group=ceilingTiles?.get(slab)??slab
   if(!overheadRooms.has(group)&&covers(m,cam.position))overheadRooms.add(group)
  }
+ if(!roofs.length)return
  const ray=new T.Raycaster()
- for(const [x,y,z] of [[0,2,0],[3,.4,0],[-3,.4,0],[0,.4,3],[0,.4,-3]]){
+ if(roofEnabled&&!forceRoof)for(const [x,y,z] of [[0,2,0],[3,.4,0],[-3,.4,0],[0,.4,3],[0,.4,-3]]){
   const delta=at.clone().add(new V(x,y,z)).sub(cam.position)
   ray.far=delta.length()-.03
   ray.set(cam.position,delta.normalize())
@@ -488,7 +496,11 @@ function roofParts(objects){
  for(const o of objects.filter(o=>o.roof)){
   const m=makeRoof([o],false,seams)
   if(!m)continue
-  if(!draftWalls)for(const mat of [m.material].flat()){
+  // Keep opaque sorting and depth writes in Build, while sharing
+  // Play's opaque-at-rest roof shader (no forced alpha define).
+  if(draftWalls){
+   for(const mat of [m.material].flat())if(!mat.transparent&&mat.opacity===1)mat.blending=T.NoBlending
+  }else for(const mat of [m.material].flat()){
    mat.userData.fullOpacity=mat.opacity
    mat.transparent=true;mat.forceSinglePass=true
   }
@@ -571,7 +583,7 @@ function inside(map,x,y,z){
 function emit(type,color,x,y,z,w,h,d,r=0,finish=null,slope=0){
  if(finish)type=finish.timber?'timber':'panel'
  const railBatch=!!buildHost&&type==='timber'&&!previewGroup&&!ghostBuilding
- const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch+(outerSkin?'_outer'+outerSkin:'')
+ const k=railBatch?'rail_'+level:edge?edge.key+'_'+type+(type==='timber'||type==='panel'?'_'+color:''):level+'_'+type+'_'+color+'_'+groundBatch+(outerSkin?'_outer'+outerSkin:'')
  if(!batches.has(k))batches.set(k,{level,type,color,groundBatch,outerSkin,edge,railBatch,transforms:[]})
  const m=new T.Matrix4()
  if(typeof r==='number')m.makeRotationY(r)
@@ -1503,6 +1515,16 @@ function playLighting(){
   lamps.add(l)
  }
 }
+let reserveDraft=false
+function reserveLights(){
+ packedLights=true
+ for(let i=0;i<lampCapacity+2;i++){
+  const l=new T.PointLight(0,0,0,2)
+  if(i>=lampCapacity)shadowLamp(l)
+  lamps.add(l)
+ }
+ draftLighting()
+}
 function draftLighting(){
  lighting=pool(emitters)
  // Deleting a plain light can bring the source count back under the cap.
@@ -1778,7 +1800,20 @@ export function patchProps(a,removed,added,lightsChanged){
   fireShelter(emitters.slice(offset),[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
   const order=new Map(a.fixtures.map((f,i)=>[f.id,i]))
   emitters.sort((x,y)=>order.get(x.fixture)-order.get(y.fixture))
-  draftLighting()
+  if(packedLights)draftLighting()
+  else{
+   // A move, recolor or range adjustment keeps the same program.
+   // Reserve extra slots only for a changed count or shadow layout.
+   const slots=Math.min(lampCapacity,emitters.length)
+   const casters=slots===emitters.length?Math.min(2,emitters.filter(s=>s.blaze).length):0
+   reserveDraft=slots!==lamps.children.length||casters!==lamps.children.filter(l=>l.userData.flame).length
+   cachedSun.clear()
+   for(const l of lamps.children)l.shadow.dispose()
+   lamps.clear()
+   if(reserveDraft)reserveLights()
+   else playLighting()
+   dirtyShadows()
+  }
   if(added.some(f=>f.asset!=='Light'))dirtyShadows()
  }
  meadowKey=null
@@ -1988,6 +2023,8 @@ export function build(a,qa,retainCamera=false,reuse={}){
   mesh.material.roadMap=roadMap(t,mesh.material)
   roadPixels=mesh.material.roadMap?.roadMask.value.image??null
  }
+ // Shade expensive terrain after nearer opaque objects.
+ mesh.renderOrder=1
  mesh.userData.terrain=true
  indexTerrain(mesh)
  levels[level].add(mesh);surfaces.push(mesh)
@@ -2005,20 +2042,12 @@ export function build(a,qa,retainCamera=false,reuse={}){
  if(!retainCamera)props.clear(false)
  props.beginReuse()
  try{if(reuse.shell)restoreShell(reuse.shell,a);else assemble(a,qa,reuse.decks)}finally{props.endReuse()}
- // When a GM already uses both hearth shadows, share Build's light
- // layout so entering the editor can use the same linked GPU programs.
- // Empty slots terminate the light loop and add no new shadow maps.
- packedLights=!!draftWalls||!!(globalThis.game?.user?.isGM&&emitters.length<=lampCapacity&&emitters.filter(s=>s.blaze).length>=2)
- if(packedLights){
-  // Keep the shader layout stable across placements. Reserve two separate
-  // shadow casters so ordinary lights never inherit a hearth shadow.
-  for(let i=0;i<lampCapacity+2;i++){
-   const l=new T.PointLight(0,0,0,2)
-   if(i>=lampCapacity)shadowLamp(l)
-   lamps.add(l)
-  }
-  draftLighting()
- }else playLighting()
+ // On a local handoff keep the Play light layout until an edit
+ // actually needs a different shader variant.
+ if(!draftWalls)reserveDraft=false
+ const full=globalThis.game?.user?.isGM&&emitters.length<=lampCapacity&&emitters.filter(s=>s.blaze).length>=2
+ if(full||draftWalls&&(!sharedScene||reserveDraft))reserveLights()
+ else{packedLights=false;playLighting()}
  if(!reuse.shell)roofParts(a.objects)
  fireShelter(emitters,[...levels[2].children,...surfaces.filter(m=>m.userData.slab)],y=>undergroundAt(a,y))
  roof(true)

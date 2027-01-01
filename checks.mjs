@@ -720,6 +720,12 @@ import {playElevations} from './rooms.mjs'
   assert.ok(lamp.intensity>before)
   before=lamp.intensity
  }
+ assert.equal(lamp.shadow.radius,40)
+ assert.equal(lamp.shadow.normalBias,.025)
+ fireLamp(lamp,sources({...f,asset:'Open hearth'})[0],1,1)
+ assert.equal(lamp.shadow.radius,5.5)
+ assert.equal(lamp.shadow.normalBias,.12)
+ assert.equal(lamp.shadow.bias,-.003)
  const hearth={...sources(f)[0],distance:40,position:new T.Vector3(0,1,0)}
  const lid=new T.Mesh(new T.BoxGeometry(6,.5,6))
  lid.position.y=8
