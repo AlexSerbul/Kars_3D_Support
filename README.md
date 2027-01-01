@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.58
+## Kars 3D Support 0.4.59
+
+Scenes open faster with fewer stalls during loading. Surface textures use a shared CPU canvas, miniature downloads start alongside the model loader, and shader preparation runs in smaller batches. Existing visual settings and scene data stay unchanged.
 
 Token effects and conditions fill from the top with consistent icon size and spacing at every zoom. Extra rows fold into a single arc per side when space allows. Round controls sit against the miniature base. Cover and flank icons show current rulings and include tooltips.
 
