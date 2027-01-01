@@ -1,5 +1,9 @@
 # Kars 3D Support
 
+## Kars 3D Support 0.4.65
+
+Simple token shadows now fade smoothly from a neutral center to a soft edge. The circle size and Dynamic shadows are unchanged.
+
 ## Kars 3D Support 0.4.64
 
 Logan from the Curse of Strahd pack now has animated head flames in Core and Grim. The existing miniature works without a pack update.
