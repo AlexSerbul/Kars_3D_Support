@@ -2075,3 +2075,32 @@ import {playElevations} from './rooms.mjs'
  src.dispose();assert.equal(released,2)
  console.log('PASS paired transparent draws, hidden and fading figures, material cleanup')
 }
+
+{
+ const T=await import('./three.module.js'),{tokenShadows}=await import('./token-shadows.mjs')
+ const old=globalThis.document
+ globalThis.document={createElement:()=>({getContext:()=>({createRadialGradient:()=>({addColorStop(){}}),fillRect(){}})})}
+ try{
+  const scene=new T.Scene(),contacts=tokenShadows(scene),pawns=new Map()
+  for(let i=0;i<68;i++){
+   const p=new T.Group(),base=new T.Mesh()
+   base.castShadow=true;p.add(base,new T.Mesh());p.position.set(i,2,4)
+   scene.add(p);pawns.set(i,p)
+  }
+  pawns.get(1).visible=false;pawns.get(2).userData.ghost=true;pawns.get(3).removeFromParent()
+  contacts.prepare(pawns,true)
+  const batches=scene.children.filter(m=>m.isInstancedMesh)
+  assert.deepEqual(batches.map(m=>m.count),[64,1])
+  assert.equal(pawns.get(0).children[0].castShadow,false)
+  const shader={uniforms:{},vertexShader:'',fragmentShader:''}
+  batches[1].material.onBeforeCompile(shader)
+  assert.equal(shader.uniforms.feet.value[0],67)
+  contacts.restore()
+  assert.equal(pawns.get(0).children[0].castShadow,true)
+  assert.equal(pawns.get(0).children[1].castShadow,false)
+  pawns.delete(67);contacts.prepare(pawns,false)
+  assert.deepEqual(batches.map(m=>m.visible),[true,false])
+  contacts.dispose();assert.ok(batches.every(m=>!m.parent))
+  console.log('PASS token shadow batching, hidden, detached and ghost exclusion, caster restoration and disposal')
+ }finally{if(old===undefined)delete globalThis.document;else globalThis.document=old}
+}

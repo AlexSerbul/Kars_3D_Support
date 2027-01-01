@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.51
+## Kars 3D Support 0.4.52
+
+Each player can choose **3D token shadows** in Kars 3D Support settings. **Simple** (default) draws soft circles beneath tokens. **Dynamic** restores directional miniature shadows and self-shadowing. Changes take effect immediately. The **3D shadows** switch disables both token and scenery shadows.
 
 Pair with Scene Editor 0.1.29 for outdoor mist, grass density, broken walls, barred gates, fitted pillars and cellars. The optional environment pack supplies additional scenery and winter materials. Players can use published scenes with the Editor disabled.
 

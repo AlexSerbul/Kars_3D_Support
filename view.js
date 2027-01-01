@@ -268,6 +268,10 @@ export function setDarkness(t){demoDarkness=t;invalidate()}
 renderer.shadowMap.enabled=setting("shadows",true)
 renderer.shadowMap.type=T.PCFShadowMap
 renderer.shadowMap.autoUpdate=false
+import {tokenShadows} from './token-shadows.mjs'
+const tokenContacts=tokenShadows(scene)
+let simpleTokens=setting('tokenShadows','simple')==='simple'
+function dirtyTokenShadows(animated){if(!simpleTokens)dirtyShadows(animated,true)}
 let shadowStamp=-Infinity
 function dirtyShadows(animated=false,pawn=animated){
  const now=performance.now()
@@ -2104,7 +2108,7 @@ function rotateFigures(now){
   t.last=now
   const progress=t.travel?u*(2-u):u*u*(3-2*u)
   applyYaw(p,t.from+t.angle*progress)
-  dirtyShadows(u<1,true)
+  dirtyTokenShadows(u<1)
   if(u>=1)rotating.delete(p)
   else again=true
  }
@@ -2119,7 +2123,7 @@ function animateFlights(now){
   p.position.set(q.x,q.y,-q.z);p.visible=true
   p.children[3].visible=f.selected
   if(turnId===id){turnMarker.position.copy(p.position);turnMarker.position.y+=.14}
-  if(!f.track.done(now)){motion();dirtyShadows(true);again=true}
+  if(!f.track.done(now)){motion();dirtyTokenShadows(true);again=true}
  }
 }
 // Retain the public helpers for integrations. Selection and targeting use their own cues.
@@ -2174,7 +2178,7 @@ function settleTurns(now){
    faceMotion(t.pawn,t.goal.x-t.pivot.x,t.goal.z-t.pivot.z)
    t.pawn.position.lerpVectors(t.pivot,t.goal,fraction*2-1)
   }
-  updateLevel(t.pawn);dirtyShadows(true)
+  updateLevel(t.pawn);dirtyTokenShadows(true)
   if(fraction>=1)turning.delete(id)
   else again=true
  }
@@ -2196,7 +2200,7 @@ export function sync(list,selected){
  }
  invalidate()
  for(let [id,p] of pawns)if(!list.has(id)&&!pilot(id)){
-  dirtyShadows(false,true);scene.remove(p)
+  dirtyTokenShadows(false);scene.remove(p)
   release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
   pawns.delete(id);populationVersion++
  }
@@ -2204,7 +2208,7 @@ export function sync(list,selected){
  const small=!!t.small,figureHeight=(t.height||5)*(small?2/3:1)
  let p=pawns.get(id)
  if(p&&(p.userData.small!==small||p.userData.height!==t.height||p.userData.diameter!==t.diameter)){
-   reveals.delete(p);rotating.delete(p);dirtyShadows(false,true)
+   reveals.delete(p);rotating.delete(p);dirtyTokenShadows(false)
    p.removeFromParent();release(p);p.children.forEach(m=>m.material.dispose());p.children[3].geometry.dispose()
    p=null
  }
@@ -2214,6 +2218,7 @@ export function sync(list,selected){
  let m=new T.Mesh(shapes.cyl,figureFinish(new T.MeshStandardMaterial({color:c}),true));m.scale.set(w,b,w);m.position.y=y;m.castShadow=m.receiveShadow=true;m.userData.id=id;p.add(m)}
  let ring=new T.Mesh(new T.TorusGeometry(d*.59,d*.035,8,48),new T.MeshBasicMaterial({color:0xffeeb0}));ring.rotation.x=Math.PI/2;ring.position.y=.12;p.add(ring)
  populationVersion++;scene.add(p);pawns.set(id,p);if(t.fade)reveals.set(p,null)}
+ p.userData.ghost=!!t.ghost
  if(p.userData.team!==t.team||!p.userData.ready){
    p.userData.id=id
    p.userData.team=t.team
@@ -2221,13 +2226,13 @@ export function sync(list,selected){
  }
  if(p.position.x!==t.point.x||p.position.y!==t.point.y||p.position.z!==-t.point.z||!p.userData.ready){
    if(p.userData.ready)motion()
-   dirtyShadows(p.userData.ready,true)
+   dirtyTokenShadows(p.userData.ready)
  }
  const nativeYaw=-T.MathUtils.degToRad(t.rotation||0)
  const resetYaw=p.userData.nativeYaw!==nativeYaw||(p.userData.savedYaw!=null&&!t.heading)
  if(resetYaw&&p.userData.ready){
   applyYaw(p,nativeYaw)
-  dirtyShadows(false,true);invalidate()
+  dirtyTokenShadows(false);invalidate()
  }
  if(resetYaw||t.team===3){
   rotating.delete(p);p.userData.facingYaw=undefined;p.userData.nativeYaw=nativeYaw
@@ -2245,7 +2250,7 @@ export function sync(list,selected){
   else faceMotion(p,dx,dz)
  }
  p.userData.savedYaw=t.heading?.yaw
- dress(p,small?{...t,height:figureHeight}:t,()=>{prepareDrag=true;populationVersion++;dirtyShadows(false,true);invalidate()})
+ dress(p,small?{...t,height:figureHeight}:t,()=>{prepareDrag=true;populationVersion++;dirtyTokenShadows(false);invalidate()})
  p.userData.ready=true
  if(!pilot(id))(turning.get(id)?.goal??p.position).set(t.point.x,t.point.y,-t.point.z)
  updateLevel(p);p.children[3].visible=selected instanceof Set?selected.has(id):id===selected
@@ -2360,6 +2365,8 @@ export function render(){
   if(pawn.children[2].visible&&pawn.userData.edge!=null)fallbackEdge(pawn,pawn.userData.edge)
   else if(pawn.userData.outline)pawn.userData.outline.visible=false
  }
+ try{
+ if(simpleTokens&&renderer.shadowMap.enabled)tokenContacts.prepare(pawns,renderer.shadowMap.needsUpdate)
  cachedSun.draw(scene,cam,pawns,leaves,lamps)
  if(prepareUpper&&painted&&!localSwap&&populated())primeUpper()
  if(draftWalls)selection.paint()
@@ -2374,6 +2381,7 @@ export function render(){
   skinRestore.length=0
   if(skip)for(const mask of masks.values())mask.visible=true
  }
+ }finally{tokenContacts.restore()}
  glow(renderer,cam,setting('shaderStyle','core')==='grim',controls.getDistance())
  releaseGround()
  if(targeted)figureEdges(renderer,cam,pawns)
@@ -2807,7 +2815,7 @@ export function observe(id){
  observed=id
 }
 export function follow(id){observe(id);following=!!id;if(id)invalidate()}
-export function releaseCamera(){clearGlow();releaseLampAtlas();dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
+export function releaseCamera(){tokenContacts.dispose();clearGlow();releaseLampAtlas();dropFence();cachedSun.clear();clearEdges();clearReveal();keys.clear();yawSpeed=0;following=false;observed=null}
 export function key(code,held){
  if(held){keys.add(code);if(!['KeyQ','KeyE'].includes(code))following=false}
  else keys.delete(code)
@@ -3116,6 +3124,7 @@ export function quality(){
  resize()
  // The light's caster count selects the receiver shader variant. Changing
  // only shadowMap.enabled leaves the old shadow texture visible until reload.
+ simpleTokens=setting('tokenShadows','simple')==='simple'
  sun.castShadow=renderer.shadowMap.enabled=setting('shadows',true)
  for(const lamp of lamps.children)lamp.castShadow=sun.castShadow&&!!lamp.userData.flame
  if(!sun.castShadow)cachedSun.clear()
