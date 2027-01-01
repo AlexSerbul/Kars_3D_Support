@@ -1,3 +1,4 @@
+import {loganCrown,attachCrown} from './logan.mjs'
 import {figureFinish} from './grim.mjs'
 import {modelURL} from './environment.mjs'
 import {shapeOptions} from './base-choice.mjs'
@@ -113,7 +114,7 @@ async function load(url,entry,signal,touch){
  const bounds=new T.Box3().setFromObject(scene)
  if(bounds.isEmpty()||!(bounds.max.y>bounds.min.y))throw Error('Empty model')
  entry.ready=true;entry.size=buffer.byteLength
- return {scene,bounds,wraith:json.scenes?.[json.scene??0]?.extras?.karsEffect==='invidiak-v1',fit:miniatureFit(meta,bounds),clone,ground:new Map()}
+ return {scene,bounds,crown:loganCrown(json,buffer),wraith:json.scenes?.[json.scene??0]?.extras?.karsEffect==='invidiak-v1',fit:miniatureFit(meta,bounds),clone,ground:new Map()}
 }
 function get(url){
  if(!cache.has(url)||cache.get(url).retryAt<performance.now()){
@@ -148,7 +149,7 @@ function materialTexture(texture,source,entry){
 }
 // Requests belong to the instance currently attached to the pawn. An old
 // appearance, hidden token or previous scene cannot hold the curtain.
-export function animateWraiths(pawns,frustum,now){
+export function animateTokenEffects(pawns,frustum,now){
  let live=false
  for(const pawn of pawns.values()){
   const wake=active.get(pawn)?.wake
@@ -247,8 +248,8 @@ export function dress(pawn,t,refresh){
    m.material=figureFinish(m.material,!!m.userData.ownedMaterial)
   })
   pawn.children[2].visible=false
-  if(asset.wraith&&!t.ghost){
-   const wake=attachWraith(offset,pawn.userData.id)
+  if((asset.wraith||asset.crown)&&!t.ghost){
+   const wake=asset.crown?attachCrown(offset):attachWraith(offset,pawn.userData.id)
    entry.cleanup.push(wake.dispose)
    entry.wake=wake
   }

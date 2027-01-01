@@ -36,7 +36,7 @@ export function preparePreviews(renderer,scene,camera,pawns){
   if(!group)continue
   baseGeometry??=pawn.children[0].geometry
   group.traverse(m=>{
-   if(!m.isMesh||m.userData.wraith||materials.has(m.material))return
+   if(!m.isMesh||m.userData.tokenEffect||materials.has(m.material))return
    const sample=new T.Mesh(m.geometry,translucent(m.material))
    sample.isSkinnedMesh=m.isSkinnedMesh
    batch.add(sample)
@@ -52,7 +52,7 @@ function borrow(source){
  const copy=clone(source)
  const effects=[]
  copy.traverse(m=>{
-  if(m.userData.wraith){effects.push(m);return}
+  if(m.userData.tokenEffect){effects.push(m);return}
   if(!m.isMesh)return
   delete m.userData.id
   m.castShadow=false

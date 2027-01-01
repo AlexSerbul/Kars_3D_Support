@@ -143,7 +143,7 @@ export function attachWraith(parent,id){
  const fx=new T.Mesh(g,m)
  fx.name='Invidiak · shadow wake'
  fx.raycast=()=>{}
- fx.userData.wraith=true
+ fx.userData.tokenEffect=true
  parent.add(fx)
  return {fx,uniforms,dispose(){fx.removeFromParent();m.dispose();g.dispose()}}
 }

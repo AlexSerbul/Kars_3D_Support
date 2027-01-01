@@ -560,6 +560,22 @@ import {playElevations} from './rooms.mjs'
 
 {
  const T=await import('./three.module.js')
+ const {attachCrown,loganCrown}=await import('./logan.mjs')
+ assert.ok(loganCrown({scenes:[{extras:{karsEffect:'logan-crown-v1'}}]},new ArrayBuffer(0)))
+ assert.equal(loganCrown({nodes:[{name:'Logan'}]},new ArrayBuffer(4711940)),false)
+ const rig=new T.Group(),fire=attachCrown(rig)
+ assert.equal(fire.fx.geometry.instanceCount,74)
+ assert.equal(fire.fx.castShadow,false)
+ assert.equal(fire.fx.material.depthWrite,false)
+ assert.equal(fire.fx.userData.tokenEffect,true)
+ assert.equal(fire.uniforms.fade.value,1)
+ assert.deepEqual(new T.Raycaster().intersectObject(rig),[])
+ let disposed=0
+ for(const r of [fire.fx.geometry,fire.fx.material])r.addEventListener('dispose',()=>disposed++)
+ fire.dispose()
+ assert.equal(disposed,2)
+ assert.equal(rig.children.length,0)
+ console.log('PASS Logan crown identity, instance budget, picking and cleanup')
  const {attachWraith}=await import('./wraith.mjs')
  const layer=new T.Group()
  const smoke=new T.Mesh(new T.PlaneGeometry(),new T.MeshStandardMaterial({name:'Smoke',transparent:true,depthWrite:false}))

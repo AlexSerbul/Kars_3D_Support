@@ -22,7 +22,7 @@ import {transit} from './transit.mjs'
 import {cellarDecks,roomAt,undergroundAt,hasUnderground} from './rooms.mjs'
 import {wallSections,covered,envelope,ceilingGroups} from './partitions.mjs'
 import {stroke,strokeGeometry,strokeMaterial} from './stroke.mjs'
-import {dress,release,dressing,assetStats,animateWraiths} from './models.mjs'
+import {dress,release,dressing,assetStats,animateTokenEffects} from './models.mjs'
 import {openSky} from "./rooms.mjs"
 import {opaqueFog,tickRooms,roomFrameDrawn,known,shroud,refreshFog,maskFloor,shade} from './shroud.mjs'
 import {ceilingLids} from './navigation.mjs'
@@ -155,7 +155,7 @@ function completedFrame(){
  check.frame=requestAnimationFrame(poll)
 }
 export function frames(){return displayFrames}
-let wraithsActive=false
+let tokenEffectsActive=false
 let rainActive=false,mistFrame=false,idleMist=false,fireFrame=false,onlyAmbient=false,fence=null
 const gpu=renderer.getContext()
 const entry=entryPrograms(renderer,scene,cam)
@@ -223,7 +223,7 @@ function draw(time){
   pending=false
   if(turnMarker.visible||again||continuous||queuedSync)invalidate()
   else{
-   idleMist=!rainActive&&!(fireFrame&&(wraithsActive||visibleFlames()))
+   idleMist=!rainActive&&!(fireFrame&&(tokenEffectsActive||visibleFlames()))
    if(idleMist&&!mistFrame)return
    onlyAmbient=true
    if(!moving)fence=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0)
@@ -1490,11 +1490,11 @@ function lightFrame(now){
  horizon(ground,storeyLimit,scene)
  cam.updateMatrixWorld()
  flameFrustum.setFromProjectionMatrix(flameVP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
- wraithsActive=animateWraiths(pawns,flameFrustum,now)
+ tokenEffectsActive=animateTokenEffects(pawns,flameFrustum,now)
  const active=!canvas.parentElement?.hidden
  rainActive=rainFrame(scene,now,night,storeyLimit,controls.target,roofEnabled,levels[2].children)&&active
  mistFrame=weatherFrame(now,night,storeyLimit)&&active
- fireFrame=(props.frame(now)||wraithsActive)&&active
+ fireFrame=(props.frame(now)||tokenEffectsActive)&&active
  if(lighting.tick(now,controls.target,s=>s.on!==false&&visibleProp(s)))again=true
  let plain=0
  for(const lamp of lamps.children){
@@ -2205,7 +2205,7 @@ function revealPawns(now){
   const model=pawn.children.find(m=>m.userData.figure)
   model?.traverse(m=>{
    if(!m.isMesh)return
-   if(m.userData.wraith){m.material.uniforms.fade.value=alpha;return}
+   if(m.userData.tokenEffect){m.material.uniforms.fade.value=alpha;return}
    if(progress<1){
     if(!m.userData.normal){
      m.userData.normal=m.material;m.material=figureFinish(m.material.clone(),true);m.material.transparent=true
