@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.60
+## Kars 3D Support 0.4.61
+
+Melee reach rings and flanking highlights follow uneven ground and stay level on floors and foundations. During movement planning, the teal cone points away from each flanking ally. Its straight sides use the angle available at maximum reach, so some closer positions outside the cone can still qualify. Strike and Off-Guard rules are unchanged.
 
 Targeting and area template previews outline hostile tokens in red, neutral tokens in yellow and allies in blue. Unidentified tokens stay yellow.
 
