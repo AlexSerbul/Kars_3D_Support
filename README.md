@@ -1,12 +1,14 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.59
+## Kars 3D Support 0.4.60
+
+Targeting and area template previews outline hostile tokens in red, neutral tokens in yellow and allies in blue. Unidentified tokens stay yellow.
 
 Scenes open faster with fewer stalls during loading. Surface textures use a shared CPU canvas, miniature downloads start alongside the model loader, and shader preparation runs in smaller batches. Existing visual settings and scene data stay unchanged.
 
 Token effects and conditions fill from the top with consistent icon size and spacing at every zoom. Extra rows fold into a single arc per side when space allows. Round controls sit against the miniature base. Cover and flank icons show current rulings and include tooltips.
 
-Outdoor mist now affects miniatures and their bases at the same strength as nearby scenery. Targeting and area template previews outline hostile tokens in red, neutral tokens in yellow and allies in blue. Unidentified tokens stay yellow.
+Outdoor mist now affects miniatures and their bases at the same strength as nearby scenery.
 
 Build opens faster by reusing Play shaders. Rapid camera movement skips redundant redraws and shadow updates. Campfires cast softer shadows around the stone ring. Compatible with Scene Editor 0.1.31.
 
