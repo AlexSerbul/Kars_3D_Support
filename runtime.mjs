@@ -277,7 +277,7 @@ function paintScene(){
  for(const [id,pawn] of v.pawns){
   const targeted=game.user.targets.has(canvas.tokens.get(id)),ring=pawn.children[3]
   ring.visible=sel.has(id)
-  v.outline(id,area.hits.has(id)?0xffffff:targeted?0xffbd45:null)
+  v.outline(id,v.outlineColor(list.get(id)?.team,targeted,area.hits.has(id)))
  }
  walk?.update()
  hints.update(a,hover,walk.active(),walk.geometry())

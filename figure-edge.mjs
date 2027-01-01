@@ -1,5 +1,12 @@
 import * as T from './three.module.js'
 
+// Use only the presentation team. Unknown figures must never disclose disposition.
+export function outlineColor(team,targeted,areaHit){
+ if(areaHit)return 0xffffff
+ if(!targeted)return null
+ return team===0?0x449aff:team===2?0xff4141:0xffdc38
+}
+
 // One cropped ID buffer for the targeted figures. Draw the inner rim on the
 // actual meshes against the existing world depth, including cutouts and fog.
 // Never add proxies to the world, its pick lists, or the light/shadow passes.
