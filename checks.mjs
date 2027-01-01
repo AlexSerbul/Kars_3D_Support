@@ -2265,14 +2265,22 @@ import {playElevations} from './rooms.mjs'
  const {placeRing}=await import('./ring.mjs')
  const style=()=>({setProperty(k,v){this[k]=v}})
  const badges=Array.from({length:10},(_,index)=>({index,sign:1,style:style()}))
- const el={style:style(),querySelectorAll:()=>badges}
+ const el={style:style(),badges}
  for(const zoom of [.05,.25,.5,1,2,4,.25]){
   const base=400+30*zoom
   placeRing(el,[200,400-140*zoom],[200,400],55*zoom,base)
   assert.equal(el.style['--icon'],'32px')
   const y=parseFloat(el.style.top),r=parseFloat(el.style['--side'])
   assert.equal(y+parseFloat(el.style['--base-bottom']),base)
-  for(const {style:s} of badges)assert.ok(y+s['--dy']*r+(.5-.32)*32<base)
+  for(const [i,{style:s}] of badges.entries()){
+   assert.ok(y+s['--dy']*r+(.5-.32)*32<base)
+   const dist=Math.hypot(s['--dx'],s['--dy'])*r
+   if(zoom>=4)assert.ok(Math.abs(dist-r)<1e-6)
+   if(!i)continue
+   const prev=badges[i-1].style
+   if(Math.abs(dist-Math.hypot(prev['--dx'],prev['--dy'])*r)<1e-6)
+    assert.ok(Math.abs(Math.hypot(s['--dx']-prev['--dx'],s['--dy']-prev['--dy'])*r-41)<1e-6)
+  }
  }
  console.log('PASS fixed badge size, pinned toolbar anchor and overflow across zoom changes')
 }

@@ -86,19 +86,26 @@ export function placeRing(el,p,bottom,radius,baseY=null){
  if(baseY!=null)el.style.setProperty('--base-bottom',(baseY-center)+'px')
  // Wrap lower icons before they reach the pinned controls at distant zoom.
  const limit=baseY==null?Infinity:baseY-center-size*.32
- const slots=limit>=side*.81?5:limit>=side*.46?4:limit>=0?3:2
- layoutIcons(el,slots)
+ layoutIcons(el,side,Math.min(side*.81,limit))
 }
-function layoutIcons(el,slots){
- if(el.iconSlots!==slots){
-  el.iconSlots=slots
-  for(const badge of el.querySelectorAll('.status-icon')){
-   const {index,sign}=badge
-   const angle=(index%slots-2)*Math.PI*.15
-   badge.style.setProperty('--dx',sign*Math.cos(angle))
-   badge.style.setProperty('--dy',Math.sin(angle))
-   badge.style.setProperty('--row',Math.floor(index/slots))
+function layoutIcons(el,side,limit){
+ if(el.iconSide===side&&el.iconLimit===limit)return
+ el.iconSide=side
+ el.iconLimit=limit
+ // Fixed chord length keeps adjacent badge centers 41 CSS pixels apart.
+ // Each overflow arc starts at the same height and clears the toolbar.
+ const gap=41
+ let radius,angle,step,end
+ for(const badge of el.badges??[]){
+  if(badge.index===0||angle>end){
+   radius=badge.index===0?side:radius+gap
+   angle=-Math.asin(side*.81/radius)
+   step=2*Math.asin(gap/(2*radius))
+   end=Math.asin(limit/radius)
   }
+  badge.style.setProperty('--dx',badge.sign*radius*Math.cos(angle)/side)
+  badge.style.setProperty('--dy',radius*Math.sin(angle)/side)
+  angle+=step
  }
 }
 function tool(parent,cls,icon,label){
@@ -118,7 +125,7 @@ function icons(el,t,effects){
    const badge=node(el,'span','status-icon')
    badge.index=i++
    badge.sign=side
-   badge.style.setProperty('--sign',side)
+   el.badges.push(badge)
    const img=node(badge,'img','art')
    img.src=rules.iconImage(item)
    const rank=rules.iconRank(item)
@@ -169,10 +176,11 @@ export function paint(el,t,observer,body,pinned,view,canGhost){
   if(view.reverse!==null)symbol(view.reverse?'eye':'eye-slash',view.reverse?'Reverse sight':'No reverse sight')
   if(view.flank)symbol('people-arrows','Flank from selected attacker')
  }
+ el.badges=[]
  icons(el,t,effects)
- const slots=el.iconSlots??5
- el.iconSlots=null
- layoutIcons(el,slots)
+ const side=el.iconSide??89
+ el.iconSide=null
+ layoutIcons(el,side,el.iconLimit??side*.81)
  if(pinned){
   const tools=node(el,'div','ring-tools')
   if(b){
