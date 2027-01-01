@@ -313,3 +313,44 @@ export function figureFinish(material,owned=false){
  if(!owned)figures.set(material,m)
  return m
 }
+
+// Keep the two draws adjacent in Three's original transparency sort order.
+// Switching a shared DoubleSide material twice per part otherwise invalidates
+// its program parameters on every draw, even for identical rigid models.
+const coats=new WeakMap(),borrowed=[]
+export function prepareVeils(pawns){
+ for(const pawn of pawns.values()){
+  if(!pawn.visible)continue
+  const model=pawn.children.find(c=>c.userData.figure)
+  model?.traverseVisible(borrow)
+ }
+}
+function borrow(mesh){
+ const src=mesh.material
+ if(!mesh.isMesh||mesh.isSkinnedMesh||mesh.userData.ownedMaterial||mesh.userData.normal||
+    !src?.isMeshStandardMaterial||src.side!==T.DoubleSide||!src.transparent||!src.visible||
+    src.forceSinglePass||src.transmission||src.onBeforeCompile!==miniatureCoat)return
+ let pair=coats.get(src)
+ if(!pair||pair.version!==src.version){
+  pair?.dispose()
+  const back=figureFinish(src.clone(),true),front=figureFinish(src.clone(),true)
+  back.side=T.BackSide;front.side=T.FrontSide
+  front.shadowSide=src.shadowSide??T.DoubleSide
+  front.onBeforeRender=(renderer,scene,cam,geometry,object,group)=>{
+   renderer.renderBufferDirect(cam,scene,geometry,back,object,group)
+  }
+  function dispose(){
+   src.removeEventListener('dispose',dispose)
+   back.dispose();front.dispose();coats.delete(src)
+  }
+  src.addEventListener('dispose',dispose)
+  pair={front,dispose,version:src.version}
+  coats.set(src,pair)
+ }
+ borrowed.push(mesh,src)
+ mesh.material=pair.front
+}
+export function restoreVeils(){
+ for(let i=0;i<borrowed.length;i+=2)borrowed[i].material=borrowed[i+1]
+ borrowed.length=0
+}

@@ -259,7 +259,7 @@ import {mapFrame,containOrbit} from './camera-border.mjs'
 import {prepareWeather,setWeather,weatherFrame,releaseWeather} from './weather.mjs'
 export {releaseWeather,prepareWeather}
 export function previewWeather(weather){setWeather(weather);invalidate()}
-import {figureFinish,prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
+import {prepareVeils,restoreVeils,figureFinish,prepareClimate,atmosphere,environmentShader,horizon,terrainMist,shapeFire,shapeWick} from './grim.mjs'
 import {fireCurve,skyLight,fireLamp,fireShelter,lampFloors} from './daylight.mjs'
 fireCurve()
 const sky=new T.HemisphereLight(0xfff4e4,0x9593ad,1.45);scene.add(sky)
@@ -2367,8 +2367,9 @@ export function render(){
  // receives these materials, so skip their ordinary draws on cached frames.
  const skip=!renderer.shadowMap.enabled||(!renderer.shadowMap.autoUpdate&&!renderer.shadowMap.needsUpdate)
  if(skip)for(const mask of masks.values())mask.visible=false
- try{showOverhead();renderer.render(scene,cam)}
+ try{prepareVeils(pawns);showOverhead();renderer.render(scene,cam)}
  finally{
+  restoreVeils()
   for(let i=0;i<skinRestore.length;i+=2)skinRestore[i].material=skinRestore[i+1]
   skinRestore.length=0
   if(skip)for(const mask of masks.values())mask.visible=true

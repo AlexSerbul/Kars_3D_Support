@@ -114,7 +114,7 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
       return box.clone().applyMatrix4(matrix).expandByScalar(.015)
      })
      part.userData.clip={hosts:part.userData.hosts?.slice(),bounds,groups,base:part.instanceMatrix.array.slice(),mask:new Int8Array(rows.length).fill(-1),
-      upper:cell.upper.includes(part),leader:upper&&src.material.name==='leader',draw:rows.length}
+      order:Uint32Array.from(rows,(_,i)=>i),upper:cell.upper.includes(part),leader:upper&&src.material.name==='leader',draw:rows.length}
      // Always include off-camera casters. They occupy the tail of the same buffer.
      part.onBeforeShadow=()=>{part.count=rows.length}
      part.onAfterShadow=()=>{part.count=part.userData.clip.draw}
@@ -180,15 +180,33 @@ export function woodland({scene,dirty,apply,invalidate,visible}){
     if(depth){depth.count=draw;depth.visible=part.visible&&cells.size>=12&&draw>0}
     if(!changed)continue
     let front=0,back=draw
-    const out=part.instanceMatrix.array
+    const out=part.instanceMatrix.array,zone=part.geometry.attributes.karsGroup
+    let lo=n,hi=-1,zones=false
     for(let i=0;i<n;i++){
-     let start=(a.mask[i]?front++:back++)*16
+     const index=a.mask[i]?front++:back++
+     if(a.order[index]===i)continue
+     a.order[index]=i
+     lo=Math.min(lo,index);hi=Math.max(hi,index)
+     const start=index*16
      if(a.hosts)part.userData.hosts[start/16]=a.hosts[i]
-     part.geometry.attributes.karsGroup.array[start/16]=a.groups[i]
+     if(zone.array[index]!==a.groups[i]){zone.array[index]=a.groups[i];zones=true}
      for(let j=0;j<16;j++)out[start+j]=a.base[16*i+j]
     }
-    part.geometry.attributes.karsGroup.needsUpdate=true
-    part.instanceMatrix.needsUpdate=true
+    // The shadow tail stays ordered, even while the color pass is empty.
+    // Preserve pending changes from a culled draw until Three consumes them.
+    if(hi>=lo){
+     const attr=part.instanceMatrix
+     if(attr.updateRanges.length){
+      for(const r of attr.updateRanges){
+       lo=Math.min(lo,r.start/16)
+       hi=Math.max(hi,(r.start+r.count)/16-1)
+      }
+      attr.clearUpdateRanges()
+     }
+     attr.addUpdateRange(16*lo,16*(hi-lo+1))
+     attr.needsUpdate=true
+    }
+    if(zones)zone.needsUpdate=true
    }
   }
  }

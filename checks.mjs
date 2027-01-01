@@ -756,10 +756,11 @@ import {playElevations} from './rooms.mjs'
    }else{
     assert.equal(pass.children.includes(leaf),wall.visible)
     assert.ok(pass.children.includes(pawn))
-    for(const l of lights)for(let i=0;i<l.shadow.getViewportCount();i++){
+    for(const l of lights)if(l.shadow.autoUpdate||l.shadow.needsUpdate)for(let i=0;i<l.shadow.getViewportCount();i++){
      pass.children.find(m=>m.isMesh).onBeforeShadow(renderer,null,null,l.shadow.camera)
     }
    }
+   for(const l of lights)l.shadow.needsUpdate=false
    sm.needsUpdate=false
   }}
  const cache=shadowCache(renderer,sun)
@@ -770,6 +771,28 @@ import {playElevations} from './rooms.mjs'
  assert.equal(leaf.visible,true);assert.equal(pawn.visible,true)
  wall.visible=false;cache.mark(false);draw()
  assert.equal(copies,24);assert.equal(cache.stats.bakes,2);assert.equal(current,null)
+ fire.distance=12;fire.shadow.autoUpdate=false
+ const prop=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial())
+ prop.castShadow=true;pawn.add(prop)
+ function expectRefresh(x,refresh){
+  const prior=copies
+  pawn.position.x=x
+  draw();assert.equal(copies-prior,refresh?2:1,'lamp at '+x)
+ }
+ expectRefresh(40,true)
+ expectRefresh(30,false)
+ expectRefresh(10,true)
+ expectRefresh(10,false)
+ expectRefresh(11,true)
+ expectRefresh(25,true)
+ expectRefresh(30,false)
+ expectRefresh(2,true)
+ prop.visible=false;expectRefresh(2,true)
+ expectRefresh(2,false)
+ prop.visible=true;prop.customDistanceMaterial=new T.MeshDistanceMaterial()
+ expectRefresh(2,true);expectRefresh(2,true)
+ pawn.remove(prop);expectRefresh(2,true);expectRefresh(2,false)
+ fire.position.z=1;expectRefresh(2,true)
  cache.clear()
  console.log('PASS moving door and pawn shadows, static refresh, single atlas restore, hidden parent')
 }
@@ -2025,4 +2048,30 @@ import {playElevations} from './rooms.mjs'
  assert.equal(weatherFrame(1,0,10),true)
  releaseWeather()
  console.log('PASS outdoor mist save, clear, validation, courtyard, porch under upper room and underground idle')
+}
+
+{
+ const T=await import('./three.module.js')
+ const {prepareVeils,restoreVeils,figureFinish}=await import('./grim.mjs')
+ const pawn=new T.Group(),model=new T.Group(),pawns=new Map([['a',pawn]])
+ const src=figureFinish(new T.MeshStandardMaterial({side:T.DoubleSide,transparent:true,opacity:.43}))
+ const m=new T.Mesh(new T.BoxGeometry(),src)
+ model.userData.figure=true;pawn.add(model);model.add(m)
+ prepareVeils(pawns)
+ const front=m.material
+ assert.equal(front.side,T.FrontSide)
+ assert.equal(front.shadowSide,T.DoubleSide)
+ let back
+ front.onBeforeRender({renderBufferDirect(c,s,g,mat){back=mat}},null,null,m.geometry,m,null)
+ assert.equal(back.side,T.BackSide);assert.equal(back.opacity,.43)
+ assert.equal(back.onBeforeCompile,src.onBeforeCompile)
+ restoreVeils();assert.equal(m.material,src)
+ prepareVeils(pawns);assert.equal(m.material,front);restoreVeils()
+ pawn.visible=false;prepareVeils(pawns);assert.equal(m.material,src);restoreVeils()
+ pawn.visible=true;m.userData.normal=src
+ prepareVeils(pawns);assert.equal(m.material,src);restoreVeils()
+ let released=0
+ for(const mat of [front,back])mat.addEventListener('dispose',()=>released++)
+ src.dispose();assert.equal(released,2)
+ console.log('PASS paired transparent draws, hidden and fading figures, material cleanup')
 }
