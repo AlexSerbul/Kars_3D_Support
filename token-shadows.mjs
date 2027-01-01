@@ -12,7 +12,7 @@ export function tokenShadows(scene){
    const canvas=document.createElement('canvas')
    canvas.width=canvas.height=128
    const ctx=canvas.getContext('2d'),gradient=ctx.createRadialGradient(64,64,0,64,64,64)
-   for(const [k,a] of [[0,.56],[.56,.48],[.72,.28],[.86,.08],[1,0]])gradient.addColorStop(k,'rgba(13,10,18,'+a+')')
+   for(const [k,a] of [[0,.82],[.56,.72],[.72,.42],[.86,.12],[1,0]])gradient.addColorStop(k,'rgba(0,0,0,'+a+')')
    ctx.fillStyle=gradient;ctx.fillRect(0,0,128,128)
    map=new T.CanvasTexture(canvas)
   }
