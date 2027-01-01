@@ -1,6 +1,8 @@
 # Kars 3D Support
 
-## Kars 3D Support 0.4.61
+## Kars 3D Support 0.4.62
+
+Tokens can move out of overlapping tokens and solid props to a clear destination. Bushes, bedrolls and loose ground cover allow movement and stops. Sight and targeting are unchanged.
 
 Melee reach rings and flanking highlights follow uneven ground and stay level on floors and foundations. During movement planning, the teal cone points away from each flanking ally. Its straight sides use the angle available at maximum reach, so some closer positions outside the cone can still qualify. Strike and Off-Guard rules are unchanged.
 
